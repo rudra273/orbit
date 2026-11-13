@@ -162,14 +162,9 @@ impl RawIndexer {
     }
 }
 
+/// The stored spelling of a literal kind.
 pub fn kind_name(kind: LiteralKind) -> &'static str {
-    match kind {
-        LiteralKind::Code => "code",
-        LiteralKind::Command => "command",
-        LiteralKind::Url => "url",
-        LiteralKind::Path => "path",
-        LiteralKind::Version => "version",
-    }
+    kind.as_str()
 }
 
 /// The lookup key for a literal: lower case, whitespace collapsed. Never returned to callers.

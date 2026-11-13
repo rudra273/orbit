@@ -11,6 +11,7 @@ pub async fn run(from: &Source, options: &Options, client: Option<&Client>) -> a
             claude_code::parse,
         ),
         Source::Codex { dir } => (dir.clone().unwrap_or_else(|| home(".codex/sessions")), codex::parse),
+        Source::AgentsMd { .. } => anyhow::bail!("files are imported by `orbit import agents-md`"),
     };
     let files = session_files(&root)?;
     println!("{} session files under {}", files.len(), root.display());

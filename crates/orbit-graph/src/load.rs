@@ -1,0 +1,195 @@
+//! Projecting one brain's graph from PostgreSQL, the system of record, into memory
+//! ([12 §4](../../../docs/system-design/12-system-design.md)), and keeping it fresh.
+//!
+//! Nodes: entities, believed versions (every lifecycle, so evolution can be walked) and
+//! conversation turns. Edges: a belief to the entities it is about, to the turns that support
+//! it, and to the versions it replaced or refined; each turn to the next one in its
+//! conversation. The projection is rebuilt when beliefs or evidence change; incremental
+//! maintenance replaces the rebuild when a brain is large enough to need it.
+
+use crate::graph::{EdgeKind, Graph, Node, NodeKind};
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+use std::{
+    collections::HashMap,
+    sync::{Arc, RwLock},
+};
+use uuid::Uuid;
+
+/// How much a node's channel lets it conduct.
+fn trust(integrity: &str) -> f32 {
+    match integrity {
+        "user_direct" => 1.0,
+        "user_artifact" => 0.9,
+        "user_relayed" => 0.8,
+        "agent" => 0.5,
+        _ => 0.3,
+    }
+}
+
+/// Builds the graph of one brain.
+pub async fn load(pool: &PgPool, tenant: Uuid) -> Result<Graph, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("select set_config('orbit.tenant_id', $1, true)")
+        .bind(tenant.to_string())
+        .execute(&mut *tx)
+        .await?;
+    let mut g = Graph::default();
+
+    let entities: Vec<(Uuid, String)> = sqlx::query_as("select entity_id, type from entity")
+        .fetch_all(&mut *tx)
+        .await?;
+    for (id, kind) in entities {
+        g.node(Node {
+            id,
+            kind: NodeKind::Entity,
+            trust: 1.0,
+            valid_from: None,
+            valid_to: None,
+            slot: None,
+            stop: kind == "self",
+        });
+    }
+
+    type BeliefRow = (
+        Uuid,
+        String,
+        Uuid,
+        Uuid,
+        Option<Uuid>,
+        DateTime<Utc>,
+        Option<DateTime<Utc>>,
+        String,
+        serde_json::Value,
+    );
+    let beliefs: Vec<BeliefRow> = sqlx::query_as(
+        "select belief_id, slot_key, version_key, subject_id, object_entity_id, lower(valid), upper(valid), integrity::text, links
+         from belief where upper_inf(believed)",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut by_version: HashMap<Uuid, u32> = HashMap::new();
+    for (id, slot, version, subject, object, from, to, integrity, _) in &beliefs {
+        let b = g.node(Node {
+            id: *id,
+            kind: NodeKind::Belief,
+            trust: trust(integrity),
+            valid_from: Some(*from),
+            valid_to: *to,
+            slot: Some(slot.clone()),
+            stop: false,
+        });
+        by_version.insert(*version, b);
+        for e in [Some(*subject), *object].into_iter().flatten() {
+            if let Some(n) = g.get(e) {
+                g.link(b, n, EdgeKind::About, 1.0);
+            }
+        }
+    }
+    for (id, .., links) in &beliefs {
+        let Some(b) = g.get(*id) else { continue };
+        for link in links.as_array().into_iter().flatten() {
+            let kind = match link["kind"].as_str() {
+                Some("supersedes" | "corrects" | "overrides") => EdgeKind::Supersedes,
+                Some("refines" | "specializes" | "generalizes" | "overlaps") => EdgeKind::Refines,
+                _ => continue,
+            };
+            if let Some(target) = link["target"].as_str().and_then(|t| Uuid::parse_str(t).ok())
+                && let Some(&other) = by_version.get(&target)
+            {
+                g.link(b, other, kind, 1.0);
+            }
+        }
+    }
+
+    type TurnRow = (Uuid, Uuid, String);
+    let turns: Vec<TurnRow> = sqlx::query_as(
+        "select evidence_id, source_id, integrity::text from evidence
+         where erased_at is null and content is not null and author_role in ('user', 'assistant')
+         order by source_id, seq",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut previous: Option<(Uuid, u32)> = None;
+    for (id, source, integrity) in turns {
+        let n = g.node(Node {
+            id,
+            kind: NodeKind::Evidence,
+            trust: trust(&integrity),
+            valid_from: None,
+            valid_to: None,
+            slot: None,
+            stop: false,
+        });
+        if let Some((s, p)) = previous
+            && s == source
+        {
+            g.link(p, n, EdgeKind::Next, 1.0);
+        }
+        previous = Some((source, n));
+    }
+
+    let support: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "select distinct j.belief_id, a.evidence_id from justification j
+         join claim_anchor a on a.tenant_id = j.tenant_id and a.claim_id = j.claim_id and a.role = 'content'
+         where j.role = 'supports'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (belief, evidence) in support {
+        if let (Some(b), Some(e)) = (g.get(belief), g.get(evidence)) {
+            g.link(b, e, EdgeKind::SupportedBy, 1.0);
+        }
+    }
+    tx.commit().await?;
+    g.mark_hubs();
+    Ok(g)
+}
+
+/// The graph of one brain, rebuilt only when what it is built from has changed.
+pub struct GraphCache {
+    pool: PgPool,
+    tenant: Uuid,
+    current: RwLock<Option<(String, Arc<Graph>)>>,
+}
+
+impl GraphCache {
+    pub fn new(pool: PgPool, tenant: Uuid) -> Self {
+        Self {
+            pool,
+            tenant,
+            current: RwLock::new(None),
+        }
+    }
+
+    /// The graph as of now.
+    pub async fn get(&self) -> Result<Arc<Graph>, sqlx::Error> {
+        let token = self.token().await?;
+        if let Some((t, g)) = self.current.read().expect("graph lock").as_ref()
+            && *t == token
+        {
+            return Ok(g.clone());
+        }
+        let graph = Arc::new(load(&self.pool, self.tenant).await?);
+        *self.current.write().expect("graph lock") = Some((token, graph.clone()));
+        Ok(graph)
+    }
+
+    /// Changes whenever a belief row or a piece of evidence is added or closed.
+    async fn token(&self) -> Result<String, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("select set_config('orbit.tenant_id', $1, true)")
+            .bind(self.tenant.to_string())
+            .execute(&mut *tx)
+            .await?;
+        let token: String = sqlx::query_scalar(
+            "select (select count(*) from belief)::text || ':' || (select count(*) from belief where upper_inf(believed))::text
+                 || ':' || coalesce((select max(chain_seq) from evidence), 0)::text
+                 || ':' || (select count(*) from evidence where erased_at is not null)::text",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(token)
+    }
+}

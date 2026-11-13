@@ -829,6 +829,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "evalkit"
+version = "0.0.1"
+
+[[package]]
 name = "event-listener"
 version = "5.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1429,6 +1433,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "invariants"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "orbit-core",
+ "orbit-embed",
+ "orbit-graph",
+ "orbit-index",
+ "orbit-ledger",
+ "orbit-memory",
+ "orbit-recall",
+ "orbitbench",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1893,7 +1916,9 @@ name = "orbit-cli"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
+ "orbit-core",
  "orbit-import",
  "orbit-ledger",
  "reqwest",
@@ -1933,6 +1958,19 @@ dependencies = [
  "regex",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "orbit-graph"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -1976,14 +2014,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbit-memory"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "orbit-core",
+ "orbit-formation",
+ "orbit-ledger",
+ "orbit-revision",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "orbit-recall"
 version = "0.0.1"
 dependencies = [
  "chrono",
  "orbit-core",
  "orbit-embed",
+ "orbit-graph",
  "orbit-index",
  "orbit-ledger",
+ "orbit-memory",
  "pgvector",
  "schemars",
  "serde",
@@ -2011,9 +2070,11 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "axum",
+ "chrono",
  "orbit-embed",
  "orbit-index",
  "orbit-ledger",
+ "orbit-memory",
  "orbit-recall",
  "rmcp",
  "schemars",
@@ -2023,6 +2084,27 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "orbitbench"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "evalkit",
+ "orbit-core",
+ "orbit-embed",
+ "orbit-index",
+ "orbit-ledger",
+ "orbit-memory",
+ "orbit-recall",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
  "uuid",
 ]
 

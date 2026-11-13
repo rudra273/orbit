@@ -1,0 +1,15 @@
+[package]
+name = "orbit-graph"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The per-brain graph, projected from PostgreSQL into memory, and Typed Spreading Activation over it."
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

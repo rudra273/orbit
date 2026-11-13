@@ -1,11 +1,12 @@
 # evals
 
-- `embed-bench/` — the embedding-model benchmark on the owner's own history ([README](embed-bench/README.md))
+| Crate | What it is |
+|---|---|
+| `evalkit/` | Shared pieces: a seeded random source that never changes between versions, bootstrap intervals, percentiles |
+| `invariants/` | INV-1 to INV-3 on generated corpora: chain verification, rebuild of derived state, provenance of every hit, look-alike literals |
+| `orbitbench/` | The generated benchmark: world, conversations, questions with computed answers, and the Phase 0 baselines ([README](orbitbench/README.md)) |
+| `embed-bench/` | The embedding-model benchmark on the owner's own history ([README](embed-bench/README.md)) |
 
-Still to come, the evaluation harness:
-
-- `invariants/` — deterministic properties that must hold on every build (INV-1 to INV-9)
-- `orbitbench/` — the world simulator and its suites
-- `public/` — harnesses for LongMemEval, BEAM and others, run under one protocol
+The invariant tests run with the database tests (`make test-db`). Still to come: the public benchmarks under protocol (LongMemEval is deferred), and the security suites.
 
 See `docs/validation/15-evaluation.md`.

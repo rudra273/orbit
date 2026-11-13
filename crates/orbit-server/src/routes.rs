@@ -1,6 +1,15 @@
 //! REST routes, and where MCP is mounted.
 
-use crate::{AppState, auth::require_token, config::Config, mcp};
+use crate::{
+    AppState,
+    auth::require_token,
+    config::Config,
+    mcp,
+    memory_api::{
+        self, ContextRequest, ContextResult, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest,
+        ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
+    },
+};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
@@ -9,6 +18,10 @@ use axum::{
     routing::{get, post},
 };
 use orbit_ledger::{IncomingEvent, SourceSpec, admit};
+use orbit_memory::{
+    Checkpoint, CheckpointRequest, CorrectRequest, CorrectResult, MemoryError, RememberRequest, RememberResult,
+    TaskResult,
+};
 use orbit_recall::{ExactRequest, ExactResult, SearchRequest, SearchResult};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -26,6 +39,14 @@ pub fn router(state: Arc<AppState>, config: &Config) -> Router {
         )
         .route("/v1/recall", post(recall))
         .route("/v1/recall/exact", post(exact))
+        .route("/v1/context", post(context))
+        .route("/v1/project", post(project))
+        .route("/v1/checkpoint", post(checkpoint))
+        .route("/v1/timeline", post(timeline))
+        .route("/v1/remember", post(remember))
+        .route("/v1/correct", post(correct))
+        .route("/v1/extract/next", post(extract_next))
+        .route("/v1/extract/submit", post(extract_submit))
         .nest_service("/mcp", mcp::service(state.clone(), config))
         .layer(middleware::from_fn_with_state(state.clone(), require_token))
         .with_state(state);
@@ -84,6 +105,88 @@ async fn exact(
     Json(request): Json<ExactRequest>,
 ) -> Result<Json<ExactResult>, ApiError> {
     state.recall.exact(&request).await.map(Json).map_err(internal)
+}
+
+async fn context(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<ContextRequest>,
+) -> Result<Json<ContextResult>, ApiError> {
+    memory_api::context(&state.memory, &request)
+        .await
+        .map(Json)
+        .map_err(memory_error)
+}
+
+async fn checkpoint(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<CheckpointRequest>,
+) -> Result<Json<Checkpoint>, ApiError> {
+    state.memory.checkpoint(&request).await.map(Json).map_err(memory_error)
+}
+
+async fn project(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<ProjectRequest>,
+) -> Result<Json<ProjectResult>, ApiError> {
+    memory_api::project(&state.memory, &request)
+        .await
+        .map(Json)
+        .map_err(memory_error)
+}
+
+async fn timeline(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<TimelineRequest>,
+) -> Result<Json<TimelineResult>, ApiError> {
+    memory_api::timeline(&state.memory, &request)
+        .await
+        .map(Json)
+        .map_err(memory_error)
+}
+
+async fn remember(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<RememberRequest>,
+) -> Result<Json<RememberResult>, ApiError> {
+    state.memory.remember(&request).await.map(Json).map_err(memory_error)
+}
+
+async fn correct(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<CorrectRequest>,
+) -> Result<Json<CorrectResult>, ApiError> {
+    state.memory.correct(&request).await.map(Json).map_err(memory_error)
+}
+
+async fn extract_next(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<ExtractNextRequest>,
+) -> Result<Json<ExtractNextResult>, ApiError> {
+    memory_api::next(&state.memory, &request)
+        .await
+        .map(Json)
+        .map_err(memory_error)
+}
+
+async fn extract_submit(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<ExtractSubmitRequest>,
+) -> Result<Json<TaskResult>, ApiError> {
+    let client = request.client.as_deref().unwrap_or("rest-client");
+    state
+        .memory
+        .complete_task(&request.task_id, client, &request.claims)
+        .await
+        .map(Json)
+        .map_err(memory_error)
+}
+
+/// Invalid input is the caller's to fix (422, with the reason); anything else is internal.
+fn memory_error(error: MemoryError) -> ApiError {
+    match error {
+        MemoryError::Invalid(message) => (StatusCode::UNPROCESSABLE_ENTITY, message),
+        other => internal(other),
+    }
 }
 
 fn internal(error: impl std::fmt::Display) -> ApiError {

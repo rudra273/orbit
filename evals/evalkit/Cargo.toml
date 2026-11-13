@@ -1,0 +1,8 @@
+[package]
+name = "evalkit"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Shared pieces of Orbit's evaluations: a seeded random source and statistics."
+
+[dependencies]

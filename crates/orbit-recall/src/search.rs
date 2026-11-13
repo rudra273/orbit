@@ -1,4 +1,9 @@
-//! Search over raw evidence: a dense (meaning) channel and a lexical (words) channel, fused.
+//! Recall: beliefs from the slot channel ([`crate::slot`]), and raw evidence from a dense
+//! (meaning) channel and a lexical (words) channel, fused.
+//!
+//! **The grounding gate.** `grounded` means a stored belief answers the question, with the
+//! quotes it rests on. Raw conversation alone is never `grounded`: without a reader it is
+//! related material, so it is `partial`, together with the gaps that say what is missing.
 //!
 //! Fusion is reciprocal-rank (k = 60) with the lexical channel at 0.1 of the dense weight: on the
 //! owner's history, equal weights lowered accuracy and 0.1 matched or beat dense alone
@@ -26,6 +31,8 @@ const DENSE_CHUNKS: i64 = 200;
 /// Chunks the 1-bit scan passes on to be re-ranked with full vectors.
 const BINARY_CANDIDATES: i64 = 1_000;
 const RRF_K: f64 = 60.0;
+/// Connected items returned beside the matches.
+const RELATED: usize = 5;
 const LEXICAL_WEIGHT: f64 = 0.1;
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -39,6 +46,9 @@ pub struct SearchRequest {
     /// Also search tool calls and tool output, which are excluded by default (lexical only).
     #[serde(default)]
     pub include_tool_activity: bool,
+    /// Answer as things stood at this time (RFC 3339), instead of now.
+    #[serde(default)]
+    pub as_of: Option<DateTime<Utc>>,
 }
 
 fn default_limit() -> i64 {
@@ -48,6 +58,8 @@ fn default_limit() -> i64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Channel {
+    /// Stored beliefs, by subject and predicate.
+    Slot,
     /// Close in meaning (embeddings).
     Dense,
     /// Shares words with the query (full-text search).
@@ -75,12 +87,36 @@ pub struct Hit {
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct SearchResult {
-    /// `grounded` when a hit shares words with the query; `partial` when hits are only close in
-    /// meaning — related material to check, not a confirmed match; `not_found` when nothing came back.
+    /// `grounded`: a stored belief answers the question (see `beliefs`). `conflicting`: stored
+    /// beliefs disagree and the owner has not settled it. `partial`: only related conversation
+    /// was found, or something was discussed but not decided (see `gaps`, `undecided`).
+    /// `not_found`: nothing at all. Never present a `partial` result as settled.
     pub status: Verdict,
     /// The channels that ran.
     pub channels: Vec<Channel>,
+    /// Beliefs that answer the question, best first, each with the exact words it rests on.
+    pub beliefs: Vec<orbit_memory::BeliefItem>,
+    /// For a question that chains facts: the beliefs linking what was named to the answer.
+    pub path: Vec<orbit_memory::BeliefItem>,
+    /// Suggestions that were discussed but never agreed to.
+    pub undecided: Vec<crate::slot::Undecided>,
+    /// What the question asks about that Orbit holds nothing for.
+    pub gaps: Vec<String>,
+    /// Raw conversation turns related to the question.
     pub hits: Vec<Hit>,
+    /// What is connected to the matches in the memory graph: earlier versions, the turns around
+    /// a decision, beliefs about the same things. Context, not answers.
+    pub related: Vec<Related>,
+    /// The intent the graph walk used: fact, episode, evolution, rationale, associative or project.
+    pub intent: orbit_graph::Intent,
+}
+
+/// Something connected to the matches, found by spreading activation.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Related {
+    pub activation: f32,
+    pub belief: Option<orbit_memory::BeliefItem>,
+    pub turn: Option<Hit>,
 }
 
 /// A candidate from the dense channel: the best-matching chunk of one piece of evidence.
@@ -131,14 +167,110 @@ impl Recall {
 
         let dense_hits: HashMap<Uuid, DenseHit> = dense.unwrap_or_default().into_iter().collect();
         let hits = self.hits(&ranked, &lexical, &dense_hits).await?;
-        let status = if hits.is_empty() {
+
+        let slot = crate::slot::answer(&self.memory, &request.query, request.as_of).await?;
+        if slot.understood {
+            channels.insert(0, Channel::Slot);
+        }
+        let status = if !slot.beliefs.is_empty() {
+            if slot.beliefs.iter().any(|b| b.standing == "disputed") {
+                Verdict::Conflicting
+            } else {
+                Verdict::Grounded
+            }
+        } else if hits.is_empty() && slot.undecided.is_empty() {
             Verdict::NotFound
-        } else if hits.iter().any(|h| h.matched_by.contains(&Channel::Lexical)) {
-            Verdict::Grounded
         } else {
             Verdict::Partial
         };
-        Ok(SearchResult { status, channels, hits })
+        let served: Vec<String> = slot.beliefs.iter().chain(&slot.path).map(|b| b.id.clone()).collect();
+        self.memory.disclosed(&served).await?;
+        let intent = orbit_graph::intent_in(&request.query);
+        let related = self
+            .related(&request.query, &slot, &hits, intent, request.as_of)
+            .await?;
+        Ok(SearchResult {
+            status,
+            channels,
+            beliefs: slot.beliefs,
+            path: slot.path,
+            undecided: slot.undecided,
+            gaps: slot.gaps,
+            hits,
+            related,
+            intent,
+        })
+    }
+
+    /// Spreads from the beliefs, turns and entities that matched, and returns the best connected
+    /// nodes that were not already returned.
+    async fn related(
+        &self,
+        query: &str,
+        slot: &crate::slot::SlotAnswer,
+        hits: &[Hit],
+        intent: orbit_graph::Intent,
+        as_of: Option<DateTime<Utc>>,
+    ) -> Result<Vec<Related>, RecallError> {
+        let graph = self.graph.get().await?;
+        let parse = |prefix: &str, id: &str| id.strip_prefix(prefix).and_then(|s| Uuid::parse_str(s).ok());
+        let mut seeds: Vec<(u32, f32)> = Vec::new();
+        let mut returned: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+        for b in slot.beliefs.iter().chain(&slot.path) {
+            if let Some(id) = parse("bl_", &b.id) {
+                returned.insert(id);
+                seeds.extend(graph.get(id).map(|n| (n, 1.0)));
+            }
+        }
+        for (rank, h) in hits.iter().enumerate() {
+            if let Some(id) = parse("ev_", &h.evidence_id) {
+                returned.insert(id);
+                seeds.extend(graph.get(id).map(|n| (n, 0.5 / (rank as f32 + 1.0))));
+            }
+        }
+        for m in self.memory.mentioned(query).await? {
+            seeds.extend(graph.get(m.entity_id).map(|n| (n, 0.5)));
+        }
+        let activation = orbit_graph::spread(&graph, &seeds, intent, as_of.unwrap_or_else(Utc::now));
+        let mut ranked: Vec<(u32, f32)> = activation
+            .into_iter()
+            .filter(|(n, _)| {
+                let node = &graph.nodes[*n as usize];
+                node.kind != orbit_graph::NodeKind::Entity && !returned.contains(&node.id)
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        ranked.truncate(RELATED);
+
+        let mut out = Vec::new();
+        let beliefs: Vec<Uuid> = ranked
+            .iter()
+            .filter(|(n, _)| graph.nodes[*n as usize].kind == orbit_graph::NodeKind::Belief)
+            .map(|(n, _)| graph.nodes[*n as usize].id)
+            .collect();
+        let items = self.memory.beliefs_by_id(&beliefs).await?;
+        let turns: Vec<(Uuid, f64)> = ranked
+            .iter()
+            .filter(|(n, _)| graph.nodes[*n as usize].kind == orbit_graph::NodeKind::Evidence)
+            .map(|(n, a)| (graph.nodes[*n as usize].id, f64::from(*a)))
+            .collect();
+        let turn_hits = self.hits(&turns, &[], &HashMap::new()).await?;
+        for (n, a) in &ranked {
+            let id = graph.nodes[*n as usize].id;
+            let belief = items.iter().find(|b| parse("bl_", &b.id) == Some(id)).cloned();
+            let turn = turn_hits
+                .iter()
+                .find(|h| parse("ev_", &h.evidence_id) == Some(id))
+                .cloned();
+            if belief.is_some() || turn.is_some() {
+                out.push(Related {
+                    activation: *a,
+                    belief,
+                    turn,
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// Evidence ids ranked by full-text match. Any query word may match; rarer and denser matches rank higher.

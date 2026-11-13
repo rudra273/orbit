@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "evals/embed-bench"]
+members = ["crates/*", "evals/*"]
 
 [workspace.package]
 version = "0.0.1"
@@ -16,6 +16,10 @@ orbit-revision = { path = "crates/orbit-revision" }
 orbit-import = { path = "crates/orbit-import" }
 orbit-index = { path = "crates/orbit-index" }
 orbit-embed = { path = "crates/orbit-embed" }
+orbit-memory = { path = "crates/orbit-memory" }
+orbit-graph = { path = "crates/orbit-graph" }
+evalkit = { path = "evals/evalkit" }
+orbitbench = { path = "evals/orbitbench" }
 
 anyhow = "1"
 axum = "0.8"

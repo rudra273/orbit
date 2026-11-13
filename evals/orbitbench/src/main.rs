@@ -1,0 +1,194 @@
+//! `orbitbench generate` writes a corpus; `orbitbench run` loads one into a fresh brain and scores
+//! Orbit's recall on it.
+
+use anyhow::{Context, bail};
+use clap::{Parser, Subcommand, ValueEnum};
+use orbit_embed::{Embedder, OpenRouter, Space, testing::WordHash};
+use orbit_index::{DenseIndexer, RawIndexer};
+use orbit_ledger::{Ledger, MIGRATOR};
+use orbit_recall::Recall;
+use orbitbench::{Corpus, load, score};
+use sqlx::{ConnectOptions, Executor, postgres::PgConnectOptions};
+use std::{path::PathBuf, str::FromStr, sync::Arc, time::Instant};
+use uuid::Uuid;
+
+#[derive(Parser)]
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Embed {
+    /// No dense channel: lexical search only.
+    None,
+    /// The offline word-hash embedder: tests the plumbing, not meaning.
+    WordHash,
+    /// The configured hosted model (needs OPENROUTER_API_KEY).
+    Openrouter,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Extract {
+    /// No claims: raw recall only (the Phase 0 baseline).
+    None,
+    /// Gold claims from the world, through the extraction queue and verification.
+    Oracle,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Write a corpus (world, conversations, questions) as JSON.
+    Generate {
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long, default_value_t = 100_000)]
+        tokens: usize,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Generate a corpus, load it into a fresh database, and score recall.
+    Run(RunArgs),
+}
+
+#[derive(clap::Args)]
+struct RunArgs {
+    /// A database whose name starts with `orbitbench`; it is dropped and recreated.
+    #[arg(long, env = "ORBITBENCH_DATABASE_URL")]
+    database_url: String,
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    #[arg(long, default_value_t = 100_000)]
+    tokens: usize,
+    #[arg(long, value_enum, default_value_t = Embed::None)]
+    embed: Embed,
+    #[arg(long, default_value = "qwen/qwen3-embedding-8b")]
+    model: String,
+    #[arg(long, default_value_t = 4096)]
+    dims: usize,
+    #[arg(long, default_value = "deepinfra,nebius", value_delimiter = ',')]
+    providers: Vec<String>,
+    #[arg(long, value_enum, default_value_t = Extract::None)]
+    extract: Extract,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    match Args::parse().command {
+        Command::Generate { seed, tokens, out } => {
+            let corpus = Corpus::generate(seed, tokens);
+            std::fs::write(&out, serde_json::to_vec(&corpus)?)?;
+            println!(
+                "{} sessions, ~{} tokens, {} questions → {}",
+                corpus.sessions.len(),
+                corpus.tokens(),
+                corpus.questions.len(),
+                out.display()
+            );
+            Ok(())
+        }
+        Command::Run(args) => run(args).await,
+    }
+}
+
+async fn run(args: RunArgs) -> anyhow::Result<()> {
+    let RunArgs {
+        database_url,
+        seed,
+        tokens,
+        embed,
+        model,
+        dims,
+        providers,
+        extract,
+    } = args;
+    let model = model.as_str();
+    let pool = fresh_database(&database_url).await?;
+    MIGRATOR.run(&pool).await?;
+    let tenant = Uuid::from_u128(0x0b_be_4c_00 + u128::from(seed));
+
+    let corpus = Corpus::generate(seed, tokens);
+    println!(
+        "OrbitBench · seed {seed} · {} sessions · ~{} tokens · {} questions · embed {}",
+        corpus.sessions.len(),
+        corpus.tokens(),
+        corpus.questions.len(),
+        match embed {
+            Embed::None => "none".to_string(),
+            Embed::WordHash => "word-hash (offline)".to_string(),
+            Embed::Openrouter => format!("{model}@{dims}"),
+        }
+    );
+
+    let t = Instant::now();
+    let ids = load::load(&Ledger::new(pool.clone(), tenant), &corpus).await?;
+    let raw = RawIndexer::new(pool.clone(), tenant);
+    while raw.run_once(1_000).await? > 0 {}
+    println!("loaded and indexed lexically in {:.1}s", t.elapsed().as_secs_f64());
+
+    let embedder: Option<Arc<dyn Embedder>> = match embed {
+        Embed::None => None,
+        Embed::WordHash => Some(Arc::new(WordHash)),
+        Embed::Openrouter => {
+            let key = std::env::var("OPENROUTER_API_KEY").context("OPENROUTER_API_KEY is not set")?;
+            Some(Arc::new(OpenRouter::new(key, providers)?))
+        }
+    };
+    if let Some(embedder) = &embedder {
+        let space = match embed {
+            Embed::WordHash => Space::hosted("test/word-hash", 1024),
+            _ => Space::hosted(model, dims),
+        };
+        let t = Instant::now();
+        let dense = DenseIndexer::new(pool.clone(), tenant, space, embedder.clone());
+        dense.register().await?;
+        let mut chunks = 0;
+        loop {
+            let n = dense.run_once(500).await?;
+            if n == 0 {
+                break;
+            }
+            chunks += n;
+        }
+        dense.run_once(500).await?;
+        println!("embedded {chunks} chunks in {:.1}s", t.elapsed().as_secs_f64());
+    }
+
+    if let Extract::Oracle = extract {
+        let t = Instant::now();
+        let report =
+            orbitbench::oracle::extract(&orbit_memory::Memory::new(pool.clone(), tenant), &corpus, &ids).await?;
+        println!(
+            "oracle extraction: {} tasks, {} claims proposed, {} accepted, {} rejected in {:.1}s",
+            report.tasks,
+            report.proposed,
+            report.accepted,
+            report.rejected.len(),
+            t.elapsed().as_secs_f64()
+        );
+        for reason in report.rejected.iter().take(5) {
+            println!("  rejected: {reason}");
+        }
+    }
+
+    let recall = Recall::new(pool.clone(), tenant, embedder);
+    let by_suite = score::run(&recall, &corpus, &ids).await?;
+    println!("\n{}", score::table(&by_suite));
+    Ok(())
+}
+
+/// Drops and recreates the benchmark database. Refuses any database not named `orbitbench…`, so a
+/// mistyped URL can never wipe a real brain.
+async fn fresh_database(url: &str) -> anyhow::Result<sqlx::PgPool> {
+    let options = PgConnectOptions::from_str(url)?;
+    let name = options.get_database().unwrap_or_default().to_string();
+    if !name.starts_with("orbitbench") || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        bail!("refusing to use database {name:?}: the benchmark database's name must start with `orbitbench`");
+    }
+    let mut admin = options.clone().database("postgres").connect().await?;
+    admin
+        .execute(format!("drop database if exists {name} with (force)").as_str())
+        .await?;
+    admin.execute(format!("create database {name}").as_str()).await?;
+    Ok(sqlx::PgPool::connect_with(options).await?)
+}

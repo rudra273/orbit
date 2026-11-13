@@ -25,7 +25,7 @@ Build the part that can never be wrong, and the means to measure everything afte
 | Retrieval over evidence | `orbit_recall` and `orbit_exact` on a minimal single-user MCP server — this is Option C from [04](../research/04-architecture-options.md) |
 | Evaluation harness | Invariants 1–3; OrbitBench generator at 100k and 1M tokens; LongMemEval-S under protocol; a first dogfood question set |
 
-**Progress (2026-11-13):** ledger, admission, Claude Code and Codex importers, raw full-text and literal indexing, `orbit_recall` and `orbit_exact` over REST and MCP — done and run on the owner's real history. The dense channel is built: Qwen3-Embedding-8B at 4096 dimensions through OpenRouter, chosen by the embedding benchmark on the owner's history ([evals/embed-bench](../../evals/embed-bench/README.md)), stored in pgvector with a 1-bit copy for a two-stage scan, and fused with full-text search; checked live end to end on 2026-11-13. Measured gap: a new query's embedding through OpenRouter takes 1.0–2.0 s from the owner's laptop in India (median 1.37 s) even after racing two providers, against the 150 ms fast-path budget in [08](../architecture/08-retrieval.md); repeated queries come from a cache in ~10 ms. Most of the time is OpenRouter and provider time, not distance. Open: that latency (next test: a provider's own API, from the deployment region), the evaluation harness, the dogfood questions.
+**Progress (2026-11-13):** ledger, admission, Claude Code and Codex importers, raw full-text and literal indexing, `orbit_recall` and `orbit_exact` over REST and MCP — done and run on the owner's real history. The dense channel is built: Qwen3-Embedding-8B at 4096 dimensions through OpenRouter, chosen by the embedding benchmark on the owner's history ([evals/embed-bench](../../evals/embed-bench/README.md)), stored in pgvector with a 1-bit copy for a two-stage scan, and fused with full-text search; checked live end to end on 2026-11-13. Measured gap: a new query's embedding through OpenRouter takes 1.0–2.0 s from the owner's laptop in India (median 1.37 s) even after racing two providers, against the 150 ms fast-path budget in [08](../architecture/08-retrieval.md); repeated queries come from a cache in ~10 ms. Most of the time is OpenRouter and provider time, not distance. Evaluation harness (2026-11-13): invariants 1–3 pass in their Phase 0 form (`evals/invariants`; INV-3 caught and fixed a look-alike literal being returned in place of the exact one); OrbitBench generates corpora with computed answers and records the Phase 0 baselines at 100k and 1M tokens ([evals/orbitbench](../../evals/orbitbench/README.md)). LongMemEval is deferred by the owner's decision. Open: the query-embedding latency (next test: a provider's own API, from the deployment region), the dogfood questions (only the owner can write them), and daily use.
 
 **Exit:** ledger invariants pass · baseline numbers recorded on every suite · the token-flow figures in [16](16-cost-and-scale.md) replaced by measurements · the owner uses it daily.
 
@@ -43,6 +43,23 @@ Build the part that can never be wrong, and the means to measure everything afte
 
 **Exit:** better than Phase 0 on the Update, Temporal, Scope, Correction and Epistemic suites · invariants 4, 5, 6, 8, 9 pass · zero literal corruption.
 
+**Progress (2026-11-13).** Extraction is done by the **connected AI**, not by a model Orbit calls (owner's decision): `orbit_extract_next` hands out unprocessed conversation, `orbit_extract_submit` takes claims back, and every quote is verified byte for byte before anything is stored (`crates/orbit-memory`). Built and tested:
+- **Claims and beliefs:** anchor-verified intake with Orbit-written statements; bitemporal belief versions through Scope-Before-Supersede replay; the integrity floors; the review queue.
+- **Recall:** the slot channel and grounding gate in `orbit_recall`, and believed values first in `orbit_exact`.
+- **New tools:** `orbit_timeline`, `orbit_remember` and `orbit_correct`.
+- **Invariants:** INV-4, 5, 6, 8 and 9 pass (`evals/invariants`).
+
+On OrbitBench at 1M tokens with **oracle extraction** (gold claims through the real queue and verification), every answerable suite answers correctly (Semantic, Update, Correction, Temporal, Scope, MultiHop, Exact), with no stale answers, and every lure and unratified suggestion is abstained on, against the Phase 0 floor in [evals/orbitbench](../../evals/orbitbench/README.md). That measures the memory layers, not extraction or question understanding. Templated questions match the predicate cues; real questions will not always.
+
+A live check with an AI doing the extraction through the tools found and fixed one flaw (a change was scored implicit because the turn did not repeat the project's name).
+
+Not built yet:
+- `orbit_context`, OAuth and grants, and the capture hooks;
+- the minimal UI;
+- segmentation and salience — extraction is per conversation stretch;
+- an Epistemic suite in OrbitBench;
+- a measurement of real AI extraction quality.
+
 ### Phase 2 — Association, consolidation, projects · ~8–12 weeks
 
 | Build | Detail |
@@ -56,6 +73,31 @@ Build the part that can never be wrong, and the means to measure everything afte
 | Security | Firewall hardening; injection, poisoning and grant-leak suites |
 
 **Exit:** better than Phase 1 on Multi-hop, Cross-client, Project and Rationale suites · each mechanism justified by its ablation or removed · security gates pass.
+
+**Progress (2026-11-13).** Typed Spreading Activation is built (`crates/orbit-graph`):
+- **Graph:** a per-brain graph of entities, believed versions and conversation turns, projected from PostgreSQL and rebuilt when the brain changes.
+- **Walk:** push-method spreading with the intent weights of [08 §5.3](../architecture/08-retrieval.md#53-initial-weights), the fan effect, stop nodes, validity at the reference time, and lateral inhibition.
+- **Recall:** `orbit_recall` returns what is connected to its matches as `related`, with the intent it used. An evolution question brings replaced versions along, and a test checks it.
+
+Project memory v1 is built too:
+- `project_binding` from git remote, root commit or folder;
+- a living brief assembled from the project's beliefs by template, each line citing its belief ids, with undecided suggestions listed apart;
+- `orbit_context` returns the brief, and `since` returns the beliefs changed after a time;
+- `orbit_project` resolves, binds and briefs;
+- `orbit export agents-md` writes the brief as `AGENTS.md` with belief ids in comments.
+
+Not yet:
+- an ablation of spreading against the slot channel alone;
+- the Rationale, Cross-client and Project suites;
+- consolidation (sleep cycles, views, Echo Guard);
+- intentions with triggers;
+- the budgeted context weaver.
+
+`AGENTS.md` import is built: `orbit import agents-md` stores each section as `user_artifact` evidence anchored to the file and commit. Files Orbit generated itself are skipped.
+
+The Echo Guard is built for assistants: the disclosure log records what recall and context served. An assistant claim repeating a belief served in the last 24 hours is marked `echo_of_belief` and left out of revision, and a test checks it. Recognising a user who merely repeats served content is not done.
+
+Working memory v1 is built: `orbit_checkpoint` records where work stands (summary, next steps, the agent's account of decisions, artefacts). The note is stored as `agent` evidence, and `orbit_context` shows a project's latest checkpoints as its handoff.
 
 ### Phase 3 — Orbit UI and trust
 

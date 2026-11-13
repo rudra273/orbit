@@ -1,0 +1,23 @@
+[package]
+name = "invariants"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Orbit's invariants (docs/validation/15-evaluation.md §3), checked on generated corpora."
+
+[dependencies]
+orbit-core.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+orbit-embed = { workspace = true, features = ["testing"] }
+orbit-index.workspace = true
+orbit-memory.workspace = true
+orbit-graph.workspace = true
+orbit-ledger.workspace = true
+orbit-recall.workspace = true
+orbitbench.workspace = true
+tokio.workspace = true

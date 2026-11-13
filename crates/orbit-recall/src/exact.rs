@@ -1,8 +1,9 @@
 //! Exact recall: commands, paths, URLs, versions and code, returned byte for byte.
 //!
 //! Matches come from the literal index, never from generated text. A request is
-//! matched two ways: as the string itself (typo-tolerant lookup) and as a
-//! description, via the literals inside the best search hits.
+//! matched three ways, in this order of trust: as the string itself (byte-identical first,
+//! then typo-tolerant); as the value of a stored belief that answers the description; and
+//! via the literals inside the best search hits.
 
 use crate::{Recall, RecallError, SearchRequest, Verdict, text::floor_boundary};
 use chrono::{DateTime, Utc};
@@ -84,8 +85,11 @@ impl Recall {
                 query: request.what.clone(),
                 limit: DESCRIPTIVE_HITS,
                 include_tool_activity: true,
+                as_of: None,
             })
             .await?;
+        // Values of beliefs that answer the description: the slot channel's answer.
+        let believed: Vec<Uuid> = described.beliefs.iter().filter_map(|b| b.literal_id).collect();
         let ranked: Vec<Uuid> = described
             .hits
             .iter()
@@ -95,17 +99,25 @@ impl Recall {
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(
             "with direct as (
-               select l.literal_id, 0 as rank, similarity(l.norm, lower($2)) as sim
+               select l.literal_id, 0 as rank, similarity(l.norm, lower($2)) as sim, l.exact = $2 as identical,
+                      false as believed
                from literal l
                where l.tenant_id = $1 and (l.norm % lower($2) or l.norm like '%' || lower($2) || '%')
              ),
              described as (
-               select o.literal_id, array_position($5::uuid[], o.evidence_id) as rank, 0::real as sim
+               select o.literal_id, array_position($5::uuid[], o.evidence_id) as rank, 0::real as sim, false as identical,
+                      false as believed
                from literal_occurrence o
                where o.tenant_id = $1 and o.evidence_id = any($5)
              ),
+             believed as (
+               select b.literal_id, -1 as rank, 0::real as sim, false as identical, true as believed
+               from unnest($7::uuid[]) as b(literal_id)
+             ),
              candidates as (
-               select literal_id, min(rank) as rank, max(sim) as sim from (select * from direct union all select * from described) c
+               select literal_id, min(rank) as rank, max(sim) as sim, bool_or(identical) as identical,
+                      bool_or(believed) as believed
+               from (select * from direct union all select * from described union all select * from believed) c
                group by literal_id
              )
              select l.exact, l.kind, o.role, o.evidence_id, o.byte_start, o.byte_end, e.occurred_at, s.app, e.content
@@ -115,7 +127,10 @@ impl Recall {
              join evidence e on e.tenant_id = $1 and e.evidence_id = o.evidence_id
              join source s on s.tenant_id = $1 and s.source_id = e.source_id
              where e.erased_at is null and e.content is not null and ($3::text is null or l.kind = $3) and ($4::text is null or o.role = $4)
-             order by c.sim desc, c.rank asc, e.occurred_at desc
+             -- A byte-identical literal outranks any fuzzy match: trigram similarity ignores
+             -- invisible and look-alike characters, so it cannot tell such strings apart (INV-3).
+             -- Then the value of a stored belief that answers the description, then fuzzy matches.
+             order by c.identical desc, c.believed desc, c.sim desc, c.rank asc, e.occurred_at desc
              limit $6",
         )
         .bind(self.tenant_id)
@@ -124,6 +139,7 @@ impl Recall {
         .bind(role)
         .bind(&ranked)
         .bind(limit)
+        .bind(&believed)
         .fetch_all(&mut *tx)
         .await?;
 

@@ -21,6 +21,18 @@ pub async fn raw(indexer: RawIndexer) {
     }
 }
 
+/// Beliefs resting on claims that were retracted since (erased evidence) are recomputed.
+pub async fn settle(memory: orbit_memory::Memory) {
+    loop {
+        match memory.settle().await {
+            Ok(n) if n > 0 => tracing::info!(slots = n, "beliefs recomputed after retraction"),
+            Ok(_) => {}
+            Err(error) => tracing::error!(%error, "settling beliefs failed"),
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+}
+
 /// Embedding. A failing provider only delays the dense channel; it backs off up to five minutes.
 pub async fn dense(indexer: DenseIndexer) {
     let mut backoff = Duration::from_secs(10);

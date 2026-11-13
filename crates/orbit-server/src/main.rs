@@ -7,6 +7,7 @@ mod auth;
 mod config;
 mod indexing;
 mod mcp;
+mod memory_api;
 mod routes;
 
 use anyhow::Context;
@@ -23,6 +24,7 @@ const QUERY_CACHE: usize = 2_048;
 pub struct AppState {
     pub ledger: Ledger,
     pub recall: Recall,
+    pub memory: orbit_memory::Memory,
     pub token: String,
 }
 
@@ -37,6 +39,10 @@ async fn main() -> anyhow::Result<()> {
     MIGRATOR.run(&pool).await.context("migrations failed")?;
 
     tokio::spawn(indexing::raw(RawIndexer::new(pool.clone(), config.tenant_id)));
+    tokio::spawn(indexing::settle(orbit_memory::Memory::new(
+        pool.clone(),
+        config.tenant_id,
+    )));
 
     let embedder: Option<Arc<dyn Embedder>> = match &config.embedding {
         Some(embedding) => {
@@ -66,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
 
     let state = Arc::new(AppState {
         ledger: Ledger::new(pool.clone(), config.tenant_id),
+        memory: orbit_memory::Memory::new(pool.clone(), config.tenant_id),
         recall: Recall::new(pool, config.tenant_id, embedder),
         token: config.token.clone(),
     });

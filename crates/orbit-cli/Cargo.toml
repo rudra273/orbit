@@ -11,6 +11,8 @@ path = "src/main.rs"
 [dependencies]
 orbit-import.workspace = true
 orbit-ledger.workspace = true
+orbit-core.workspace = true
+chrono.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 reqwest.workspace = true

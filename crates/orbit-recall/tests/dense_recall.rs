@@ -88,6 +88,7 @@ fn ask(query: &str) -> SearchRequest {
         query: query.into(),
         limit: 5,
         include_tool_activity: false,
+        as_of: None,
     }
 }
 
@@ -185,7 +186,7 @@ async fn searches_by_meaning_and_returns_the_passage_that_matched(pool: PgPool) 
         .await
         .unwrap();
     assert_eq!(result.channels, vec![Channel::Dense, Channel::Lexical]);
-    assert_eq!(result.status, Verdict::Grounded);
+    assert_eq!(result.status, Verdict::Partial);
     let hit = &result.hits[0];
     assert_eq!(hit.text, LONG_TAIL, "the matching chunk, not the start of the reply");
     assert!(hit.truncated);
@@ -216,7 +217,7 @@ async fn falls_back_to_words_when_the_provider_is_down(pool: PgPool) {
 
     let result = recall.search(&ask("deploy staging")).await.unwrap();
     assert_eq!(result.channels, vec![Channel::Lexical]);
-    assert_eq!(result.status, Verdict::Grounded);
+    assert_eq!(result.status, Verdict::Partial);
     assert_eq!(result.hits[0].matched_by, vec![Channel::Lexical]);
 
     let failing = DenseIndexer::new(pool.clone(), TENANT, space, Arc::new(Down));
@@ -359,6 +360,7 @@ async fn text_that_is_never_embedded_is_still_found_by_its_words(pool: PgPool) {
             query: "where is the wallet recovery phrase".into(),
             limit: 1,
             include_tool_activity: false,
+            as_of: None,
         })
         .await
         .unwrap();

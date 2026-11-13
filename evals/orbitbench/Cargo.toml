@@ -1,0 +1,23 @@
+[package]
+name = "orbitbench"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Orbit's generated benchmark: a simulated world, its conversations, and questions with computed answers."
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+evalkit.workspace = true
+orbit-core.workspace = true
+orbit-embed = { workspace = true, features = ["testing"] }
+orbit-index.workspace = true
+orbit-ledger.workspace = true
+orbit-memory.workspace = true
+orbit-recall.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+uuid.workspace = true

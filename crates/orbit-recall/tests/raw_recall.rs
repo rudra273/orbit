@@ -66,10 +66,15 @@ async fn finds_what_was_said_and_reports_when_nothing_matches(pool: PgPool) {
             query: "how do we deploy staging".into(),
             limit: 5,
             include_tool_activity: false,
+            as_of: None,
         })
         .await
         .unwrap();
-    assert_eq!(hit.status, Verdict::Grounded);
+    assert_eq!(
+        hit.status,
+        Verdict::Partial,
+        "raw conversation alone is related material, not a grounded answer"
+    );
     assert_eq!(hit.hits[0].author, "user");
 
     let miss = recall
@@ -77,6 +82,7 @@ async fn finds_what_was_said_and_reports_when_nothing_matches(pool: PgPool) {
             query: "kubernetes".into(),
             limit: 5,
             include_tool_activity: false,
+            as_of: None,
         })
         .await
         .unwrap();

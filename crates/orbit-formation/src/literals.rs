@@ -20,6 +20,19 @@ pub enum LiteralKind {
     Version,
 }
 
+impl LiteralKind {
+    /// The spelling stored in the literal index.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LiteralKind::Code => "code",
+            LiteralKind::Command => "command",
+            LiteralKind::Url => "url",
+            LiteralKind::Path => "path",
+            LiteralKind::Version => "version",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Literal {
     pub kind: LiteralKind,

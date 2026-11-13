@@ -5,12 +5,14 @@
 
 pub mod exact;
 pub mod search;
+pub mod slot;
 mod text;
 
 pub use exact::{ExactMatch, ExactRequest, ExactResult, LiteralRole};
 pub use search::{Channel, Hit, SearchRequest, SearchResult};
 
 use orbit_embed::Embedder;
+use orbit_memory::Memory;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -31,6 +33,8 @@ pub enum Verdict {
 pub enum RecallError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Memory(#[from] orbit_memory::MemoryError),
 }
 
 /// Recall over one brain, backed by PostgreSQL.
@@ -40,14 +44,22 @@ pub struct Recall {
     tenant_id: Uuid,
     /// Embeds queries for the dense channel; without one, search is by words only.
     embedder: Option<Arc<dyn Embedder>>,
+    /// Beliefs, for the slot channel.
+    memory: Memory,
+    /// The graph, for spreading activation from what matched to what is connected.
+    graph: Arc<orbit_graph::GraphCache>,
 }
 
 impl Recall {
     pub fn new(pool: PgPool, tenant_id: Uuid, embedder: Option<Arc<dyn Embedder>>) -> Self {
+        let memory = Memory::new(pool.clone(), tenant_id);
+        let graph = Arc::new(orbit_graph::GraphCache::new(pool.clone(), tenant_id));
         Self {
             pool,
             tenant_id,
             embedder,
+            memory,
+            graph,
         }
     }
 

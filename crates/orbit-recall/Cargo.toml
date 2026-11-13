@@ -7,6 +7,8 @@ publish.workspace = true
 [dependencies]
 orbit-core.workspace = true
 orbit-embed.workspace = true
+orbit-memory.workspace = true
+orbit-graph.workspace = true
 chrono.workspace = true
 pgvector.workspace = true
 schemars.workspace = true

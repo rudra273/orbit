@@ -1,6 +1,10 @@
-//! `orbit`: the command-line client. Imports history into a running Orbit server.
+//! `orbit`: the command-line client. Imports history into a running Orbit server, and captures
+//! agent sessions live through hooks.
 
+mod artifact;
 mod client;
+mod export;
+mod hook;
 mod import;
 
 use clap::{Parser, Subcommand};
@@ -32,6 +36,45 @@ enum Command {
         #[arg(long, default_value_t = 16 * 1024, global = true)]
         max_tool_output_bytes: usize,
     },
+    /// Projects: bind this repository to a project.
+    Project {
+        #[command(subcommand)]
+        action: ProjectCommand,
+    },
+    /// Write what Orbit knows in another format.
+    Export {
+        #[command(subcommand)]
+        what: ExportCommand,
+    },
+    /// Run as an agent hook: reads the hook's JSON on stdin and stores the session's new turns.
+    Hook {
+        #[command(subcommand)]
+        agent: HookAgent,
+    },
+}
+
+#[derive(Subcommand, Clone)]
+pub enum ProjectCommand {
+    /// Tie this repository's git remote, root commit and folder to the named project.
+    Bind { name: String },
+}
+
+#[derive(Subcommand, Clone)]
+pub enum ExportCommand {
+    /// The project's living brief as an AGENTS.md file.
+    AgentsMd {
+        /// The project, when this repository is not bound to one.
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long, default_value = "AGENTS.md")]
+        out: PathBuf,
+    },
+}
+
+#[derive(Subcommand, Clone)]
+pub enum HookAgent {
+    /// Claude Code; register on the Stop event (see the README).
+    ClaudeCode,
 }
 
 #[derive(Subcommand, Clone)]
@@ -45,6 +88,11 @@ pub enum Source {
     Codex {
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+    /// A project instruction file such as AGENTS.md or CLAUDE.md, as the user's own artefact.
+    AgentsMd {
+        #[arg(default_value = "AGENTS.md")]
+        path: PathBuf,
     },
 }
 
@@ -64,7 +112,39 @@ async fn main() -> anyhow::Result<()> {
                 let token = cli.token.ok_or_else(|| anyhow::anyhow!("ORBIT_TOKEN is not set"))?;
                 Some(client::Client::new(cli.url, token))
             };
+            if let Source::AgentsMd { path } = &from {
+                let client = client.ok_or_else(|| anyhow::anyhow!("--dry-run is not supported for files"))?;
+                return artifact::agents_md(&client, path).await;
+            }
             import::run(&from, &options, client.as_ref()).await
         }
+        Command::Project { action } => {
+            let client = authed(cli.url, cli.token)?;
+            match action {
+                ProjectCommand::Bind { name } => export::bind(&client, &name).await,
+            }
+        }
+        Command::Export { what } => {
+            let client = authed(cli.url, cli.token)?;
+            match what {
+                ExportCommand::AgentsMd { project, out } => export::agents_md(&client, project, &out).await,
+            }
+        }
+        Command::Hook { agent } => {
+            let Some(token) = cli.token else {
+                eprintln!("orbit hook: ORBIT_TOKEN is not set");
+                return Ok(());
+            };
+            let client = client::Client::new(cli.url, token);
+            match agent {
+                HookAgent::ClaudeCode => hook::claude_code(&client).await,
+            }
+            Ok(())
+        }
     }
+}
+
+fn authed(url: String, token: Option<String>) -> anyhow::Result<client::Client> {
+    let token = token.ok_or_else(|| anyhow::anyhow!("ORBIT_TOKEN is not set"))?;
+    Ok(client::Client::new(url, token))
 }

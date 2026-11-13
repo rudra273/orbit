@@ -6,12 +6,24 @@ use serde::Deserialize;
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
+type VerifyRow = (
+    i64,
+    Option<Vec<u8>>,
+    Vec<u8>,
+    Option<Vec<u8>>,
+    Vec<u8>,
+    String,
+    chrono::DateTime<chrono::Utc>,
+);
+
 #[derive(Debug, thiserror::Error)]
 pub enum LedgerError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error("the stored hash chain is corrupt")]
     CorruptChain,
+    #[error("evidence row {chain_seq} fails verification: {reason}")]
+    Tampered { chain_seq: i64, reason: &'static str },
 }
 
 /// Where evidence comes from: one conversation, document or transcript.
@@ -176,6 +188,51 @@ impl Ledger {
 
         tx.commit().await?;
         Ok(results)
+    }
+
+    /// Re-derives the whole hash chain and every content hash (INV-1). Returns the number of rows
+    /// checked. Erased evidence keeps its content hash, so the chain still verifies after erasure.
+    pub async fn verify(&self) -> Result<u64, LedgerError> {
+        const PAGE: i64 = 1_000;
+        let mut prev: Option<[u8; 32]> = None;
+        let mut expected_seq = 1;
+        loop {
+            let mut tx = self.begin().await?;
+            let rows: Vec<VerifyRow> = sqlx::query_as(
+                "select chain_seq, prev_hash, row_hash, content, content_sha256, idempotency_key, occurred_at
+                 from evidence where tenant_id = $1 and chain_seq >= $2 order by chain_seq limit $3",
+            )
+            .bind(self.tenant_id)
+            .bind(expected_seq)
+            .bind(PAGE)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            if rows.is_empty() {
+                return Ok((expected_seq - 1) as u64);
+            }
+            for (chain_seq, stored_prev, stored_hash, content, content_sha, key, occurred_at) in rows {
+                let fail = |reason| LedgerError::Tampered { chain_seq, reason };
+                if chain_seq != expected_seq {
+                    return Err(fail("a row is missing before this one"));
+                }
+                if stored_prev.as_deref() != prev.as_ref().map(|p| &p[..]) {
+                    return Err(fail("previous hash does not match the row before"));
+                }
+                let content_sha: [u8; 32] = content_sha.as_slice().try_into().map_err(|_| fail("bad hash length"))?;
+                if let Some(content) = &content
+                    && orbit_core::sha256(content) != content_sha
+                {
+                    return Err(fail("content does not match its hash"));
+                }
+                let hash = row_hash(prev.as_ref(), &content_sha, &key, occurred_at.timestamp_micros());
+                if stored_hash.as_slice() != hash {
+                    return Err(fail("row hash does not match"));
+                }
+                prev = Some(hash);
+                expected_seq += 1;
+            }
+        }
     }
 
     /// Opens a transaction scoped to this brain and serialised against its other writers.

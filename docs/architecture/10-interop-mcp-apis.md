@@ -69,6 +69,8 @@ Ten tools. A small surface matters: every tool description costs context in ever
 | `orbit_correct` | Correct, retract, confirm, mark outdated or re-scope a memory | Versioned write | `orbit:correct` |
 | `orbit_project` | Resolve, bind, create or list projects | Read / write | `orbit:projects` |
 
+**Extraction tools (2026-11-13).** Orbit holds no model for extraction; the connected AI does it. `orbit_extract_next` leases the next unprocessed stretch of a conversation, with the predicate catalogue and instructions, for 15 minutes. `orbit_extract_submit` takes back claim proposals: structure (subject, predicate, object, scope, act, speaker) and exact quotes only, never a free-text statement. Orbit verifies every quote, copies values from inside them, writes the statement itself, and reports a reason for each rejection. MCP sampling would have let the server borrow the client's model, but it is deprecated in the 2026-07-28 revision; plain tools do the same job and work in every client.
+
 Design rules: read tools carry `readOnlyHint`; writes are additive and idempotent (nothing an AI can call deletes anything); every tool has an `outputSchema` and returns `structuredContent` plus the same JSON as text, as the specification recommends; errors a model can fix are tool errors (`isError: true`) with a concrete instruction.
 
 ### 3.1 Key input schemas

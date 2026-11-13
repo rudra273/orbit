@@ -7,9 +7,9 @@ The design is in [docs/](docs/README.md).
 
 ## Status
 
-**Phase 0 (floor and yardstick), in progress.** Your agent history can be imported, stored as exact evidence, searched by meaning and by words, and recalled over REST and MCP. Still to do in Phase 0: the evaluation harness.
+**Phase 0 (floor and yardstick):** built, with its evaluation harness (invariants and OrbitBench baselines). What remains needs the owner: the dogfood questions and daily use.
 
-The pure core of Phase 1 (formation checks and belief revision) is also built and tested, but not wired in.
+**Phase 1 (claims and beliefs), in progress.** Connected AIs extract claims through Orbit's tools, and Orbit verifies every quote before storing anything. Beliefs are versioned in time, and `orbit_recall` answers from them first. See `docs/validation/17-roadmap-risks.md` for what is built and what is not.
 
 ## Layout
 
@@ -20,7 +20,9 @@ The pure core of Phase 1 (formation checks and belief revision) is also built an
 | `crates/orbit-import` | Parsers for agent transcripts on disk: Claude Code and Codex |
 | `crates/orbit-embed` | Embedding spaces and providers (OpenRouter); the only crate that knows a model's name |
 | `crates/orbit-index` | Raw indexing of new evidence: full-text vectors, literals (commands, paths, URLs, versions, code) and embeddings |
-| `crates/orbit-recall` | Recall over raw evidence: search by meaning and by words, fused, and byte-exact literal lookup |
+| `crates/orbit-memory` | Claims and beliefs: the extraction queue for connected AIs, verified intake, bitemporal revision, belief lookup, remember and correct |
+| `crates/orbit-graph` | The per-brain graph, projected from PostgreSQL into memory, and Typed Spreading Activation over it |
+| `crates/orbit-recall` | Recall: the slot channel over beliefs with the grounding gate; search by meaning and by words over raw evidence; byte-exact literal lookup |
 | `crates/orbit-server` | The engine: ingest, recall and exact over REST; `orbit_recall` and `orbit_exact` over MCP; background indexing |
 | `crates/orbit-cli` | The `orbit` command: `orbit import claude-code`, `orbit import codex` |
 | `crates/orbit-formation` | Phase 1: deterministic checks on model output (literals, handle templates, anchor-verified claims) |
@@ -66,6 +68,36 @@ Who said what is kept:
 - **Assistant text and tool calls:** marked `agent`.
 - **Client-injected text:** stored as `system`, not as yours. In Codex, only the first block of a user message counts as typed; the rest is client context.
 
+## Capture sessions live
+
+Instead of re-running the import, Claude Code can send each turn as it finishes. Add a `Stop` hook to `~/.claude/settings.json` that runs `orbit hook claude-code`, with `ORBIT_URL` and `ORBIT_TOKEN` in its environment:
+
+```json
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "orbit hook claude-code" } ] } ] } }
+```
+
+The hook reads the transcript Claude Code names and stores only new turns. A failure is printed and never blocks the agent. For Codex, run `make import` on a schedule for now.
+
+## Projects
+
+In a repository, bind it once, then write its brief as `AGENTS.md` whenever you like:
+
+```bash
+orbit project bind Orbit
+```
+
+```bash
+orbit export agents-md
+```
+
+The file is generated from Orbit's beliefs, with their ids in comments. Orbit stays the record: correct a memory through Orbit, not by editing the file.
+
+To go the other way, import a hand-written `AGENTS.md` or `CLAUDE.md` as your own artefact, to be learned from like a conversation:
+
+```bash
+orbit import agents-md CLAUDE.md
+```
+
 ## Connect an AI client
 
 The MCP endpoint is `http://127.0.0.1:8787/mcp`, with the token as a bearer header. For Claude Code:
@@ -76,10 +108,19 @@ claude mcp add --transport http orbit http://127.0.0.1:8787/mcp --header "Author
 
 Tools:
 
-- **`orbit_recall`:** searches what was said, by you and assistants, by meaning and by words, with when and where. Status `grounded` means a hit shares the query's words; `partial` means hits are only close in meaning.
-- **`orbit_exact`:** returns a command, path, URL, version or code block byte for byte, or `not_found`.
+Read:
+- **`orbit_context`:** start here. Your standing preferences and the project's living brief (from its git remote, root commit, folder or name), plus the current beliefs about what the task names. Pass `since` to get only what changed.
+- **`orbit_recall`:** beliefs that answer the question, with your words behind each, then related conversation. Status `grounded` means a stored belief answers it; `partial` means only related conversation was found, or something was discussed but never decided.
+- **`orbit_exact`:** a command, path, URL, version or code block, byte for byte, or `not_found`.
+- **`orbit_timeline`:** every version of the beliefs about something, oldest first.
 
-Both read only. REST equivalents: `POST /v1/recall`, `POST /v1/recall/exact`.
+Write (additive; nothing a client can call deletes anything):
+- **`orbit_remember`** and **`orbit_correct`**.
+- **`orbit_project`:** resolve or bind a repository to a project, or get its brief as `AGENTS.md`.
+- **`orbit_checkpoint`:** record where work stands. The next agent on the project sees it in `orbit_context`.
+- **`orbit_extract_next`** and **`orbit_extract_submit`:** the connected AI reads unprocessed conversation and proposes claims, and Orbit verifies every quote byte for byte before storing them.
+
+REST equivalents live under `/v1/` (`context`, `recall`, `recall/exact`, `timeline`, `project`, `checkpoint`, `remember`, `correct`, `extract/next`, `extract/submit`).
 
 ## Test
 
