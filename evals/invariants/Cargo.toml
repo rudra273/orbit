@@ -21,3 +21,4 @@ orbit-ledger.workspace = true
 orbit-recall.workspace = true
 orbitbench.workspace = true
 tokio.workspace = true
+serde_json.workspace = true

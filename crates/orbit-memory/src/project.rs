@@ -59,6 +59,8 @@ pub struct Brief {
 /// Section order and titles, by belief kind.
 const SECTIONS: &[(&str, &str)] = &[
     ("project.stack", "Stack"),
+    ("project.rationale", "Why"),
+    ("project.decision", "Rejected options"),
     ("project.architecture", "Architecture"),
     ("project.procedure", "Commands"),
     ("project.config", "Configuration"),

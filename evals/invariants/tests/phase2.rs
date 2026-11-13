@@ -129,3 +129,75 @@ async fn consolidation_links_only_what_a_client_states_validly(pool: PgPool) {
             .any(|e| e.to == b && e.kind == orbit_graph::EdgeKind::Associated)
     );
 }
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn a_why_question_gets_the_reason_for_the_decision_it_names(pool: PgPool) {
+    let corpus = Corpus::generate(6, 30_000);
+    let ids = orbitbench::load::load(&Ledger::new(pool.clone(), T), &corpus)
+        .await
+        .unwrap();
+    orbitbench::oracle::extract(&Memory::new(pool.clone(), T), &corpus, &ids)
+        .await
+        .unwrap();
+    let recall = Recall::new(pool.clone(), T, None);
+    let reason = corpus.world.facts.iter().find(|f| f.slot == Slot::Reason).unwrap();
+    let db = corpus.world.find(&reason.subject, Slot::Database).next().unwrap();
+    let ask = |query: String| SearchRequest {
+        query,
+        limit: 5,
+        include_tool_activity: false,
+        as_of: None,
+    };
+
+    let why = recall
+        .search(&ask(format!("Why did we choose {} for {}?", db.value, reason.subject)))
+        .await
+        .unwrap();
+    assert_eq!(why.status, Verdict::Grounded);
+    assert_eq!(why.beliefs[0].value, reason.value);
+    assert_eq!(why.beliefs[0].scope.get("about").map(String::as_str), Some("database"));
+
+    let rejected = corpus.world.find(&reason.subject, Slot::Rejected).next().unwrap();
+    let out = recall
+        .search(&ask(format!(
+            "Which database options did we reject for {}?",
+            reason.subject
+        )))
+        .await
+        .unwrap();
+    assert_eq!(out.beliefs[0].value, rejected.value);
+}
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn what_i_said_i_would_do_is_answered_from_intentions(pool: PgPool) {
+    let memory = Memory::new(pool.clone(), T);
+    memory
+        .intend(&orbit_memory::IntendRequest {
+            what: "upgrade sqlx before the release".into(),
+            user_quote: "remind me to upgrade sqlx before the release".into(),
+            project: Some("Heron".into()),
+            entity: None,
+            due: None,
+            client: Some("test".into()),
+        })
+        .await
+        .unwrap();
+    let recall = Recall::new(pool.clone(), T, None);
+    let out = recall
+        .search(&SearchRequest {
+            query: "What did I say I'd do for Heron?".into(),
+            limit: 5,
+            include_tool_activity: false,
+            as_of: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(out.status, Verdict::Grounded);
+    assert_eq!(out.beliefs[0].value, "upgrade sqlx before the release");
+    assert_eq!(
+        out.beliefs[0].basis, "reported",
+        "relayed by a client, not heard first-hand"
+    );
+}

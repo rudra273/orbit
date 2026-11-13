@@ -1445,6 +1445,7 @@ dependencies = [
  "orbit-memory",
  "orbit-recall",
  "orbitbench",
+ "serde_json",
  "sha2 0.10.9",
  "sqlx",
  "tokio",
@@ -2005,6 +2006,7 @@ version = "0.0.1"
 dependencies = [
  "chrono",
  "orbit-core",
+ "regex",
  "serde",
  "serde_json",
  "sqlx",

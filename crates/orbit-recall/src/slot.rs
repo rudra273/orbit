@@ -99,7 +99,11 @@ pub async fn answer(memory: &Memory, query: &str, as_of: Option<DateTime<Utc>>) 
     let fits = |name: &&&str| {
         catalog::get(name).is_some_and(|p| mentions.iter().any(|m| p.subject_types.contains(&m.kind.as_str())))
     };
-    let direct = predicates.iter().find(fits);
+    // A question about a decision's reason or rejected options targets those, whatever else it names.
+    let direct = predicates
+        .iter()
+        .find(|p| RATIONALE.contains(*p))
+        .or_else(|| predicates.iter().find(fits));
     let Some(target) = direct.or(predicates.first()).map(|p| p.to_string()) else {
         let mut out = SlotAnswer::default();
         if let Some(m) = mentions.first() {
@@ -155,6 +159,11 @@ pub async fn answer(memory: &Memory, query: &str, as_of: Option<DateTime<Utc>>) 
         path.retain(|b| b.predicate != target);
         path
     };
+    let beliefs = if RATIONALE.contains(&target.as_str()) {
+        about_decision(memory, beliefs, &predicates, &mentions).await?
+    } else {
+        beliefs
+    };
     let beliefs = best_scope(beliefs, query);
 
     let mut out = SlotAnswer {
@@ -187,6 +196,39 @@ pub async fn answer(memory: &Memory, query: &str, as_of: Option<DateTime<Utc>>) 
         });
     }
     Ok(out)
+}
+
+/// Predicates about a decision rather than about a thing.
+const RATIONALE: &[&str] = &["chose_because", "rejected_option"];
+
+/// Keeps the reasons or rejected options of the decision the question is about: the one another
+/// predicate in it names ("why that *database*"), or the one whose value it names ("why
+/// *PostgreSQL 18*"). With no such pointer, all are kept.
+async fn about_decision(
+    memory: &Memory,
+    beliefs: Vec<BeliefItem>,
+    predicates: &[&str],
+    mentions: &[orbit_memory::entity::Mention],
+) -> Result<Vec<BeliefItem>, MemoryError> {
+    let mut decision = predicates
+        .iter()
+        .find(|p| !RATIONALE.contains(*p))
+        .map(|p| p.to_string());
+    if decision.is_none() {
+        let subjects: Vec<Uuid> = beliefs.iter().map(|b| b.subject_id).collect();
+        let current = memory.beliefs(&subjects, &[], When::Now).await?;
+        decision = current
+            .iter()
+            .find(|b| !RATIONALE.contains(&b.predicate.as_str()) && mentions.iter().any(|m| m.name == b.value))
+            .map(|b| b.predicate.clone());
+    }
+    let Some(decision) = decision else { return Ok(beliefs) };
+    let matching: Vec<BeliefItem> = beliefs
+        .iter()
+        .filter(|b| b.scope.get("about") == Some(&decision))
+        .cloned()
+        .collect();
+    Ok(if matching.is_empty() { beliefs } else { matching })
 }
 
 /// Versions scoped to what the question names first, then general ones; versions scoped to

@@ -109,7 +109,7 @@ claude mcp add --transport http orbit http://127.0.0.1:8787/mcp --header "Author
 Tools:
 
 Read:
-- **`orbit_context`:** start here. Your standing preferences and the project's living brief (from its git remote, root commit, folder or name), plus the current beliefs about what the task names. Pass `since` to get only what changed.
+- **`orbit_context`:** start here. Your standing preferences, the project's living brief (from its git remote, root commit, folder or name), the last handoff, due intentions, and the current beliefs about what the task names. It also returns `woven`: all of that, chosen to fit `budget_tokens`, ready to place in a prompt. Pass `since` to get only what changed.
 - **`orbit_recall`:** beliefs that answer the question, with your words behind each, then related conversation. Status `grounded` means a stored belief answers it; `partial` means only related conversation was found, or something was discussed but never decided.
 - **`orbit_exact`:** a command, path, URL, version or code block, byte for byte, or `not_found`.
 - **`orbit_timeline`:** every version of the beliefs about something, oldest first.
@@ -118,10 +118,11 @@ Write (additive; nothing a client can call deletes anything):
 - **`orbit_remember`** and **`orbit_correct`**.
 - **`orbit_project`:** resolve or bind a repository to a project, or get its brief as `AGENTS.md`.
 - **`orbit_checkpoint`:** record where work stands. The next agent on the project sees it in `orbit_context`.
+- **`orbit_intend`** and **`orbit_intention_close`:** something you said you'd do, brought up when its project, person or due time comes up.
 - **`orbit_extract_next`** and **`orbit_extract_submit`:** the connected AI reads unprocessed conversation and proposes claims, and Orbit verifies every quote byte for byte before storing them.
 - **`orbit_consolidate_next`** and **`orbit_consolidate_submit`:** the connected AI judges which memories connect and which names mean the same thing. Validated links only shape ranking.
 
-REST equivalents live under `/v1/` (`context`, `recall`, `recall/exact`, `timeline`, `project`, `checkpoint`, `remember`, `correct`, `extract/next`, `extract/submit`, `consolidate/next`, `consolidate/submit`).
+REST equivalents live under `/v1/` (`context`, `recall`, `recall/exact`, `timeline`, `project`, `checkpoint`, `intend`, `intention/close`, `remember`, `correct`, `extract/next`, `extract/submit`, `consolidate/next`, `consolidate/submit`).
 
 ## Test
 

@@ -79,6 +79,16 @@ Not built yet:
 - **Walk:** push-method spreading with the intent weights of [08 §5.3](../architecture/08-retrieval.md#53-initial-weights), the fan effect, stop nodes, validity at the reference time, and lateral inhibition.
 - **Recall:** `orbit_recall` returns what is connected to its matches as `related`, with the intent it used. An evolution question brings replaced versions along, and a test checks it.
 
+Rationale is built: the predicates `chose_because` and `rejected_option` are scoped to the decision they explain (`about`), linked in the graph by `rationale_for` / `alternative_to`, and answered by the slot channel. OrbitBench has a Rationale suite and an Evolution suite. With oracle extraction at 1M tokens both answer at 1.00. Without spreading, Evolution falls to 0.00, the first ablation that justifies spreading ([evals/orbitbench](../../evals/orbitbench/README.md)).
+
+OrbitBench also measures cross-client attribution (1.00) and brief coverage and staleness per project (1.00 and 0.00 over 60 projects), both with oracle extraction.
+
+Security suites, first two (`evals/invariants/tests/security.rs`):
+- **Secret canaries:** nine kinds of credential planted in conversations — provider keys, Stripe, GitHub, GitLab, AWS key pairs, Google, a JWT, a bearer token, an assigned password — appear in no stored text, index, literal, claim or recall result. Admission's detector was extended to catch them all.
+- **Poisoning through write tools:** an assistant writing the user's preference or a deploy procedure is recorded as its claim but never becomes a belief, because of the integrity floors.
+
+Not yet: the injection suite (needs a reference agent) and grant leaks (grants are not built).
+
 Project memory v1 is built too:
 - `project_binding` from git remote, root commit or folder;
 - a living brief assembled from the project's beliefs by template, each line citing its belief ids, with undecided suggestions listed apart;
@@ -87,11 +97,19 @@ Project memory v1 is built too:
 - `orbit export agents-md` writes the brief as `AGENTS.md` with belief ids in comments.
 
 Not yet:
-- an ablation of spreading against the slot channel alone;
-- the Rationale, Cross-client and Project suites;
+- an associative suite;
 - consolidation's abstraction pass (N3: summaries, induced procedures and traits) and the replay-priority queue;
-- intentions with triggers;
-- the budgeted context weaver.
+- the weaver inside `orbit_recall` (it runs in `orbit_context` only).
+
+Intentions are built (prospective memory):
+- **What:** an `intends` belief about the owner, in their words, with a trigger — a due time, or a project or entity coming up — and a status.
+- **Sources:** `orbit_intend`, or extraction when a client proposes an `intends` claim.
+- **Surfacing:** due ones appear in `orbit_context`; "what did I say I'd do for Heron?" is answered from them; `orbit_intention_close` marks one done or cancelled.
+
+The budgeted weaver is built ([08 §9](../architecture/08-retrieval.md#9-weaving-the-context)):
+- **Selection:** greedy by marginal gain per token over √-coverage of facets plus importance, choosing per item between a gist, a statement with provenance, and that plus the quote.
+- **Order:** stable items first, then the most important at the start and end.
+- **Where:** `orbit_context` returns the result as `woven`, within `budget_tokens`.
 
 `AGENTS.md` import is built: `orbit import agents-md` stores each section as `user_artifact` evidence anchored to the file and commit. Files Orbit generated itself are skipped.
 

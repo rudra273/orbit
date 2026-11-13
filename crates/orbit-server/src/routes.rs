@@ -7,8 +7,8 @@ use crate::{
     mcp,
     memory_api::{
         self, ConsolidateNextRequest, ConsolidateNextResult, ConsolidateSubmitRequest, ConsolidateSubmitResult,
-        ContextRequest, ContextResult, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest, ProjectRequest,
-        ProjectResult, TimelineRequest, TimelineResult,
+        ContextRequest, ContextResult, Done, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest,
+        IntentionCloseRequest, ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
     },
 };
 use axum::{
@@ -20,8 +20,8 @@ use axum::{
 };
 use orbit_ledger::{IncomingEvent, SourceSpec, admit};
 use orbit_memory::{
-    Checkpoint, CheckpointRequest, CorrectRequest, CorrectResult, MemoryError, RememberRequest, RememberResult,
-    TaskResult,
+    Checkpoint, CheckpointRequest, CorrectRequest, CorrectResult, IntendRequest, IntentionItem, MemoryError,
+    RememberRequest, RememberResult, TaskResult,
 };
 use orbit_recall::{ExactRequest, ExactResult, SearchRequest, SearchResult};
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,8 @@ pub fn router(state: Arc<AppState>, config: &Config) -> Router {
         .route("/v1/context", post(context))
         .route("/v1/project", post(project))
         .route("/v1/checkpoint", post(checkpoint))
+        .route("/v1/intend", post(intend))
+        .route("/v1/intention/close", post(intention_close))
         .route("/v1/timeline", post(timeline))
         .route("/v1/remember", post(remember))
         .route("/v1/correct", post(correct))
@@ -118,6 +120,25 @@ async fn context(
         .await
         .map(Json)
         .map_err(memory_error)
+}
+
+async fn intend(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<IntendRequest>,
+) -> Result<Json<IntentionItem>, ApiError> {
+    state.memory.intend(&request).await.map(Json).map_err(memory_error)
+}
+
+async fn intention_close(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<IntentionCloseRequest>,
+) -> Result<Json<Done>, ApiError> {
+    state
+        .memory
+        .close_intention(&request.intention_id, request.status)
+        .await
+        .map_err(memory_error)?;
+    Ok(Json(Done { ok: true }))
 }
 
 async fn checkpoint(

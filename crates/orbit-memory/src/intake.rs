@@ -368,6 +368,7 @@ impl Memory {
         .bind(echo)
         .execute(&mut **tx)
         .await?;
+        crate::intention::opened(tx, self.tenant_id, claim_id, &p.predicate, speaker, &scope_json).await?;
         for (anchor, role) in &verified.anchors {
             sqlx::query(
                 "insert into claim_anchor (tenant_id, claim_id, evidence_id, byte_start, byte_end, span_sha256, role)

@@ -148,6 +148,20 @@ fn propose(corpus: &Corpus, fact: &Fact, evidence_id: &str, text: &str) -> Claim
             Act::Assert,
             vec![],
         ),
+        Slot::Reason => (
+            entity(&fact.subject, "project"),
+            "chose_because",
+            Object::Value(fact.value.clone()),
+            Act::Assert,
+            vec![("about", "database")],
+        ),
+        Slot::Rejected => (
+            entity(&fact.subject, "project"),
+            "rejected_option",
+            Object::Entity(entity(&fact.value, "technology")),
+            Act::Reject,
+            vec![("about", "database")],
+        ),
         Slot::PreferredLanguage => (
             entity("owner", "self"),
             "preferred_language",

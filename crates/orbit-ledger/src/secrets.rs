@@ -1,16 +1,61 @@
 //! Credentials are not memories: they are removed before anything is stored.
 //!
-//! This is a deliberately small first detector (well-known key prefixes and
-//! private-key blocks). It errs toward redacting too much.
+//! The detector knows well-known key prefixes, private-key blocks, JSON Web Tokens, bearer
+//! tokens, and values assigned to names such as `password`, `secret`, `api_key` or `token`.
+//! It errs toward redacting too much. Checked end to end by the secret-canary suite
+//! (`evals/invariants/tests/security.rs`).
+
+use regex::Regex;
+use std::sync::LazyLock;
 
 pub const PLACEHOLDER: &str = "⟦secret:redacted⟧";
 
-const KEY_PREFIXES: &[&str] = &["sk-", "ghp_", "gho_", "github_pat_", "AKIA", "xoxb-", "xoxp-"];
+const KEY_PREFIXES: &[&str] = &[
+    "sk-",
+    "sk_live_",
+    "sk_test_",
+    "rk_live_",
+    "rk_test_",
+    "ghp_",
+    "gho_",
+    "ghs_",
+    "ghu_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "AKIA",
+    "ASIA",
+    "AIza",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "npm_",
+    "pypi-",
+    "hf_",
+];
+
+/// Structured secrets: tokens with dots in them, and values assigned to secret-looking names.
+static PATTERNS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+    [
+        // A JSON Web Token: three base64url parts.
+        Regex::new(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}").expect("valid"),
+        // An HTTP bearer token.
+        Regex::new(r"(?i)(bearer\s+)([A-Za-z0-9._~+/-]{20,}=*)").expect("valid"),
+        // name = value, for secret-looking names.
+        Regex::new(
+            r#"(?i)\b([a-z0-9_.-]*(?:password|passwd|secret|api[_-]?key|apikey|access[_-]?key|private[_-]?key|token))(\s*[:=]\s*["']?)([^\s"'`,;]{8,})"#,
+        )
+        .expect("valid"),
+    ]
+});
 const MIN_SECRET_TAIL: usize = 16;
 
 /// Returns the text with credentials replaced, and how many were found.
 pub fn redact_secrets(text: &str) -> (String, usize) {
     let (text, mut found) = redact_private_keys(text);
+    let (text, structured) = redact_patterns(&text);
+    found += structured;
 
     let mut out = String::with_capacity(text.len());
     let mut token = String::new();
@@ -33,6 +78,30 @@ fn flush(token: &mut String, out: &mut String) -> usize {
     out.push_str(if secret { PLACEHOLDER } else { token });
     token.clear();
     secret as usize
+}
+
+fn redact_patterns(text: &str) -> (String, usize) {
+    let [jwt, bearer, assignment] = &*PATTERNS;
+    let mut found = 0;
+    let text = jwt.replace_all(text, |_: &regex::Captures| {
+        found += 1;
+        PLACEHOLDER.to_string()
+    });
+    let text = bearer.replace_all(&text, |c: &regex::Captures| {
+        found += 1;
+        format!("{}{PLACEHOLDER}", &c[1])
+    });
+    let input = text.as_ref();
+    let text = assignment.replace_all(input, |c: &regex::Captures| {
+        // The placeholder itself reads like `secret:<value>`; never redact inside one.
+        let start = c.get(0).map_or(0, |m| m.start());
+        if input[..start].ends_with('⟦') {
+            return c[0].to_string();
+        }
+        found += 1;
+        format!("{}{}{PLACEHOLDER}", &c[1], &c[2])
+    });
+    (text.into_owned(), found)
 }
 
 fn redact_private_keys(text: &str) -> (String, usize) {
@@ -75,6 +144,43 @@ mod tests {
     fn leaves_ordinary_text_alone() {
         let text = "ask-me-anything about sk- prefixes and `cargo test -p orbit-core`";
         assert_eq!(redact_secrets(text), (text.to_string(), 0));
+    }
+
+    #[test]
+    fn finds_tokens_assignments_and_jwts() {
+        for (text, kept) in [
+            (
+                concat!("STRIPE=sk_live_", "synthetic_redaction_fixture_stripe"),
+                "STRIPE=",
+            ),
+            ("key AIzaSyA1234567890abcdefghijklmnopqr", "key "),
+            (concat!("glpat-", "synthetic_redaction_fixture_gitlab"), ""),
+            ("password: hunter2hunter2", "password: "),
+            (
+                "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                "aws_secret_access_key = ",
+            ),
+            (
+                "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345",
+                "Authorization: Bearer ",
+            ),
+            (
+                "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+                "",
+            ),
+        ] {
+            let (out, n) = redact_secrets(text);
+            assert_eq!(n, 1, "{text}");
+            assert_eq!(out, format!("{kept}{PLACEHOLDER}"), "{text}");
+        }
+        for ordinary in [
+            "max_tokens = 1024",
+            "the token budget is large",
+            "hf_hub is a library",
+            "password reset flow",
+        ] {
+            assert_eq!(redact_secrets(ordinary).1, 0, "{ordinary}");
+        }
     }
 
     #[test]

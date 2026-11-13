@@ -141,6 +141,26 @@ pub async fn load(pool: &PgPool, tenant: Uuid) -> Result<Graph, sqlx::Error> {
             g.link(b, e, EdgeKind::SupportedBy, 1.0);
         }
     }
+    // Reasons and rejected options, linked to the decision they are about (scope `about`).
+    let rationale: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "select r.belief_id, d.belief_id, r.predicate from belief r
+         join belief d on d.tenant_id = r.tenant_id and d.subject_id = r.subject_id
+                      and d.predicate = r.scope->>'about' and upper_inf(d.believed)
+         where upper_inf(r.believed) and r.predicate in ('chose_because', 'rejected_option')",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (r, d, predicate) in rationale {
+        let kind = if predicate == "chose_because" {
+            EdgeKind::RationaleFor
+        } else {
+            EdgeKind::AlternativeTo
+        };
+        if let (Some(r), Some(d)) = (g.get(r), g.get(d)) {
+            g.link(r, d, kind, 1.0);
+        }
+    }
+
     // Consolidation: inferred associations between beliefs, and entities judged the same.
     let associated: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "select a_id, b_id from consolidation_judgment where kind = 'associate' and verdict = 'related'",

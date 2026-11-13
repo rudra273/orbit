@@ -70,6 +70,9 @@ struct RunArgs {
     providers: Vec<String>,
     #[arg(long, value_enum, default_value_t = Extract::None)]
     extract: Extract,
+    /// Ablation: recall without spreading activation.
+    #[arg(long)]
+    no_spread: bool,
 }
 
 #[tokio::main]
@@ -101,6 +104,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         dims,
         providers,
         extract,
+        no_spread,
     } = args;
     let model = model.as_str();
     let pool = fresh_database(&database_url).await?;
@@ -172,8 +176,20 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     }
 
     let recall = Recall::new(pool.clone(), tenant, embedder);
+    let recall = if no_spread { recall.without_spreading() } else { recall };
     let by_suite = score::run(&recall, &corpus, &ids).await?;
     println!("\n{}", score::table(&by_suite));
+    if let Extract::Oracle = extract {
+        let briefs = score::project_briefs(&orbit_memory::Memory::new(pool.clone(), tenant), &corpus).await?;
+        let coverage: Vec<f64> = briefs.iter().map(|b| b.0).collect();
+        let stale: Vec<f64> = briefs.iter().map(|b| b.1).collect();
+        println!(
+            "Project briefs ({} projects): coverage of current facts {}, replaced values shown {}",
+            briefs.len(),
+            evalkit::stats::fmt_ci(&coverage),
+            evalkit::stats::fmt_ci(&stale)
+        );
+    }
     Ok(())
 }
 

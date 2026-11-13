@@ -26,6 +26,10 @@ pub enum Suite {
     MultiHop,
     /// A byte-exact string, with a near-identical decoy in the corpus.
     Exact,
+    /// Why a decision was made, or what was rejected for it.
+    Rationale,
+    /// How a value changed: the current one, with the earlier one brought along.
+    Evolution,
     /// Proposed by an assistant, never agreed: there is no decision to report.
     Ratification,
     /// Never discussed: the only right answer is that Orbit does not know.
@@ -134,9 +138,38 @@ pub fn generate(world: &World) -> Vec<Question> {
                         vec![first.id],
                         vec![],
                     );
+                    if slot == Slot::Database {
+                        // Support is [earlier, current]: the answer is the current value, with the earlier one along.
+                        add(
+                            Suite::Evolution,
+                            format!("How did {p}'s database change over time?"),
+                            Answer::Value(second.value.clone()),
+                            vec![first.id, second.id],
+                            vec![],
+                        );
+                    }
                 }
                 _ => {}
             }
+        }
+
+        if let (Some(reason), Some(db)) = (world.find(p, Slot::Reason).next(), world.find(p, Slot::Database).next()) {
+            add(
+                Suite::Rationale,
+                format!("Why did we choose {} for {p}?", db.value),
+                Answer::Value(reason.value.clone()),
+                vec![reason.id],
+                vec![],
+            );
+        }
+        if let Some(rejected) = world.find(p, Slot::Rejected).next() {
+            add(
+                Suite::Rationale,
+                format!("Which database options did we reject for {p}?"),
+                Answer::Value(rejected.value.clone()),
+                vec![rejected.id],
+                vec![],
+            );
         }
 
         if let Some(h) = world.find(p, Slot::Hosting).next() {
@@ -270,6 +303,8 @@ mod tests {
             Suite::Temporal,
             Suite::Scope,
             Suite::MultiHop,
+            Suite::Rationale,
+            Suite::Evolution,
             Suite::Exact,
             Suite::Ratification,
             Suite::Lure,

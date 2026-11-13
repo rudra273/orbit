@@ -752,3 +752,128 @@ async fn similar_names_are_judged_and_linked_without_merging(pool: PgPool) {
     let now = memory.beliefs(&[heron], &[], When::Now).await.unwrap();
     assert_eq!(now[0].value, "PostgreSQL 18", "a link, not a merge: names are kept");
 }
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn intentions_come_up_when_their_trigger_does(pool: PgPool) {
+    let memory = Memory::new(pool.clone(), TENANT);
+    let intend = |what: &str, quote: &str, project: Option<&str>, entity: Option<&str>, due: Option<DateTime<Utc>>| {
+        orbit_memory::IntendRequest {
+            what: what.into(),
+            user_quote: quote.into(),
+            project: project.map(String::from),
+            entity: entity.map(String::from),
+            due,
+            client: Some("test".into()),
+        }
+    };
+    let upgrade = memory
+        .intend(&intend(
+            "upgrade sqlx before the release",
+            "remind me to upgrade sqlx before the release",
+            Some("Heron"),
+            None,
+            None,
+        ))
+        .await
+        .unwrap();
+    memory
+        .intend(&intend(
+            "ask Asha about the audit",
+            "I need to ask Asha about the audit",
+            None,
+            Some("Asha"),
+            None,
+        ))
+        .await
+        .unwrap();
+    memory
+        .intend(&intend(
+            "renew the domain",
+            "I must renew the domain",
+            None,
+            None,
+            Some(day(-1)),
+        ))
+        .await
+        .unwrap();
+    assert!(
+        memory
+            .intend(&intend("buy milk", "remind me to renew the domain", None, None, None))
+            .await
+            .is_err(),
+        "`what` must be quoted"
+    );
+
+    let reasons = |items: Vec<orbit_memory::IntentionItem>| {
+        let mut r: Vec<(String, String)> = items
+            .into_iter()
+            .map(|i| (i.what, i.reason.unwrap_or_default()))
+            .collect();
+        r.sort();
+        r
+    };
+    let elsewhere = memory.intentions(Some("Quill"), &[], false).await.unwrap();
+    assert_eq!(
+        reasons(elsewhere),
+        [("renew the domain".to_string(), "due".to_string())]
+    );
+    let on_heron = memory.intentions(Some("Heron"), &["Asha".into()], false).await.unwrap();
+    assert_eq!(on_heron.len(), 3);
+    assert!(
+        on_heron
+            .iter()
+            .any(|i| i.what == "upgrade sqlx before the release" && i.reason.as_deref() == Some("project"))
+    );
+
+    memory
+        .close_intention(&upgrade.id, orbit_memory::IntentionStatus::Done)
+        .await
+        .unwrap();
+    assert_eq!(
+        memory.intentions(Some("Heron"), &[], false).await.unwrap().len(),
+        1,
+        "a closed one no longer comes up"
+    );
+    assert!(
+        memory
+            .close_intention(&upgrade.id, orbit_memory::IntentionStatus::Done)
+            .await
+            .is_err()
+    );
+
+    // From extraction: the user saying it in a conversation opens one too.
+    let ev = say(
+        &pool,
+        "c1",
+        "codex",
+        day(0),
+        &[(
+            AuthorRole::User,
+            "Next week I plan to write the migration guide for Quill.",
+        )],
+    )
+    .await;
+    extract(&memory, |_| {
+        let mut c = claim(
+            Speaker::User,
+            Act::Plan,
+            EntityRef {
+                name: "me".into(),
+                kind: "self".into(),
+            },
+            "intends",
+            Object::Value("write the migration guide for Quill".into()),
+            (&ev[0], "I plan to write the migration guide for Quill"),
+        );
+        c.scope = [("project".to_string(), "Quill".to_string())].into();
+        vec![c]
+    })
+    .await;
+    let on_quill = memory.intentions(Some("Quill"), &[], false).await.unwrap();
+    assert!(
+        on_quill
+            .iter()
+            .any(|i| i.what == "write the migration guide for Quill" && i.reason.as_deref() == Some("project"))
+    );
+}

@@ -214,6 +214,15 @@ fn fact_turns(rng: &mut Rng, world: &World, fact: &Fact, s: &mut Session) {
         (Slot::DependsOn, _) => format!("{p} calls the {v} service on every request."),
         (Slot::ServiceLimit, _) => format!("Heads up: {p} caps traffic at {v}."),
         (Slot::PreferredLanguage, _) => format!("For {} I prefer {v}.", fact.scope),
+        (Slot::Reason, _) => {
+            let db = world
+                .find(p, Slot::Database)
+                .next()
+                .map(|f| f.value.clone())
+                .unwrap_or_default();
+            format!("We picked {db} for {p} because {v}.")
+        }
+        (Slot::Rejected, _) => format!("For {p} we considered {v} as the database but decided against it."),
         (Slot::DeployStaging, _) => unreachable!("handled above"),
     };
     push(s, Speaker::User, said, Some(fact.id));

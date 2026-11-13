@@ -46,6 +46,14 @@ pub const DATABASES: &[&str] = &[
     "Redis",
 ];
 pub const LANGUAGES: &[&str] = &["Rust", "Go", "Python", "TypeScript", "Kotlin", "Elixir"];
+const REASONS: &[&str] = &[
+    "it handles our write load without tuning",
+    "the team already knows it well",
+    "it keeps operations simple",
+    "its migration tooling is the best we tried",
+    "it is cheap to run at our size",
+    "it has the strongest consistency guarantees",
+];
 pub const HOSTING: &[&str] = &["Fly.io", "AWS ECS", "Hetzner", "Google Cloud Run", "Render", "Railway"];
 const LIBRARIES: &[(&str, u32)] = &[
     ("tokio", 1),
@@ -77,6 +85,10 @@ pub enum Slot {
     ServiceLimit,
     /// The owner's preferred language within a scope (the subject is the owner).
     PreferredLanguage,
+    /// Why the project's first database was chosen (scope: `database`).
+    Reason,
+    /// A database considered for the project and rejected (scope: `database`).
+    Rejected,
 }
 
 /// Who put a fact into the world, and how firmly.
@@ -136,6 +148,7 @@ impl World {
         for (i, project) in names.iter().enumerate() {
             let p = project.as_str();
             w.with_history(&mut rng, p, Slot::Database, DATABASES, 0.4);
+            w.rationale(&mut rng, p);
             w.with_history(&mut rng, p, Slot::Language, LANGUAGES, 0.3);
             if rng.chance(0.6) {
                 w.add(
@@ -230,6 +243,33 @@ impl World {
             let b = self.add(project, slot, &next, "", Origin::Stated, rng.range(day + 10, DAYS));
             self.replace(a, b, false);
         }
+    }
+
+    /// The reason for the first database, and an option rejected for it, said the same day.
+    fn rationale(&mut self, rng: &mut Rng, project: &str) {
+        let Some(first) = self.find(project, Slot::Database).next().cloned() else {
+            return;
+        };
+        self.add(
+            project,
+            Slot::Reason,
+            rng.pick(REASONS),
+            "database",
+            Origin::Stated,
+            first.day,
+        );
+        let mut rejected = rng.pick(DATABASES).to_string();
+        while self.find(project, Slot::Database).any(|f| f.value == rejected) {
+            rejected = rng.pick(DATABASES).to_string();
+        }
+        self.add(
+            project,
+            Slot::Rejected,
+            &rejected,
+            "database",
+            Origin::Stated,
+            first.day,
+        );
     }
 
     /// Half the rate limits are first stated wrongly and corrected a few days later.

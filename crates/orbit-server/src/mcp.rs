@@ -10,13 +10,13 @@ use crate::{
     config::Config,
     memory_api::{
         self, ConsolidateNextRequest, ConsolidateNextResult, ConsolidateSubmitRequest, ConsolidateSubmitResult,
-        ContextRequest, ContextResult, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest, ProjectRequest,
-        ProjectResult, TimelineRequest, TimelineResult,
+        ContextRequest, ContextResult, Done, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest,
+        IntentionCloseRequest, ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
     },
 };
 use orbit_memory::{
-    Checkpoint, CheckpointRequest, CorrectRequest, CorrectResult, MemoryError, RememberRequest, RememberResult,
-    TaskResult,
+    Checkpoint, CheckpointRequest, CorrectRequest, CorrectResult, IntendRequest, IntentionItem, MemoryError,
+    RememberRequest, RememberResult, TaskResult,
 };
 use orbit_recall::{ExactRequest, ExactResult, SearchRequest, SearchResult};
 use rmcp::{
@@ -168,6 +168,45 @@ impl OrbitMcp {
             .await
             .map(Json)
             .map_err(tool_error)
+    }
+
+    /// Remember something the user said they will do.
+    #[tool(
+        name = "orbit_intend",
+        description = "Remember something the user said they will do, so Orbit brings it up at the right moment. Give \
+                       the user's exact words in user_quote and `what` copied from them; optionally a project or entity \
+                       whose coming up makes it relevant, and a due time. It appears in orbit_context until closed.",
+        annotations(
+            title = "Remember an intention",
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn intend(&self, params: Parameters<IntendRequest>) -> Result<Json<IntentionItem>, String> {
+        self.state.memory.intend(&params.0).await.map(Json).map_err(tool_error)
+    }
+
+    /// Mark an intention done or cancelled.
+    #[tool(
+        name = "orbit_intention_close",
+        description = "Mark an intention from orbit_context done (the user did it) or cancelled (the user dropped it). \
+                       Its history is kept.",
+        annotations(
+            title = "Close an intention",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn intention_close(&self, params: Parameters<IntentionCloseRequest>) -> Result<Json<Done>, String> {
+        self.state
+            .memory
+            .close_intention(&params.0.intention_id, params.0.status)
+            .await
+            .map_err(tool_error)?;
+        Ok(Json(Done { ok: true }))
     }
 
     /// Record where work stands.

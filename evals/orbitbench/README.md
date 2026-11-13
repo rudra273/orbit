@@ -73,22 +73,30 @@ Search latency: p50 about 40 ms lexical only, and about 1.1 s with dense, almost
 - At 100k tokens, search by meaning lowers Semantic. Every project's "which database" turn looks alike by meaning, and the project's name only counts in the lexical channel. That is the entity and slot channels' job.
 - Embedding 1M tokens (9,008 chunks) took 8.7 minutes and cost about $0.01.
 
-## Phase 1, oracle extraction (seed 1, 1M tokens, 2026-11-13)
+## Phase 1 and 2, oracle extraction (seed 1, 1M tokens, 2026-11-13)
 
-Run with `--extract oracle`: gold claims go through the real extraction queue and verification. All 613 were accepted. **Answer** means the top belief's value equals the computed answer, byte for byte for Exact.
+Run with `--extract oracle`: gold claims go through the real extraction queue and verification. All 705 were accepted. **Answer** means the top belief's value equals the computed answer, byte for byte for Exact. For **Evolution** it also requires the earlier value to come along, in the beliefs or in `related`.
 
-| Suite | n | Phase 0 best (hit@5, fused) | Phase 1 answer | Stale answer | Abstained |
-|---|---:|---|---|---|---|
-| Semantic | 134 | 0.52 | 1.00 | | |
-| Update | 47 | 0.87 | 1.00 | 0.00 | |
-| Correction | 35 | 1.00 | 1.00 | 0.00 | |
-| Temporal | 47 | 0.45 | 1.00 | | |
-| Scope | 2 | 0.00 | 1.00 | 0.00 | |
-| MultiHop | 12 | 0.00 (all three) | 1.00 | | |
-| Exact | 120 | 0.85 | 1.00 | | |
-| Ratification | 24 | 0.00 abstained | | | 1.00 |
-| Lure | 60 | 0.47 abstained | | | 1.00 |
+The generator gained two suites since the Phase 0 tables above were recorded (a reason and a rejected option for each project's first database). Same seed, slightly different world, so the n's differ from those tables. The raw-search column here is rerun on the current generator.
 
-Slot-path latency p95 is 12–120 ms by suite, lexical only and without the hosted embedding.
+| Suite | n | Raw search, hit@5 (lexical) | Answer | Answer without spreading |
+|---|---:|---|---|---|
+| Semantic | 160 | 0.33 | 1.00 | 1.00 |
+| Update | 36 | | 1.00 | 1.00 |
+| Correction | 27 | | 1.00 | 1.00 |
+| Temporal | 36 | | 1.00 | 1.00 |
+| Scope | 2 | | 1.00 | 1.00 |
+| MultiHop | 12 | | 1.00 | 1.00 |
+| Exact | 120 | | 1.00 | 1.00 |
+| Rationale | 120 | 0.91 (finds the turn; cannot answer) | 1.00 | 1.00 |
+| Evolution | 17 | 0.00 | 1.00 | **0.00** |
+| Ratification, abstained | 17 | | 1.00 | 1.00 |
+| Lure, abstained | 60 | | 1.00 | 1.00 |
 
-**What this does and does not show.** It shows that revision, the slot channel, scope selection, hops and the grounding gate do their job, given correct claims. It does not measure extraction by a real AI, or questions phrased in ways the predicate cues miss. The templated questions here use the cue words, so expect lower numbers on real use. Measuring both is the next evaluation step.
+Latency p95 is 20–45 ms by suite, lexical only. Spreading adds about 10 ms at p50.
+
+**Cross-client and Project.** Every answering belief cites the client the user actually said it through: **attributed** is 1.00 on every answerable suite. That includes corrections, which always arrive through a different client from the mistake. The **Project** suite checks each project's living brief against the world: across 60 projects it states every current fact (coverage 1.00) and no replaced value (0.00).
+
+**Ablation.** Without spreading (`--no-spread`), Evolution drops from 1.00 to 0.00 and nothing else changes. That is the one job spreading has measurably earned so far: bringing replaced versions along with the current one. Associative and cross-project questions are its other intended jobs, and they have no suite yet.
+
+**What this does and does not show.** It shows that revision, the slot channel, scope selection, hops, rationale lookup, spreading and the grounding gate do their jobs, given correct claims. It does not measure extraction by a real AI, or questions phrased in ways the predicate cues miss. The templated questions here use the cue words, so expect lower numbers on real use.

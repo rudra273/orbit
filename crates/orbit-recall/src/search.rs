@@ -212,6 +212,9 @@ impl Recall {
         intent: orbit_graph::Intent,
         as_of: Option<DateTime<Utc>>,
     ) -> Result<Vec<Related>, RecallError> {
+        if !self.spreading {
+            return Ok(Vec::new());
+        }
         let graph = self.graph.get().await?;
         let parse = |prefix: &str, id: &str| id.strip_prefix(prefix).and_then(|s| Uuid::parse_str(s).ok());
         let mut seeds: Vec<(u32, f32)> = Vec::new();

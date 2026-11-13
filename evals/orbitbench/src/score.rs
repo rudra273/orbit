@@ -42,6 +42,8 @@ pub struct Outcome {
     pub answer: Option<f64>,
     pub stale_answer: Option<f64>,
     pub abstained: Option<f64>,
+    /// The answering belief cites the client the user said it through (cross-client provenance).
+    pub attributed: Option<f64>,
 }
 
 fn parse_evidence(id: &str) -> Option<Uuid> {
@@ -109,11 +111,35 @@ async fn search(
         .iter()
         .map(|f| corpus.world.facts[*f].value.to_lowercase())
         .collect();
+    // Evolution: the current value answers, and the earlier one comes along (spreading's job).
+    let earlier_along = q.support.first().is_some_and(|f| {
+        let earlier = corpus.world.facts[*f].value.to_lowercase();
+        result
+            .beliefs
+            .iter()
+            .chain(result.related.iter().filter_map(|r| r.belief.as_ref()))
+            .any(|b| b.value.to_lowercase() == earlier)
+    });
+    let correct = |g: &String| top.as_ref() == Some(g) && (q.suite != Suite::Evolution || earlier_along);
+    let said_via = q.support.last().and_then(|f| {
+        corpus
+            .sessions
+            .iter()
+            .find(|s| s.turns.iter().any(|t| t.fact == Some(*f)))
+            .map(|s| s.client.clone())
+    });
+    let attributed = match (result.beliefs.first(), &said_via) {
+        (Some(b), Some(client)) if q.suite.answerable() => Some(f64::from(
+            b.sources.iter().any(|s| s.via.as_deref() == Some(client.as_str())),
+        )),
+        _ => None,
+    };
     Ok(Outcome {
-        answer: gold.as_ref().map(|g| f64::from(top.as_ref() == Some(g))),
+        answer: gold.as_ref().map(|g| f64::from(correct(g))),
         stale_answer: (!q.stale.is_empty() && q.suite.answerable())
             .then(|| f64::from(top.as_ref().is_some_and(|t| stale_values.contains(t)))),
         abstained: (!q.suite.answerable()).then(|| f64::from(result.status != Verdict::Grounded)),
+        attributed,
         hit5: f64::from(support.is_some_and(|r| r < 5)),
         all10: f64::from(!q.support.is_empty() && q.support.iter().all(|f| facts.contains(&Some(*f)))),
         rr: support.map_or(0.0, |r| 1.0 / (r as f64 + 1.0)),
@@ -156,7 +182,7 @@ pub fn table(by_suite: &BTreeMap<Suite, Vec<Outcome>>) -> String {
     use evalkit::stats::{fmt_ci, percentile};
     let col = |os: &[Outcome], f: &dyn Fn(&Outcome) -> Option<f64>| -> Vec<f64> { os.iter().filter_map(f).collect() };
     let mut out = String::from(
-        "| suite | n | answer | stale answer | abstained | hit@5 | all@10 | MRR | stale-first | grounded | p50 ms | p95 ms |\n|---|---:|---|---|---|---|---|---:|---|---:|---:|---:|\n",
+        "| suite | n | answer | stale answer | abstained | attributed | hit@5 | all@10 | MRR | stale-first | grounded | p50 ms | p95 ms |\n|---|---:|---|---|---|---|---|---|---:|---|---:|---:|---:|\n",
     );
     for (suite, os) in by_suite {
         let answerable = suite.answerable();
@@ -171,11 +197,12 @@ pub fn table(by_suite: &BTreeMap<Suite, Vec<Outcome>>) -> String {
         let ms = col(os, &|o| Some(o.millis));
         let exact = *suite == Suite::Exact;
         out += &format!(
-            "| {suite:?} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} |\n",
+            "| {suite:?} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} |\n",
             os.len(),
             cell(col(os, &|o| o.answer)),
             cell(col(os, &|o| o.stale_answer)),
             cell(col(os, &|o| o.abstained)),
+            cell(col(os, &|o| o.attributed)),
             if answerable {
                 cell(col(os, &|o| Some(o.hit5)))
             } else {
@@ -198,4 +225,52 @@ pub fn table(by_suite: &BTreeMap<Suite, Vec<Outcome>>) -> String {
         );
     }
     out
+}
+
+/// The Project suite: does each project's living brief state every current fact about it, and
+/// no replaced value? Returns (coverage, stale) per project.
+pub async fn project_briefs(memory: &orbit_memory::Memory, corpus: &Corpus) -> anyhow::Result<Vec<(f64, f64)>> {
+    use crate::world::Origin;
+    let mut out = Vec::new();
+    for p in &corpus.world.projects {
+        let Some((id, name)) = memory
+            .resolve_project(&orbit_memory::ProjectHints {
+                name: Some(p.clone()),
+                ..Default::default()
+            })
+            .await?
+        else {
+            continue;
+        };
+        let brief = memory.brief(id, &name).await?;
+        let text = brief
+            .sections
+            .iter()
+            .flat_map(|s| &s.lines)
+            .map(|l| format!(" {} ", l.text.to_lowercase()))
+            .collect::<Vec<_>>();
+        let says = |v: &str| {
+            let v = v.to_lowercase();
+            text.iter().any(|t| {
+                t.match_indices(&v).any(|(i, _)| {
+                    let before = t[..i].chars().last().is_none_or(|c| !c.is_alphanumeric() && c != '.');
+                    let after = t[i + v.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+                    before && after
+                })
+            })
+        };
+        let facts: Vec<_> = corpus.world.facts.iter().filter(|f| &f.subject == p).collect();
+        let current: Vec<_> = facts
+            .iter()
+            .filter(|f| f.replaced_by.is_none() && f.origin == Origin::Stated)
+            .collect();
+        let replaced: Vec<_> = facts
+            .iter()
+            .filter(|f| f.replaced_by.is_some() && !current.iter().any(|c| c.value == f.value))
+            .collect();
+        let coverage = current.iter().filter(|f| says(&f.value)).count() as f64 / current.len().max(1) as f64;
+        let stale = replaced.iter().filter(|f| says(&f.value)).count() as f64 / replaced.len().max(1) as f64;
+        out.push((coverage, if replaced.is_empty() { 0.0 } else { stale }));
+    }
+    Ok(out)
 }

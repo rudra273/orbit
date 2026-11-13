@@ -48,6 +48,8 @@ pub struct Recall {
     memory: Memory,
     /// The graph, for spreading activation from what matched to what is connected.
     graph: Arc<orbit_graph::GraphCache>,
+    /// Off only for ablations: then nothing connected is returned.
+    spreading: bool,
 }
 
 impl Recall {
@@ -60,7 +62,14 @@ impl Recall {
             embedder,
             memory,
             graph,
+            spreading: true,
         }
+    }
+
+    /// The same recall without spreading activation, to measure what it adds.
+    pub fn without_spreading(mut self) -> Self {
+        self.spreading = false;
+        self
     }
 
     async fn begin(&self) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {

@@ -7,6 +7,8 @@
 //! - [`write`]: notes and corrections written by AI clients on the user's behalf.
 //! - [`project`]: project bindings, the living brief, and what changed since a time.
 //! - [`checkpoint`]: working memory — where work stands, for the next agent.
+//! - [`weave`]: choosing what fits a token budget, at what resolution.
+//! - [`intention`]: prospective memory — what the user said they would do, and when to bring it up.
 //! - [`consolidate`]: association and entity judgements by connected AIs, validated by Orbit.
 //! - [`catalog`] and [`entity`]: the predicate registry and entity resolution.
 //!
@@ -19,16 +21,19 @@ pub mod consolidate;
 pub mod echo;
 pub mod entity;
 pub mod intake;
+pub mod intention;
 pub mod project;
 pub mod proposal;
 pub mod query;
 pub mod queue;
 pub mod revise;
+pub mod weave;
 pub mod write;
 
 pub use checkpoint::{Checkpoint, CheckpointRequest};
 pub use consolidate::{ConsolidationTask, Judgment, JudgmentOutcome};
 pub use entity::EntityRef;
+pub use intention::{IntendRequest, IntentionItem, IntentionStatus};
 pub use project::{Brief, BriefLine, BriefSection, ProjectHints};
 pub use proposal::{Act, ClaimOutcome, ClaimProposal, Object, QuoteRef, Speaker};
 pub use query::{BeliefItem, Source, When};
