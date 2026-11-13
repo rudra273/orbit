@@ -40,7 +40,7 @@ const INTENTS: [Intent; 6] = [
 /// from logged outcomes.
 fn theta(intent: Intent, kind: EdgeKind) -> f32 {
     let row: [f32; 6] = match kind {
-        EdgeKind::About => [1.0, 0.6, 0.6, 0.6, 1.0, 1.0],
+        EdgeKind::About | EdgeKind::SameAs => [1.0, 0.6, 0.6, 0.6, 1.0, 1.0],
         EdgeKind::SupportedBy => [0.6, 1.0, 0.6, 0.8, 0.6, 0.4],
         EdgeKind::Supersedes | EdgeKind::Refines => [0.2, 0.2, 1.5, 0.8, 0.2, 0.3],
         EdgeKind::RationaleFor | EdgeKind::AlternativeTo => [0.3, 0.3, 0.6, 1.5, 0.4, 0.6],

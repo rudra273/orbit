@@ -89,13 +89,23 @@ Project memory v1 is built too:
 Not yet:
 - an ablation of spreading against the slot channel alone;
 - the Rationale, Cross-client and Project suites;
-- consolidation (sleep cycles, views, Echo Guard);
+- consolidation's abstraction pass (N3: summaries, induced procedures and traits) and the replay-priority queue;
 - intentions with triggers;
 - the budgeted context weaver.
 
 `AGENTS.md` import is built: `orbit import agents-md` stores each section as `user_artifact` evidence anchored to the file and commit. Files Orbit generated itself are skipped.
 
 The Echo Guard is built for assistants: the disclosure log records what recall and context served. An assistant claim repeating a belief served in the last 24 hours is marked `echo_of_belief` and left out of revision, and a test checks it. Recognising a user who merely repeats served content is not done.
+
+Consolidation is built in the same way as extraction, by the connected AI (owner's decision, 2026-11-13). `orbit_consolidate_next` hands out candidate pairs chosen mechanically:
+- **associate (REM):** beliefs about different things bridged by a rare entity;
+- **entity (N1):** similar names of one type.
+
+`orbit_consolidate_submit` takes back the judgements:
+- **A related pair** must come with one handle-locked sentence that cites both beliefs and types no value; it becomes an `associated` graph edge (basis inferred) that only shapes ranking.
+- **Same or different** becomes a soft `entity_link`, never a merge.
+
+Every judgement is kept, so no pair is asked twice. Tests cover acceptance, rejection of a typed value, and the edge reaching the graph.
 
 Working memory v1 is built: `orbit_checkpoint` records where work stands (summary, next steps, the agent's account of decisions, artefacts). The note is stored as `agent` evidence, and `orbit_context` shows a project's latest checkpoints as its handoff.
 

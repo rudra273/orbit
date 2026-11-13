@@ -53,3 +53,79 @@ async fn an_evolution_question_brings_the_replaced_version_along(pool: PgPool) {
         "the earlier version is connected: {related:?}"
     );
 }
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn consolidation_links_only_what_a_client_states_validly(pool: PgPool) {
+    let corpus = Corpus::generate(6, 30_000);
+    let ids = orbitbench::load::load(&Ledger::new(pool.clone(), T), &corpus)
+        .await
+        .unwrap();
+    let memory = Memory::new(pool.clone(), T);
+    orbitbench::oracle::extract(&memory, &corpus, &ids).await.unwrap();
+
+    let task = memory
+        .next_consolidation("test")
+        .await
+        .unwrap()
+        .expect("bridged beliefs to judge");
+    assert_eq!(task.kind, "associate");
+    assert!(task.pairs.len() >= 2, "{}", task.pairs.len());
+    let handles = |i: usize| {
+        (
+            task.pairs[i][0].handle.clone().unwrap(),
+            task.pairs[i][1].handle.clone().unwrap(),
+        )
+    };
+    let (a0, b0) = handles(0);
+    let (a1, b1) = handles(1);
+    let mut judgments = vec![
+        orbit_memory::Judgment {
+            pair: 0,
+            verdict: "related".into(),
+            statement: Some(format!("{a0} and {b0} rest on the same technology.")),
+        },
+        orbit_memory::Judgment {
+            pair: 1,
+            verdict: "related".into(),
+            statement: Some(format!("{a1} and {b1} both serve 300 users.")),
+        },
+    ];
+    judgments.extend((2..task.pairs.len()).map(|i| orbit_memory::Judgment {
+        pair: i,
+        verdict: "unrelated".into(),
+        statement: None,
+    }));
+    let outcomes = memory
+        .complete_consolidation(&task.task_id, "test", &judgments)
+        .await
+        .unwrap();
+    assert_eq!(outcomes[0].status, "accepted");
+    assert_eq!(outcomes[1].status, "rejected", "a value typed by the client is refused");
+
+    // Judged pairs are never asked again; a rejected judgement may be retried.
+    let judged: Vec<String> = task
+        .pairs
+        .iter()
+        .zip(&outcomes)
+        .filter(|(_, o)| o.status == "accepted")
+        .map(|(p, _)| format!("{}{}", p[0].id, p[1].id))
+        .collect();
+    if let Some(next) = memory.next_consolidation("test").await.unwrap() {
+        assert!(
+            next.pairs
+                .iter()
+                .all(|p| !judged.contains(&format!("{}{}", p[0].id, p[1].id)) || next.kind != task.kind)
+        );
+    }
+
+    let graph = orbit_graph::GraphCache::new(pool.clone(), T).get().await.unwrap();
+    let id = |s: &str| Uuid::parse_str(s.strip_prefix("bl_").unwrap()).unwrap();
+    let a = graph.get(id(&task.pairs[0][0].id)).unwrap();
+    let b = graph.get(id(&task.pairs[0][1].id)).unwrap();
+    assert!(
+        graph.edges[a as usize]
+            .iter()
+            .any(|e| e.to == b && e.kind == orbit_graph::EdgeKind::Associated)
+    );
+}

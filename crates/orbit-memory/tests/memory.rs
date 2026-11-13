@@ -680,3 +680,75 @@ async fn an_assistant_repeating_a_served_belief_adds_no_support(pool: PgPool) {
     assert_eq!(after[0].id, served[0].id, "the belief did not change");
     assert_eq!(after[0].sources.len(), 1, "the echo is not a second source");
 }
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn similar_names_are_judged_and_linked_without_merging(pool: PgPool) {
+    let ev = say(
+        &pool,
+        "c1",
+        "codex",
+        day(0),
+        &[
+            (
+                AuthorRole::User,
+                "For Heron we're going with PostgreSQL 18 as the database.",
+            ),
+            (AuthorRole::User, "Quill keeps its data in Postgres too."),
+        ],
+    )
+    .await;
+    let memory = Memory::new(pool.clone(), TENANT);
+    extract(&memory, |_| {
+        vec![
+            claim(
+                Speaker::User,
+                Act::Decide,
+                project("Heron"),
+                "database",
+                tech("PostgreSQL 18"),
+                (&ev[0], "PostgreSQL 18 as the database"),
+            ),
+            claim(
+                Speaker::User,
+                Act::Assert,
+                project("Quill"),
+                "database",
+                tech("Postgres"),
+                (&ev[1], "Quill keeps its data in Postgres"),
+            ),
+        ]
+    })
+    .await;
+    let task = memory
+        .next_consolidation("test")
+        .await
+        .unwrap()
+        .expect("a pair of names");
+    assert_eq!(task.kind, "entity");
+    let names: Vec<&str> = task.pairs[0].iter().map(|s| s.text.as_str()).collect();
+    assert!(
+        names.contains(&"Postgres") && names.contains(&"PostgreSQL 18"),
+        "{names:?}"
+    );
+    let out = memory
+        .complete_consolidation(
+            &task.task_id,
+            "test",
+            &[orbit_memory::Judgment {
+                pair: 0,
+                verdict: "same".into(),
+                statement: None,
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(out[0].status, "accepted");
+    assert!(
+        memory.next_consolidation("test").await.unwrap().is_none(),
+        "nothing left to ask"
+    );
+    let heron = subject_id(&memory, "Heron").await;
+    let now = memory.beliefs(&[heron], &[], When::Now).await.unwrap();
+    assert_eq!(now[0].value, "PostgreSQL 18", "a link, not a merge: names are kept");
+}

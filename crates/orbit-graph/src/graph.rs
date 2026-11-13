@@ -33,9 +33,11 @@ pub enum EdgeKind {
     Next,
     /// Inferred association, from consolidation.
     Associated,
+    /// Two entities judged to name the same thing.
+    SameAs,
 }
 
-pub const EDGE_KINDS: [EdgeKind; 8] = [
+pub const EDGE_KINDS: [EdgeKind; 9] = [
     EdgeKind::About,
     EdgeKind::SupportedBy,
     EdgeKind::Supersedes,
@@ -44,6 +46,7 @@ pub const EDGE_KINDS: [EdgeKind; 8] = [
     EdgeKind::AlternativeTo,
     EdgeKind::Next,
     EdgeKind::Associated,
+    EdgeKind::SameAs,
 ];
 
 #[derive(Clone, Debug)]

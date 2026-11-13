@@ -141,6 +141,26 @@ pub async fn load(pool: &PgPool, tenant: Uuid) -> Result<Graph, sqlx::Error> {
             g.link(b, e, EdgeKind::SupportedBy, 1.0);
         }
     }
+    // Consolidation: inferred associations between beliefs, and entities judged the same.
+    let associated: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "select a_id, b_id from consolidation_judgment where kind = 'associate' and verdict = 'related'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (a, b) in associated {
+        if let (Some(a), Some(b)) = (g.get(a), g.get(b)) {
+            g.link(a, b, EdgeKind::Associated, 1.0);
+        }
+    }
+    let same: Vec<(Uuid, Uuid, f32)> =
+        sqlx::query_as("select a_id, b_id, confidence from entity_link where relation = 'same_as'")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (a, b, confidence) in same {
+        if let (Some(a), Some(b)) = (g.get(a), g.get(b)) {
+            g.link(a, b, EdgeKind::SameAs, confidence);
+        }
+    }
     tx.commit().await?;
     g.mark_hubs();
     Ok(g)
@@ -185,7 +205,9 @@ impl GraphCache {
         let token: String = sqlx::query_scalar(
             "select (select count(*) from belief)::text || ':' || (select count(*) from belief where upper_inf(believed))::text
                  || ':' || coalesce((select max(chain_seq) from evidence), 0)::text
-                 || ':' || (select count(*) from evidence where erased_at is not null)::text",
+                 || ':' || (select count(*) from evidence where erased_at is not null)::text
+                 || ':' || (select count(*) from consolidation_judgment)::text
+                 || ':' || (select count(*) from entity_link)::text",
         )
         .fetch_one(&mut *tx)
         .await?;

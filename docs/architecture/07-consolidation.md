@@ -95,6 +95,8 @@ Orbit knows exactly what it served, to which session, and when (the disclosure l
 
 ## 5. Sleep cycles
 
+> **As built (2026-11-13).** Orbit runs no model of its own. Passes that need judgement — association (REM) and entity resolution (N1) — are handed to connected AI clients as tasks (`orbit_consolidate_next` / `orbit_consolidate_submit`), like extraction ([10 §3](10-interop-mcp-apis.md#3-tool-surface)). Orbit chooses the candidates, validates every answer mechanically, and stores only what passes. The cycles below describe the full design.
+
 Understanding happens offline, in four passes of increasing cost. They run per user, when that user is idle, and nightly.
 
 ```mermaid

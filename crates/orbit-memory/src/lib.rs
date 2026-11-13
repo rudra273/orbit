@@ -7,6 +7,7 @@
 //! - [`write`]: notes and corrections written by AI clients on the user's behalf.
 //! - [`project`]: project bindings, the living brief, and what changed since a time.
 //! - [`checkpoint`]: working memory — where work stands, for the next agent.
+//! - [`consolidate`]: association and entity judgements by connected AIs, validated by Orbit.
 //! - [`catalog`] and [`entity`]: the predicate registry and entity resolution.
 //!
 //! Orbit itself runs no model here: extraction is done by whichever AI is connected, and every
@@ -14,6 +15,7 @@
 
 pub mod catalog;
 pub mod checkpoint;
+pub mod consolidate;
 pub mod echo;
 pub mod entity;
 pub mod intake;
@@ -25,6 +27,7 @@ pub mod revise;
 pub mod write;
 
 pub use checkpoint::{Checkpoint, CheckpointRequest};
+pub use consolidate::{ConsolidationTask, Judgment, JudgmentOutcome};
 pub use entity::EntityRef;
 pub use project::{Brief, BriefLine, BriefSection, ProjectHints};
 pub use proposal::{Act, ClaimOutcome, ClaimProposal, Object, QuoteRef, Speaker};

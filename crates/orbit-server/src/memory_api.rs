@@ -260,3 +260,29 @@ pub async fn project(memory: &Memory, request: &ProjectRequest) -> Result<Projec
         agents_md,
     })
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ConsolidateNextRequest {
+    /// Your name, such as claude-code.
+    #[serde(default)]
+    pub client: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ConsolidateNextResult {
+    /// The next batch, or none when there is nothing to consolidate.
+    pub task: Option<orbit_memory::ConsolidationTask>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ConsolidateSubmitRequest {
+    pub task_id: String,
+    pub judgments: Vec<orbit_memory::Judgment>,
+    #[serde(default)]
+    pub client: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ConsolidateSubmitResult {
+    pub outcomes: Vec<orbit_memory::JudgmentOutcome>,
+}

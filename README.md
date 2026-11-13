@@ -119,8 +119,9 @@ Write (additive; nothing a client can call deletes anything):
 - **`orbit_project`:** resolve or bind a repository to a project, or get its brief as `AGENTS.md`.
 - **`orbit_checkpoint`:** record where work stands. The next agent on the project sees it in `orbit_context`.
 - **`orbit_extract_next`** and **`orbit_extract_submit`:** the connected AI reads unprocessed conversation and proposes claims, and Orbit verifies every quote byte for byte before storing them.
+- **`orbit_consolidate_next`** and **`orbit_consolidate_submit`:** the connected AI judges which memories connect and which names mean the same thing. Validated links only shape ranking.
 
-REST equivalents live under `/v1/` (`context`, `recall`, `recall/exact`, `timeline`, `project`, `checkpoint`, `remember`, `correct`, `extract/next`, `extract/submit`).
+REST equivalents live under `/v1/` (`context`, `recall`, `recall/exact`, `timeline`, `project`, `checkpoint`, `remember`, `correct`, `extract/next`, `extract/submit`, `consolidate/next`, `consolidate/submit`).
 
 ## Test
 

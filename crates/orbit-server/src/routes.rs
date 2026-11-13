@@ -6,8 +6,9 @@ use crate::{
     config::Config,
     mcp,
     memory_api::{
-        self, ContextRequest, ContextResult, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest,
-        ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
+        self, ConsolidateNextRequest, ConsolidateNextResult, ConsolidateSubmitRequest, ConsolidateSubmitResult,
+        ContextRequest, ContextResult, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest, ProjectRequest,
+        ProjectResult, TimelineRequest, TimelineResult,
     },
 };
 use axum::{
@@ -46,6 +47,8 @@ pub fn router(state: Arc<AppState>, config: &Config) -> Router {
         .route("/v1/remember", post(remember))
         .route("/v1/correct", post(correct))
         .route("/v1/extract/next", post(extract_next))
+        .route("/v1/consolidate/next", post(consolidate_next))
+        .route("/v1/consolidate/submit", post(consolidate_submit))
         .route("/v1/extract/submit", post(extract_submit))
         .nest_service("/mcp", mcp::service(state.clone(), config))
         .layer(middleware::from_fn_with_state(state.clone(), require_token))
@@ -156,6 +159,28 @@ async fn correct(
     Json(request): Json<CorrectRequest>,
 ) -> Result<Json<CorrectResult>, ApiError> {
     state.memory.correct(&request).await.map(Json).map_err(memory_error)
+}
+
+async fn consolidate_next(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<ConsolidateNextRequest>,
+) -> Result<Json<ConsolidateNextResult>, ApiError> {
+    let client = request.client.as_deref().unwrap_or("rest-client");
+    let task = state.memory.next_consolidation(client).await.map_err(memory_error)?;
+    Ok(Json(ConsolidateNextResult { task }))
+}
+
+async fn consolidate_submit(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<ConsolidateSubmitRequest>,
+) -> Result<Json<ConsolidateSubmitResult>, ApiError> {
+    let client = request.client.as_deref().unwrap_or("rest-client");
+    let outcomes = state
+        .memory
+        .complete_consolidation(&request.task_id, client, &request.judgments)
+        .await
+        .map_err(memory_error)?;
+    Ok(Json(ConsolidateSubmitResult { outcomes }))
 }
 
 async fn extract_next(

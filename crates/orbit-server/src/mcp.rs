@@ -9,8 +9,9 @@ use crate::{
     AppState,
     config::Config,
     memory_api::{
-        self, ContextRequest, ContextResult, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest,
-        ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
+        self, ConsolidateNextRequest, ConsolidateNextResult, ConsolidateSubmitRequest, ConsolidateSubmitResult,
+        ContextRequest, ContextResult, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest, ProjectRequest,
+        ProjectResult, TimelineRequest, TimelineResult,
     },
 };
 use orbit_memory::{
@@ -38,7 +39,8 @@ topic instead of \"it\"). status `grounded` means a stored belief answers it, wi
 `partial` means only related conversation was found or nothing was decided; `not_found` means Orbit \
 has nothing: say so rather than guessing. When the user tells you something worth keeping, use \
 orbit_remember with their exact words; when they say a memory is wrong, orbit_correct. When you \
-have spare capacity, help Orbit learn: call orbit_extract_next and submit the claims you find.";
+have spare capacity, help Orbit learn: call orbit_extract_next and submit the claims you find, then \
+orbit_consolidate_next to judge which memories connect.";
 
 #[derive(Clone)]
 pub struct OrbitMcp {
@@ -207,6 +209,56 @@ impl OrbitMcp {
     )]
     async fn correct(&self, params: Parameters<CorrectRequest>) -> Result<Json<CorrectResult>, String> {
         self.state.memory.correct(&params.0).await.map(Json).map_err(tool_error)
+    }
+
+    /// Take the next batch of consolidation candidates.
+    #[tool(
+        name = "orbit_consolidate_next",
+        description = "Help Orbit connect memories. Get a batch of candidate pairs — beliefs about different things that \
+                       share something, or similar names that may be one thing — with instructions. Judge them and call \
+                       orbit_consolidate_submit. Links you confirm only shape ranking; they are never shown as facts.",
+        annotations(
+            title = "Next consolidation task",
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn consolidate_next(
+        &self,
+        params: Parameters<ConsolidateNextRequest>,
+    ) -> Result<Json<ConsolidateNextResult>, String> {
+        let client = params.0.client.as_deref().unwrap_or("mcp-client");
+        let task = self.state.memory.next_consolidation(client).await.map_err(tool_error)?;
+        Ok(Json(ConsolidateNextResult { task }))
+    }
+
+    /// Submit judgements for a consolidation task.
+    #[tool(
+        name = "orbit_consolidate_submit",
+        description = "Submit judgements for a task from orbit_consolidate_next. For a related pair, the sentence must \
+                       cite both beliefs by their handles and type no names or values itself; each outcome says why a \
+                       judgement was rejected.",
+        annotations(
+            title = "Submit consolidation",
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn consolidate_submit(
+        &self,
+        params: Parameters<ConsolidateSubmitRequest>,
+    ) -> Result<Json<ConsolidateSubmitResult>, String> {
+        let r = &params.0;
+        let client = r.client.as_deref().unwrap_or("mcp-client");
+        let outcomes = self
+            .state
+            .memory
+            .complete_consolidation(&r.task_id, client, &r.judgments)
+            .await
+            .map_err(tool_error)?;
+        Ok(Json(ConsolidateSubmitResult { outcomes }))
     }
 
     /// Take the next unprocessed conversation to extract claims from.
