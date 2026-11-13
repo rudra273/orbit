@@ -11,6 +11,7 @@ mod text;
 pub use exact::{ExactMatch, ExactRequest, ExactResult, LiteralRole};
 pub use search::{Channel, Hit, SearchRequest, SearchResult};
 
+use orbit_core::{Access, access::db};
 use orbit_embed::Embedder;
 use orbit_memory::Memory;
 use schemars::JsonSchema;
@@ -72,12 +73,22 @@ impl Recall {
         self
     }
 
+    /// The same recall as `access` sees the brain. Everything it reads — search, slots, the
+    /// graph — is masked by the database, so results equal those over a brain holding only
+    /// what the grant admits. The graph cache is shared and keyed by view.
+    pub fn with_access(&self, access: Access) -> Self {
+        Self {
+            memory: self.memory.with_access(access),
+            ..self.clone()
+        }
+    }
+
+    pub fn access(&self) -> &Access {
+        self.memory.access()
+    }
+
+    /// A transaction that reads as this recall's reader.
     async fn begin(&self) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("select set_config('orbit.tenant_id', $1, true)")
-            .bind(self.tenant_id.to_string())
-            .execute(&mut *tx)
-            .await?;
-        Ok(tx)
+        db::read(&self.pool, self.tenant_id, self.memory.access()).await
     }
 }

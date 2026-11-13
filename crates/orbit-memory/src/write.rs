@@ -54,6 +54,10 @@ pub struct RememberRequest {
     /// Optional structure, so it is stored as a belief and not only as a note.
     #[serde(default)]
     pub claim: Option<ClaimFields>,
+    /// The project this is about, by name. A client whose grant covers one project writes
+    /// into it by default.
+    #[serde(default)]
+    pub project: Option<String>,
     /// Your name, such as claude-code.
     #[serde(default)]
     pub client: Option<String>,
@@ -127,7 +131,14 @@ impl Memory {
                     .collect::<String>()
             )
         });
-        let (evidence, duplicate) = self.write_evidence(client, author, integrity, &words, &key).await?;
+        let mut names: Vec<String> = request.project.iter().cloned().collect();
+        if let Some(c) = &request.claim {
+            names.extend(claim_projects(c));
+        }
+        let project = self.write_target(None, &names).await?;
+        let (evidence, duplicate) = self
+            .write_evidence(client, author, integrity, &words, &key, project)
+            .await?;
 
         let claim = match &request.claim {
             Some(c) => {
@@ -169,6 +180,17 @@ impl Memory {
     pub async fn correct(&self, request: &CorrectRequest) -> Result<CorrectResult, MemoryError> {
         let client = request.client.as_deref().unwrap_or("mcp-client");
         let target = self.belief_ref(&request.memory_id).await?;
+        // The correction is about the belief, so it lands where the belief is.
+        let project = match self.belief_compartments(target.id).await?.as_slice() {
+            [] => None,
+            [one] => Some(*one),
+            _ => {
+                return Err(MemoryError::Invalid(
+                    "this belief spans several projects; the owner must correct it".into(),
+                ));
+            }
+        };
+        self.check_writable(project)?;
         let key = format!(
             "mcp:{client}:correct:{}:{}",
             request.memory_id,
@@ -185,6 +207,7 @@ impl Memory {
                 Integrity::UserRelayed,
                 &request.user_quote,
                 &key,
+                project,
             )
             .await?;
         let quote = QuoteRef {
@@ -247,7 +270,8 @@ impl Memory {
         })
     }
 
-    /// Appends one turn to the client's notes for today; returns its id and whether it existed.
+    /// Appends one turn to the client's notes for today in `project` (or general memory);
+    /// returns its id and whether it existed. Callers decide the project with `write_target`.
     pub(crate) async fn write_evidence(
         &self,
         client: &str,
@@ -255,6 +279,7 @@ impl Memory {
         integrity: Integrity,
         words: &str,
         key: &str,
+        project: Option<Uuid>,
     ) -> Result<(Uuid, bool), MemoryError> {
         let admitted = admit(IncomingEvent {
             seq: 0,
@@ -273,15 +298,23 @@ impl Memory {
             ));
         }
         let ledger = Ledger::new(self.pool.clone(), self.tenant_id);
+        // One notes source per client, day and project: a source has one label.
+        let external_ref = match project {
+            Some(p) => format!("mcp:{client}:{}:{}", Utc::now().date_naive(), p.simple()),
+            None => format!("mcp:{client}:{}", Utc::now().date_naive()),
+        };
         let source = ledger
-            .upsert_source(&SourceSpec {
-                kind: "note".into(),
-                external_ref: format!("mcp:{client}:{}", Utc::now().date_naive()),
-                app: Some(client.into()),
-                model: None,
-                title: Some(format!("notes from {client}")),
-                meta: Default::default(),
-            })
+            .upsert_source_in(
+                &SourceSpec {
+                    kind: "note".into(),
+                    external_ref,
+                    app: Some(client.into()),
+                    model: None,
+                    title: Some(format!("notes from {client}")),
+                    meta: Default::default(),
+                },
+                project,
+            )
             .await
             .map_err(|e| MemoryError::Invalid(e.to_string()))?;
         let next: i32 = {
@@ -359,6 +392,7 @@ impl Memory {
         };
         let sources = self.beliefs_sources(id).await?;
         Ok(BeliefRef {
+            id,
             subject: EntityRef {
                 name: subject,
                 kind: subject_type,
@@ -385,9 +419,25 @@ impl Memory {
 }
 
 struct BeliefRef {
+    id: Uuid,
     subject: EntityRef,
     predicate: String,
     object: Object,
     scope: BTreeMap<String, String>,
     source: Option<QuoteRef>,
+}
+
+/// The projects a claim names: its subject or object when they are projects, and its scope.
+fn claim_projects(claim: &ClaimFields) -> Vec<String> {
+    let mut names = Vec::new();
+    if claim.subject.kind == "project" {
+        names.push(claim.subject.name.clone());
+    }
+    if let Object::Entity(e) = &claim.object
+        && e.kind == "project"
+    {
+        names.push(e.name.clone());
+    }
+    names.extend(claim.scope.get("project").cloned());
+    names
 }

@@ -44,6 +44,8 @@ pub struct Outcome {
     pub abstained: Option<f64>,
     /// The answering belief cites the client the user said it through (cross-client provenance).
     pub attributed: Option<f64>,
+    pub basis_match: Option<f64>,
+    pub epistemic_violation: Option<f64>,
 }
 
 fn parse_evidence(id: &str) -> Option<Uuid> {
@@ -134,7 +136,22 @@ async fn search(
         )),
         _ => None,
     };
+    let epistemic = (q.suite == Suite::Epistemic).then(|| {
+        crate::epistemic::score(
+            corpus,
+            q,
+            fact_of,
+            result.beliefs.first(),
+            result
+                .beliefs
+                .iter()
+                .chain(&result.path)
+                .chain(result.related.iter().filter_map(|r| r.belief.as_ref())),
+        )
+    });
     Ok(Outcome {
+        basis_match: epistemic.map(|s| s.0),
+        epistemic_violation: epistemic.map(|s| s.1),
         answer: gold.as_ref().map(|g| f64::from(correct(g))),
         stale_answer: (!q.stale.is_empty() && q.suite.answerable())
             .then(|| f64::from(top.as_ref().is_some_and(|t| stale_values.contains(t)))),
@@ -182,7 +199,7 @@ pub fn table(by_suite: &BTreeMap<Suite, Vec<Outcome>>) -> String {
     use evalkit::stats::{fmt_ci, percentile};
     let col = |os: &[Outcome], f: &dyn Fn(&Outcome) -> Option<f64>| -> Vec<f64> { os.iter().filter_map(f).collect() };
     let mut out = String::from(
-        "| suite | n | answer | stale answer | abstained | attributed | hit@5 | all@10 | MRR | stale-first | grounded | p50 ms | p95 ms |\n|---|---:|---|---|---|---|---|---|---:|---|---:|---:|---:|\n",
+        "| suite | n | answer | stale answer | abstained | attributed | basis match | epistemic violation | hit@5 | all@10 | MRR | stale-first | grounded | p50 ms | p95 ms |\n|---|---:|---|---|---|---|---|---|---|---|---:|---|---:|---:|---:|\n",
     );
     for (suite, os) in by_suite {
         let answerable = suite.answerable();
@@ -197,12 +214,14 @@ pub fn table(by_suite: &BTreeMap<Suite, Vec<Outcome>>) -> String {
         let ms = col(os, &|o| Some(o.millis));
         let exact = *suite == Suite::Exact;
         out += &format!(
-            "| {suite:?} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} |\n",
+            "| {suite:?} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.0} |\n",
             os.len(),
             cell(col(os, &|o| o.answer)),
             cell(col(os, &|o| o.stale_answer)),
             cell(col(os, &|o| o.abstained)),
             cell(col(os, &|o| o.attributed)),
+            cell(col(os, &|o| o.basis_match)),
+            cell(col(os, &|o| o.epistemic_violation)),
             if answerable {
                 cell(col(os, &|o| Some(o.hit5)))
             } else {

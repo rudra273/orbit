@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 orbit-core = { path = "crates/orbit-core" }
+orbit-auth = { path = "crates/orbit-auth" }
 orbit-ledger = { path = "crates/orbit-ledger" }
 orbit-recall = { path = "crates/orbit-recall" }
 orbit-formation = { path = "crates/orbit-formation" }
@@ -22,9 +23,13 @@ evalkit = { path = "evals/evalkit" }
 orbitbench = { path = "evals/orbitbench" }
 
 anyhow = "1"
+base64 = "0.22"
 axum = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
+form_urlencoded = "1"
+getrandom = "0.3"
+http-body-util = "0.1"
 half = "2"
 pgvector = { version = "0.4", features = ["sqlx", "halfvec"] }
 regex = "1"
@@ -37,6 +42,7 @@ sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "macros", "postgres", "uuid", "chrono", "json", "migrate"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 uuid = { version = "1", features = ["v7", "serde"] }

@@ -54,11 +54,28 @@ On OrbitBench at 1M tokens with **oracle extraction** (gold claims through the r
 A live check with an AI doing the extraction through the tools found and fixed one flaw (a change was scored implicit because the turn did not repeat the project's name).
 
 Not built yet:
-- `orbit_context`, OAuth and grants, and the capture hooks;
+- a Codex capture hook: its transcripts are imported instead. (`orbit_context` is built, in `crates/orbit-server/src/mcp.rs`, and so is the Claude Code hook, `orbit hook claude-code` in `crates/orbit-cli`; an earlier version of this note said otherwise.)
 - the minimal UI;
 - segmentation and salience — extraction is per conversation stretch;
-- an Epistemic suite in OrbitBench;
-- a measurement of real AI extraction quality.
+- full Epistemic coverage: `observed` and `inferred` cases remain; the suite now covers `stated`, `reported`, and `assumed` through the extraction API;
+- a larger blind measurement of real AI extraction quality (small non-blind pilot below).
+
+**OAuth and grants v1 (2026-11-13).** Orbit is its own OAuth 2.1 authorization server for the MCP endpoint, written against the 2026-07-28 authorization specification ([10 §6.1](../architecture/10-interop-mcp-apis.md#61-as-built-2026-11-13)): discovery, Client ID Metadata Documents and pre-registration (no Dynamic Client Registration), PKCE S256, audience-bound opaque tokens with rotating refresh tokens, `iss` on redirects, revocation, a consent page approved with the owner key, and static tokens for clients without OAuth (`orbit grant create`). A grant's scopes gate tools; its mask (projects, general memory, sensitivity ceiling) is enforced by PostgreSQL row-level security under a restricted role, so every read path — including the graph walk — sees only the granted brain; writes are kept inside the grant ([11 §4.4](../architecture/11-security-privacy.md#44-as-built-grants-v1-2026-11-13)). New crate `orbit-auth`; migration 0012. Verified: database tests for issuing, using, expiring and revoking grants and tokens; an end-to-end test through the real router (discovery, consent, exchange, MCP under the grant, scope challenge, revocation); and the grant-leak suite — 0 leaks in 138 probes, non-interference on 32. Not verified: a real OAuth client (Claude Code, Codex) completing the flow; whether those clients offer a Client ID Metadata Document or need Dynamic Client Registration. Known residual: revision is not per grant, so a hidden supersession shows that a visible version changed and when.
+
+**Epistemic progress (2026-11-13):** OrbitBench now checks `stated`, `reported`, and
+`assumed` bases through the extraction queue and recall, including path and related beliefs.
+Seed 1 with oracle extraction: basis match 1.00 and zero violations on 36 cases at 100k
+and 180 cases at 1M; raw retrieval at 100k has basis match 0.00. Missing answers cannot pass
+basis match. These are templated oracle tests; `observed`, `inferred`, and real extraction
+quality remain unmeasured. See [OrbitBench](../../evals/orbitbench/README.md#epistemic-suite-2026-11-13).
+
+**Extraction evaluation progress (2026-11-13):** `orbitbench extract-prepare` exports actual
+queue tasks with gold kept separate; `extract-evaluate` scores AI-written proposals and
+accepted claims against that gold. A non-blind Codex-session pilot on eight conversations
+proposed six claims, all accepted, with five strict matches. The sixth differs only in
+speech act (`assert` versus oracle `decide`). This is a harness and a small pilot, not a
+validated extraction-quality estimate. Larger blind trials and resulting recall quality
+remain open. [Pilot evidence](../../evals/orbitbench/results/extraction-pilot-2026-11-13/README.md).
 
 ### Phase 2 — Association, consolidation, projects · ~8–12 weeks
 
@@ -87,7 +104,9 @@ Security suites, first two (`evals/invariants/tests/security.rs`):
 - **Secret canaries:** nine kinds of credential planted in conversations — provider keys, Stripe, GitHub, GitLab, AWS key pairs, Google, a JWT, a bearer token, an assigned password — appear in no stored text, index, literal, claim or recall result. Admission's detector was extended to catch them all.
 - **Poisoning through write tools:** an assistant writing the user's preference or a deploy procedure is recorded as its claim but never becomes a belief, because of the integrity floors.
 
-Not yet: the injection suite (needs a reference agent) and grant leaks (grants are not built).
+- **Grant leaks** (2026-11-13): clients with narrow grants probe every read tool and the task queues; 0 leaks, and non-interference against a brain holding only the granted data (see Phase 1, OAuth and grants).
+
+Not yet: the injection suite (needs a reference agent).
 
 Project memory v1 is built too:
 - `project_binding` from git remote, root commit or folder;

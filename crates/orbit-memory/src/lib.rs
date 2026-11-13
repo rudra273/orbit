@@ -1,5 +1,6 @@
 //! Claims and beliefs (L1 and L2 of [05](../../../docs/architecture/05-memory-model.md)).
 //!
+//! - [`api`]: the tool-shaped operations (context, timeline, project) REST and MCP share.
 //! - [`intake`]: proposals from a connected AI become verified claims with byte anchors.
 //! - [`revise`]: a slot's claims are replayed into versioned beliefs, stored bitemporally.
 //! - [`query`]: beliefs by subject and predicate — now, as of a time, or first — with quotes.
@@ -7,6 +8,7 @@
 //! - [`write`]: notes and corrections written by AI clients on the user's behalf.
 //! - [`project`]: project bindings, the living brief, and what changed since a time.
 //! - [`checkpoint`]: working memory — where work stands, for the next agent.
+//! - [`compartment`]: which project a write lands in, checked against the writer's grant.
 //! - [`weave`]: choosing what fits a token budget, at what resolution.
 //! - [`intention`]: prospective memory — what the user said they would do, and when to bring it up.
 //! - [`consolidate`]: association and entity judgements by connected AIs, validated by Orbit.
@@ -15,8 +17,10 @@
 //! Orbit itself runs no model here: extraction is done by whichever AI is connected, and every
 //! claim it proposes is checked mechanically before it is admitted.
 
+pub mod api;
 pub mod catalog;
 pub mod checkpoint;
+pub mod compartment;
 pub mod consolidate;
 pub mod echo;
 pub mod entity;
@@ -40,6 +44,7 @@ pub use query::{BeliefItem, Source, When};
 pub use queue::{ExtractionTask, TaskResult, TaskTurn};
 pub use write::{ClaimFields, CorrectAction, CorrectRequest, CorrectResult, RememberRequest, RememberResult, SaidBy};
 
+use orbit_core::{Access, access::db};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -51,40 +56,49 @@ pub enum MemoryError {
     Invalid(String),
 }
 
-/// The claims and beliefs of one brain.
+/// The claims and beliefs of one brain, as one reader sees them.
 #[derive(Clone)]
 pub struct Memory {
     pool: PgPool,
     tenant_id: Uuid,
+    /// Whose view reads take: the owner's, or a client's grant.
+    access: Access,
 }
 
 impl Memory {
+    /// The owner's view.
     pub fn new(pool: PgPool, tenant_id: Uuid) -> Self {
-        Self { pool, tenant_id }
+        Self {
+            pool,
+            tenant_id,
+            access: Access::Owner,
+        }
     }
 
-    /// A transaction scoped to this brain, serialised against other writers of its beliefs.
+    /// The same brain as seen under `access`: reads see only what it admits, and writes must
+    /// land inside it.
+    pub fn with_access(&self, access: Access) -> Self {
+        Self { access, ..self.clone() }
+    }
+
+    pub fn access(&self) -> &Access {
+        &self.access
+    }
+
+    /// A transaction for Orbit's own work on this brain (full visibility), serialised against
+    /// other writers of its beliefs. The grant is in its settings for explicit filters.
     async fn begin(&self) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-        let tenant = self.tenant_id.to_string();
-        sqlx::query("select set_config('orbit.tenant_id', $1, true)")
-            .bind(&tenant)
-            .execute(&mut *tx)
-            .await?;
+        let mut tx = db::system(&self.pool, self.tenant_id, &self.access).await?;
         sqlx::query("select pg_advisory_xact_lock(hashtextextended('memory:' || $1, 0))")
-            .bind(&tenant)
-            .execute(&mut *tx)
-            .await?;
-        Ok(tx)
-    }
-
-    /// A read-only transaction scoped to this brain.
-    async fn read(&self) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("select set_config('orbit.tenant_id', $1, true)")
             .bind(self.tenant_id.to_string())
             .execute(&mut *tx)
             .await?;
         Ok(tx)
+    }
+
+    /// A transaction for reading on the reader's behalf: under a grant, the database hides
+    /// everything outside it.
+    async fn read(&self) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+        db::read(&self.pool, self.tenant_id, &self.access).await
     }
 }

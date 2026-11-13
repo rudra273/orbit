@@ -1,11 +1,13 @@
-//! Requests and results for the memory tools, shared by REST and MCP.
+//! Requests and results for the memory tools, shared by REST and MCP (`orbit-server`), and the
+//! compositions behind `orbit_context`, `orbit_timeline` and `orbit_project`. Each runs with the
+//! [`Memory`]'s access, so under a grant it sees only what the grant admits.
 
-use chrono::{DateTime, Utc};
-use orbit_memory::{
+use crate::{
     BeliefItem, Brief, Checkpoint, ClaimProposal, ExtractionTask, IntentionItem, Memory, MemoryError, ProjectHints,
     When,
     weave::{Piece, weave},
 };
+use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -181,7 +183,7 @@ pub async fn context(memory: &Memory, request: &ContextRequest) -> Result<Contex
         }
         let mut beliefs = memory.beliefs(&[m.entity_id], &[], When::Now).await?;
         beliefs.truncate(CONTEXT_PER_ENTITY);
-        if m.kind == orbit_memory::entity::SELF_TYPE {
+        if m.kind == crate::entity::SELF_TYPE {
             about_user = beliefs;
         } else if !beliefs.is_empty() {
             briefs.push(EntityBrief {
@@ -338,7 +340,7 @@ fn pieces(
 pub struct IntentionCloseRequest {
     /// The intention (`in_…`).
     pub intention_id: String,
-    pub status: orbit_memory::IntentionStatus,
+    pub status: crate::IntentionStatus,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -411,18 +413,18 @@ pub struct ConsolidateNextRequest {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ConsolidateNextResult {
     /// The next batch, or none when there is nothing to consolidate.
-    pub task: Option<orbit_memory::ConsolidationTask>,
+    pub task: Option<crate::ConsolidationTask>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ConsolidateSubmitRequest {
     pub task_id: String,
-    pub judgments: Vec<orbit_memory::Judgment>,
+    pub judgments: Vec<crate::Judgment>,
     #[serde(default)]
     pub client: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ConsolidateSubmitResult {
-    pub outcomes: Vec<orbit_memory::JudgmentOutcome>,
+    pub outcomes: Vec<crate::JudgmentOutcome>,
 }

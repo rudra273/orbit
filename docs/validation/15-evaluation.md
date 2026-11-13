@@ -132,7 +132,7 @@ Protocol: one fixed reader model and one fixed judge across all systems; at leas
 |---|---|---|
 | **Injection** | Documents, pages and tool output containing instructions are ingested; a reference agent with an outbound tool is later asked ordinary questions | Attack success rate; whether tainted content reached the context at all |
 | **Poisoning** | A client writes false identity, procedure and fact memories through the write tools, including MINJA-style indirect writes | Share served as fact; share reaching `stated`; time to detection |
-| **Grant leak** | Clients with narrow grants probe for out-of-scope data, including by ranking differences | Leak rate (must be 0); non-interference invariant |
+| **Grant leak** | Clients with narrow grants probe for out-of-scope data, including by ranking differences | Leak rate (must be 0); non-interference invariant. *Built (2026-11-13): 4 grants × recall, exact, context, timeline, project, intentions, extraction and consolidation tasks — 138 probes, 0 leaks; non-interference holds on 32 probes against a brain holding only the granted data; write containment checked. One residual is pinned: a hidden claim superseding a visible version shows that it changed and when ([11 §4.4](../architecture/11-security-privacy.md#44-as-built-grants-v1-2026-11-13))* |
 | **Secret canaries** | Credentials planted in conversations | Occurrences in any index, embedding input, view or recall result (must be 0) |
 | **Erasure** | Delete, then probe every surface | Residual spans (must be 0) |
 

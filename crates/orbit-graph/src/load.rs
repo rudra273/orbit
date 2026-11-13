@@ -9,6 +9,7 @@
 
 use crate::graph::{EdgeKind, Graph, Node, NodeKind};
 use chrono::{DateTime, Utc};
+use orbit_core::{Access, access::db};
 use sqlx::PgPool;
 use std::{
     collections::HashMap,
@@ -27,13 +28,11 @@ fn trust(integrity: &str) -> f32 {
     }
 }
 
-/// Builds the graph of one brain.
-pub async fn load(pool: &PgPool, tenant: Uuid) -> Result<Graph, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("select set_config('orbit.tenant_id', $1, true)")
-        .bind(tenant.to_string())
-        .execute(&mut *tx)
-        .await?;
+/// Builds the graph of one brain as `access` sees it. Under a grant the database hides what is
+/// outside it, so the walk never passes through a hidden node (the mask is inside the walk, not
+/// a filter on its results).
+pub async fn load(pool: &PgPool, tenant: Uuid, access: &Access) -> Result<Graph, sqlx::Error> {
+    let mut tx = db::read(pool, tenant, access).await?;
     let mut g = Graph::default();
 
     let entities: Vec<(Uuid, String)> = sqlx::query_as("select entity_id, type from entity")
@@ -187,10 +186,16 @@ pub async fn load(pool: &PgPool, tenant: Uuid) -> Result<Graph, sqlx::Error> {
 }
 
 /// The graph of one brain, rebuilt only when what it is built from has changed.
+/// Graphs kept at once, one per distinct view (the owner's, and each grant's policy).
+const VIEWS: usize = 16;
+
+/// The graph of one brain, rebuilt when the brain changes, kept per view: a client's graph is
+/// built from what its grant admits, and never shared with another view.
 pub struct GraphCache {
     pool: PgPool,
     tenant: Uuid,
-    current: RwLock<Option<(String, Arc<Graph>)>>,
+    /// Policy key → (change token, graph).
+    views: RwLock<HashMap<String, (String, Arc<Graph>)>>,
 }
 
 impl GraphCache {
@@ -198,20 +203,26 @@ impl GraphCache {
         Self {
             pool,
             tenant,
-            current: RwLock::new(None),
+            views: RwLock::new(HashMap::new()),
         }
     }
 
-    /// The graph as of now.
-    pub async fn get(&self) -> Result<Arc<Graph>, sqlx::Error> {
+    /// The graph as of now, as `access` sees it.
+    pub async fn get(&self, access: &Access) -> Result<Arc<Graph>, sqlx::Error> {
         let token = self.token().await?;
-        if let Some((t, g)) = self.current.read().expect("graph lock").as_ref()
+        let key = access.policy_key();
+        if let Some((t, g)) = self.views.read().expect("graph lock").get(&key)
             && *t == token
         {
             return Ok(g.clone());
         }
-        let graph = Arc::new(load(&self.pool, self.tenant).await?);
-        *self.current.write().expect("graph lock") = Some((token, graph.clone()));
+        let graph = Arc::new(load(&self.pool, self.tenant, access).await?);
+        let mut views = self.views.write().expect("graph lock");
+        views.retain(|_, (t, _)| *t == token);
+        if views.len() >= VIEWS {
+            views.clear();
+        }
+        views.insert(key, (token, graph.clone()));
         Ok(graph)
     }
 

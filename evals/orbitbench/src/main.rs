@@ -1,15 +1,15 @@
 //! `orbitbench generate` writes a corpus; `orbitbench run` loads one into a fresh brain and scores
 //! Orbit's recall on it.
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use orbit_embed::{Embedder, OpenRouter, Space, testing::WordHash};
 use orbit_index::{DenseIndexer, RawIndexer};
 use orbit_ledger::{Ledger, MIGRATOR};
 use orbit_recall::Recall;
 use orbitbench::{Corpus, load, score};
-use sqlx::{ConnectOptions, Executor, postgres::PgConnectOptions};
-use std::{path::PathBuf, str::FromStr, sync::Arc, time::Instant};
+
+use std::{path::PathBuf, sync::Arc, time::Instant};
 use uuid::Uuid;
 
 #[derive(Parser)]
@@ -49,6 +49,28 @@ enum Command {
     },
     /// Generate a corpus, load it into a fresh database, and score recall.
     Run(RunArgs),
+    /// Export real extraction tasks without gold answers for a connected AI.
+    ExtractPrepare {
+        #[arg(long, env = "ORBITBENCH_DATABASE_URL")]
+        database_url: String,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long, default_value_t = 12)]
+        sessions: usize,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Submit saved AI proposals through the queue and compare with gold claims.
+    ExtractEvaluate {
+        #[arg(long, env = "ORBITBENCH_DATABASE_URL")]
+        database_url: String,
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        responses: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 #[derive(clap::Args)]
@@ -91,6 +113,18 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Run(args) => run(args).await,
+        Command::ExtractPrepare {
+            database_url,
+            seed,
+            sessions,
+            out,
+        } => orbitbench::extraction::prepare(&database_url, seed, sessions, &out).await,
+        Command::ExtractEvaluate {
+            database_url,
+            manifest,
+            responses,
+            out,
+        } => orbitbench::extraction::evaluate(&database_url, &manifest, &responses, &out).await,
     }
 }
 
@@ -107,7 +141,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         no_spread,
     } = args;
     let model = model.as_str();
-    let pool = fresh_database(&database_url).await?;
+    let pool = orbitbench::database::fresh_database(&database_url).await?;
     MIGRATOR.run(&pool).await?;
     let tenant = Uuid::from_u128(0x0b_be_4c_00 + u128::from(seed));
 
@@ -191,20 +225,4 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         );
     }
     Ok(())
-}
-
-/// Drops and recreates the benchmark database. Refuses any database not named `orbitbench…`, so a
-/// mistyped URL can never wipe a real brain.
-async fn fresh_database(url: &str) -> anyhow::Result<sqlx::PgPool> {
-    let options = PgConnectOptions::from_str(url)?;
-    let name = options.get_database().unwrap_or_default().to_string();
-    if !name.starts_with("orbitbench") || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        bail!("refusing to use database {name:?}: the benchmark database's name must start with `orbitbench`");
-    }
-    let mut admin = options.clone().database("postgres").connect().await?;
-    admin
-        .execute(format!("drop database if exists {name} with (force)").as_str())
-        .await?;
-    admin.execute(format!("create database {name}").as_str()).await?;
-    Ok(sqlx::PgPool::connect_with(options).await?)
 }

@@ -76,13 +76,15 @@ pub struct JudgmentOutcome {
 }
 
 impl Memory {
-    /// The next batch of candidates, or `None` when there is nothing to consolidate.
+    /// The next batch of candidates, or `None` when there is nothing to consolidate. Under a
+    /// grant, only pairs the client can see are offered.
     pub async fn next_consolidation(&self, client: &str) -> Result<Option<ConsolidationTask>, MemoryError> {
         let mut tx = self.begin().await?;
         let associate: Vec<(Uuid, Uuid)> = sqlx::query_as(
             "with cur as (
                select belief_id, subject_id, object_entity_id from belief
-               where tenant_id = $1 and lifecycle = 'current' and upper_inf(believed) and object_entity_id is not null),
+               where tenant_id = $1 and lifecycle = 'current' and upper_inf(believed) and object_entity_id is not null
+                 and orbit_belief_admitted(tenant_id, belief_id)),
              degree as (select object_entity_id, count(distinct subject_id) as n from cur group by 1)
              select a.belief_id, b.belief_id from cur a
              join cur b on b.object_entity_id = a.object_entity_id and b.subject_id <> a.subject_id and a.belief_id < b.belief_id
@@ -103,6 +105,7 @@ impl Memory {
                 "select a.entity_id, b.entity_id from entity a
                  join entity b on b.tenant_id = a.tenant_id and b.type = a.type and a.entity_id < b.entity_id
                  where a.tenant_id = $1 and a.type <> 'self'
+                   and orbit_entity_admitted(a.tenant_id, a.entity_id) and orbit_entity_admitted(b.tenant_id, b.entity_id)
                    and similarity(lower(a.canonical_name), lower(b.canonical_name)) > $2
                    and not exists (select 1 from consolidation_judgment j where j.tenant_id = $1 and j.kind = 'entity'
                                      and j.a_id = a.entity_id and j.b_id = b.entity_id)

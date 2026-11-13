@@ -36,7 +36,8 @@ You are continuing work on **Orbit**, in this repository. Orbit is a persistent 
 **Statements.** Orbit writes every statement from handles, so a model never types an exact value.
 
 ## Crates
-- `orbit-core`: ids, labels, scope, anchors, hash chain.
+- `orbit-core`: ids, labels, scope, anchors, hash chain; `Access` (a request's view: owner or a grant's mask) and, with the `db` feature, transactions that apply it.
+- `orbit-auth`: OAuth 2.1 and grants — scopes, grants, profiles, client registration, opaque tokens, PKCE, `AuthStore`, `Principal`.
 - `orbit-ledger`: admission, secret redaction, append, `verify`.
 - `orbit-import`: Claude Code and Codex transcripts.
 - `orbit-index`: raw and dense indexers.
@@ -44,6 +45,8 @@ You are continuing work on **Orbit**, in this repository. Orbit is a persistent 
 - `orbit-formation`: literal detection, handle templates, anchor verification.
 - `orbit-revision`: pure revision.
 - `orbit-memory`:
+  - `api`: the tool-shaped compositions (context, timeline, project) REST and MCP share;
+  - `compartment`: which project a write lands in, checked against the writer's grant;
   - claims and beliefs: intake, revise, query;
   - the extraction queue;
   - remember and correct;
@@ -52,13 +55,15 @@ You are continuing work on **Orbit**, in this repository. Orbit is a persistent 
   - consolidation, the echo guard, the weaver.
 - `orbit-graph`: graph projection and spreading.
 - `orbit-recall`: search, slot channel, exact, related.
-- `orbit-server`: axum REST, plus rmcp MCP at `/mcp`.
-- `orbit-cli`: the `orbit` binary (import, hook, project bind, export agents-md, import agents-md).
+- `orbit-server` (library and binary): axum REST for the owner, rmcp MCP at `/mcp` for clients under grants, the OAuth endpoints and consent page.
+- `orbit-cli`: the `orbit` binary (import, hook, project bind, export agents-md, import agents-md, grant create/list/revoke).
 - `evals/`: `evalkit`, `orbitbench`, `invariants`, `embed-bench`.
 
-Migrations live in `migrations/` (0001–0011).
+Migrations live in `migrations/` (0001–0012; 0012 is grants: the `orbit_client` role, the mask policies, and the OAuth tables).
 
 ## MCP tools now
+Every MCP call runs under the caller's grant (OAuth access token or static token); the owner key is for REST only. See `docs/architecture/10-interop-mcp-apis.md` §6.1 and `11-security-privacy.md` §4.4.
+
 - **Read:** `orbit_context` (returns a budgeted `woven` block), `orbit_recall`, `orbit_exact`, `orbit_timeline`.
 - **Write:** `orbit_remember`, `orbit_correct`, `orbit_project`, `orbit_checkpoint`, `orbit_intend`, `orbit_intention_close`.
 - **Learning:** `orbit_extract_next` / `_submit`, `orbit_consolidate_next` / `_submit`.
@@ -76,12 +81,11 @@ All of the above passed at handoff (2026-11-13).
 
 ## Where things stand
 - **Phase 0 (floor and yardstick):** built, with invariants INV-1 to INV-3 and the OrbitBench baselines. Still the owner's: the dogfood question set and daily use.
-- **Phase 1 (claims and beliefs):** built. Not yet:
-  - OAuth and grants;
+- **Phase 1 (claims and beliefs):** built, including OAuth and grants v1. Not yet:
   - the minimal UI;
   - segmentation and salience;
-  - an Epistemic suite;
-  - measuring real AI extraction quality.
+  - full Epistemic coverage (`observed` and `inferred` remain; `stated`, `reported`, and `assumed` are now tested);
+  - a larger blind real-extraction trial (a small non-blind pilot and evaluation harness now exist).
 - **Phase 2 (association, consolidation, projects):** built:
   - spreading, and its ablation;
   - rationale (`chose_because`, `rejected_option`);
@@ -90,7 +94,7 @@ All of the above passed at handoff (2026-11-13).
   - consolidation by the connected AI (associate and entity passes);
   - the echo guard, for assistants;
   - the weaver in `orbit_context`;
-  - the secret-canary and poisoning security suites.
+  - the secret-canary, poisoning and grant-leak security suites.
 - **Results:** with oracle extraction at 1M tokens, every suite answers at 1.00, with abstention 1.00 on unanswerable questions. Without spreading, Evolution drops to 0.00. These measure the memory layers given correct claims, **not** real extraction or freely phrased questions.
 
 ## Next candidates (the owner picks; ask if unclear)
@@ -98,7 +102,7 @@ All of the above passed at handoff (2026-11-13).
 2. **Associative suite** in OrbitBench: measure spreading's cross-project job.
 3. **Weaver in `orbit_recall`,** and an end-to-end `orbit_context` test through the server.
 4. **Echo guard for users** merely repeating served content.
-5. **Injection suite** (needs a reference agent), and grants with a grant-leak suite.
+5. **Injection suite** (needs a reference agent). Grants and the grant-leak suite are built.
 6. **Measure real extraction:** run a connected AI over a sample OrbitBench corpus through the tools, and compare against oracle extraction.
 7. **Question understanding:** predicates are matched by cue words; free-form questions will miss. Consider matching predicate descriptions by embedding.
 
@@ -106,3 +110,111 @@ All of the above passed at handoff (2026-11-13).
 - **Query latency:** query embedding through OpenRouter takes about 1.1–2 s (it was measured from India); repeats are cached. The slot path alone is under 160 ms.
 - **Subject naming:** the subject must be named somewhere in the task's turns for a claim to count as explicit.
 - **Graph rebuilds:** the graph is rebuilt whenever a change token moves; incremental updates come later.
+
+## Continuation: Epistemic suite (2026-11-13)
+
+Owner selected the Phase 1 Epistemic suite. Implemented in
+`evals/orbitbench/src/epistemic.rs`, appended to generated corpora and scored in the standard
+runner. Basis match requires the correct answer and exact label; epistemic violations audit
+answers, path and related beliefs against source facts. Scorer tests cover promotion,
+demotion, missing answers, incorrect values and missing provenance. No production memory
+behavior changed. Observed and inferred cases remain unsupported by the extraction API and
+are explicitly outside this suite's current coverage.
+
+Verified: `make check`; free lexical OrbitBench at 100k tokens with no extraction (36 cases,
+basis match 0.00) and with oracle extraction (36/36 correct bases, zero violations), then
+1M with oracle extraction (180/180 correct bases, zero violations). All 885 claims accepted
+at 1M; existing suites still answer/abstain at 1.00. Only `orbitbench_epistemic*` databases
+were used. No commits or hosted-model calls. Separate ignored database tests were not rerun.
+
+## Continuation: connected-AI extraction pilot (2026-11-13)
+
+Added `orbitbench extract-prepare` and `extract-evaluate` in `src/extraction.rs`. Preparation
+samples complete conversations from a 100k corpus and exports production queue tasks,
+keeping gold in a separate manifest. Evaluation submits AI proposals through `complete_task`
+and measures strict structured precision/recall before and after admission. No LLM keys or
+calls are added. Database-name validation is shared with the existing runner.
+
+A non-blind Codex-session pilot on seed 42, eight conversations: six proposals, all accepted,
+five exact structured matches (0.8333 precision/recall). The remaining claim uses `assert`
+where the oracle prescribes `decide`; all other structure agrees. Preserve that result rather
+than presenting it as a semantic extraction failure. Synthetic tasks, gold, responses, report
+and limitations are in `evals/orbitbench/results/extraction-pilot-2026-11-13/`.
+
+Next evaluation work: larger blind connected-client trial, speech-act gold review, and recall
+after real extraction. This pilot used the production queue through the CLI, not MCP
+transport, and does not close the real-extraction Phase 1 exit criterion.
+
+Verified for this continuation: `make check` and the ignored OrbitBench extraction integration
+test in `orbitbench_extraction_test`. The integration test injects an invalid quote, checks
+one-to-one matching after rejection, rejects missing tasks before admission, and rejects
+reusing consumed tasks. The pilot used `orbitbench_extraction_pilot`; the owner's database
+was not used. No commits or paid provider calls. The remaining workspace database tests
+were not rerun. PostgreSQL was stopped after verification, preserving its volume.
+
+## Continuation: paired recall evaluation (2026-11-13)
+
+New extraction trials score recall after both submitted and oracle extraction, using the
+same sampled conversations and lexical indexing in separate benchmark tenants. Eligibility
+requires all annotated supporting and stale facts to be present. Legacy manifests still
+score extraction. Replayed the original pilot with only its task and evidence IDs remapped.
+Both arms answered 2/2 and abstained on 13/13, with 155 questions excluded. The paired
+report is beside the original pilot. A larger blind trial with broader question coverage
+remains open. Verified with make check and the targeted PostgreSQL integration test.
+
+## Continuation: OAuth and grants v1 (2026-11-13)
+
+Owner-approved design: grants enforced both in PostgreSQL (row-level security under a restricted
+role) and inside recall (masked graph, caches keyed by policy); opaque hashed tokens; access 1 h,
+refresh 30 d rotating, grants 90 d by default; Client ID Metadata Documents plus pre-registration,
+no Dynamic Client Registration; the owner key (`ORBIT_TOKEN`) for REST, the CLI, hooks and the
+consent page only; static tokens for clients without OAuth; general memory included by default;
+profiles coding agent, read-only, full; `orbit:learn` for task tools; a server-rendered consent
+page until the minimal UI replaces it. Design and residuals: `docs/architecture/11-security-privacy.md`
+§4.4 and `10-interop-mcp-apis.md` §6.1.
+
+**Interfaces to build on (the minimal UI, and anything else that needs auth):**
+- **Who is calling:** `orbit_auth::Principal` (`Owner` | `Client { grant, client_name }`), put in
+  request extensions by `orbit_server::auth::{require_owner, require_client}`. `principal.access()`
+  gives the `orbit_core::Access` to read with; `principal.allows(Scope)` gates tools.
+- **Reading as someone:** `Memory::with_access(access)` and `Recall::with_access(access)`. Every read
+  then sees only what the access admits; never filter results by hand. New SQL in a read path needs
+  nothing extra. New tables with row-level security need a `grant_mask` policy (the invariant
+  `the_database_hides_rows_outside_the_grant` fails until they have one) and, if read under a
+  grant, `select` for `orbit_client`.
+- **Writing as a client:** decide the project with `Memory::write_target` / `check_writable`
+  (`orbit-memory` `compartment`) before storing anything; label sources with
+  `Ledger::upsert_source_in(spec, project)`.
+- **Managing grants:** `orbit_auth::AuthStore` (`register_client`, `create_grant`, `grants`,
+  `revoke_grant`, `issue_code`, `exchange_code`, `refresh`, `issue_static_token`, `revoke_token`,
+  `authenticate`). Over REST with the owner key: `GET/POST /v1/grants`, `DELETE /v1/grants/{id}`,
+  `GET/POST /v1/clients`, `GET /v1/projects`. The consent page posts the form fields read by
+  `orbit_server::oauth::decide` (`profile`, repeated `project`, `all_projects`, `include_general`,
+  `ceiling`, `days`, `owner_key`, `decision`, plus the original authorization parameters); a UI
+  replacing it should post the same fields or call `AuthStore` directly.
+- **Testing against the real router:** `orbit_server::{AppState::new, routes::router}` with
+  `tower::ServiceExt::oneshot`, as in `crates/orbit-server/tests/oauth.rs`. MCP requests need the
+  `Mcp-Method`/`Mcp-Name` headers and `_meta` protocol fields that rmcp 3.9 requires.
+
+**Verified:** `make check`; every workspace database test with `--ignored` (the OrbitBench
+extraction test needs `ORBITBENCH_DATABASE_URL`, and passed with it); auth database tests (issue,
+use, refresh rotation and reuse, code checks, expiry of codes, tokens and grants, revocation,
+static tokens, audit events); the end-to-end OAuth and MCP test; the grant-leak suite (0 leaks in
+138 probes, non-interference on 32, write containment, the database mask, every table masked);
+OrbitBench 100k with oracle extraction unchanged (every suite 1.00, abstention 1.00; database
+`orbitbench_grants_check`). No paid calls; the owner's database was not used.
+
+**Not verified / open:**
+- No real OAuth client (Claude Code, Codex, ChatGPT) has completed the flow. If one only supports
+  Dynamic Client Registration, it needs a static token or DCR added (the owner's call).
+- Existing MCP client configurations that send `ORBIT_TOKEN` to `/mcp` now get `401`; they need
+  `orbit grant create` tokens.
+- Revision is not per grant: a hidden claim superseding a visible version reveals that it changed
+  and when (pinned by a test). Fixing it needs per-grant slot replay.
+- The mask costs a function call per row: 35 ms versus 1.7 ms for full scans on a 100k-token brain.
+  Denormalised label columns are the likely fix before large brains.
+- No sensitivity classifier: only evidence admitted above `work` by its caller is personal or
+  sensitive. Conversations are a project's only once their folder is bound (binding backfills
+  unbound sources from that folder).
+- Not built: budgets, per-client disclosure view, step-up confirmation, memory-kind filters in
+  grants, `tools/list` filtered by scope, a Codex capture hook.

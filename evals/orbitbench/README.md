@@ -4,7 +4,7 @@ A generated benchmark with computed answers ([docs/validation/15-evaluation.md Â
 
 - **World** (`src/world.rs`): projects with databases, languages, hosting, rate limits, deploy commands, pinned versions, leads and service dependencies, plus the owner's scoped preferences. Every fact is dated. Some facts change, some are stated wrongly and then corrected, and some are only proposed by an assistant.
 - **Conversations** (`src/render.rs`): each fact is said in a session on its day, through Claude Code, Codex or ChatGPT; a correction always arrives through a different client from the mistake. Filler sessions, some naming the projects, pad the corpus to its target size. Templates make it deterministic and free.
-- **Questions** (`src/questions.rs`): nine suites with answers computed from the world:
+- **Questions** (`src/questions.rs`): suites with answers computed from the world:
 
   | Suite | What it asks |
   |---|---|
@@ -100,3 +100,126 @@ Latency p95 is 20â€“45 ms by suite, lexical only. Spreading adds about 10 ms at 
 **Ablation.** Without spreading (`--no-spread`), Evolution drops from 1.00 to 0.00 and nothing else changes. That is the one job spreading has measurably earned so far: bringing replaced versions along with the current one. Associative and cross-project questions are its other intended jobs, and they have no suite yet.
 
 **What this does and does not show.** It shows that revision, the slot channel, scope selection, hops, rationale lookup, spreading and the grounding gate do their jobs, given correct claims. It does not measure extraction by a real AI, or questions phrased in ways the predicate cues miss. The templated questions here use the cue words, so expect lower numbers on real use.
+
+## Epistemic suite (2026-11-13)
+
+The corpus appends three isolated database cases per project without changing the original
+world's random stream: a direct user statement (`stated`), an explicit assistant report
+(`reported`), and a claim associating an unnamed subject with a value (`assumed`). In the last
+case the oracle deliberately proposes an association the conversation does not establish;
+the verifier must retain its implicit status. These are oracle fixtures, not a measurement
+of a real AI's interpretation of uncertain language.
+
+Two additional columns score the suite:
+
+- **basis match:** the top belief must name the correct subject, predicate and value, and
+  carry exactly the expected basis. Missing answers and demotions fail this metric.
+- **epistemic violation:** the fraction of questions with any belief promoted above its
+  source's expected basis, including beliefs in `path` and `related`. Evidence IDs link
+  returned sources to world facts. Unknown labels or untraceable provenance also fail.
+  Zero violations alone is not success: an empty response has zero basis match.
+
+Coverage is limited to `stated`, `reported`, and `assumed`, the bases reachable through the
+current user/assistant extraction API. `observed` tool evidence and `inferred` induced
+beliefs remain untested here; this does not close the entire Phase 1 exit criterion.
+
+Reproduce without hosted models or embedding charges (the named database is recreated):
+
+```bash
+ORBITBENCH_DATABASE_URL=postgres://orbit:orbit-dev-only@127.0.0.1:54329/orbitbench_epistemic \
+  cargo run -p orbitbench -- run --tokens 100000 --embed none --extract oracle
+```
+
+Use `--extract none` for the raw-retrieval baseline and `--tokens 1000000` for the larger run.
+
+Measured with seed 1, lexical retrieval, and the current generator:
+
+| Corpus | Extraction | Epistemic cases | Basis match | Questions with a violation |
+|---|---|---:|---:|---:|
+| 100k tokens | None (raw baseline) | 36 | 0.00 | 0.00 |
+| 100k tokens | Oracle | 36 | 1.00 | 0.00 |
+| 1M tokens | Oracle | 180 | 1.00 | 0.00 |
+
+The oracle runs accepted all 198 and 885 proposed claims respectively. Existing suites
+retained answer/abstention scores of 1.00 at both sizes, and project briefs retained full
+coverage with no stale values. `make check` passes, including scorer mutation tests.
+The repeated templates test pipeline behavior at scale, not independent real-world examples
+or real extraction quality. The workspace's separate ignored database tests were not rerun.
+
+## Connected-AI extraction evaluation
+
+`extract-prepare` samples whole conversations and exports actual extraction-queue tasks.
+`extract-evaluate` submits AI-written proposals through the production queue, then compares
+with a private oracle manifest. Neither command calls an LLM or needs an LLM key.
+The artificial Epistemic subjects are excluded: their deliberately ungrounded associations
+are not legitimate extraction gold. The corpus is fixed at 100k tokens for sampling.
+
+```bash
+export ORBITBENCH_DATABASE_URL=postgres://orbit:orbit-dev-only@127.0.0.1:54329/orbitbench_extraction
+cargo run -p orbitbench -- extract-prepare --seed 42 --sessions 12 --out /tmp/orbit-trial
+```
+
+The output directory must be new. The named `orbitbench*` database is dropped and recreated.
+Give the connected AI **only `/tmp/orbit-trial/tasks.json`**, the proposal schema below, and
+the task instructions. Do not show it `manifest.json` or the oracle. Save its answers as:
+
+```json
+{
+  "extractor": "client and exact model/version",
+  "notes": "prompt, settings, prior exposure to the benchmark, and any retries",
+  "tasks": [{
+    "task_id": "tk_ID_FROM_TASK",
+    "claims": [{
+      "speaker": "user",
+      "act": "assert",
+      "subject": {"name": "Heron", "type": "project"},
+      "predicate": "language",
+      "object": {"entity": {"name": "Rust", "type": "technology"}},
+      "negated": false,
+      "scope": {},
+      "quotes": [{"evidence_id": "ev_ID_FROM_TURN", "text": "Exact speaker words"}],
+      "referenced": []
+    }]
+  }]
+}
+```
+
+Use `{"value": "exact bytes"}` instead of `entity` for value predicates. Include every
+task exactly once; use `"claims": []` when nothing is worth keeping. Then run:
+
+```bash
+cargo run -p orbitbench -- extract-evaluate \
+  --manifest /tmp/orbit-trial/manifest.json \
+  --responses /tmp/orbit-trial/responses.json \
+  --out /tmp/orbit-trial/report.json
+```
+
+Metrics measure **strict structured agreement**, including the speech act, entity names and
+types, predicate, object, negation, scope and source evidence. Quotes can use different spans;
+production admission checks their bytes. Duplicate proposals can match a gold claim only
+once. Proposal precision/recall and accepted precision/recall are reported separately, with
+counts and per-task admission outcomes. Undefined ratios are `null`, not a perfect score.
+The scorer treats extra claims outside the generated world as false positives; this is a
+closed-world benchmark and cannot judge arbitrary additional useful memories.
+
+Missing, duplicate and unknown tasks are rejected before submission. An existing report or
+wrong/consumed task manifest also fails before admission. Evaluation checkpoints completed
+outcomes with `complete: false`, then marks the final report `complete: true`. A failed run
+is not automatically resumed; prepare a new isolated trial. Keep the database isolated from
+other extraction clients so expired leases are not replaced. These commands exercise the
+same queue implementation as MCP but do not test MCP transport.
+
+First [non-blind pilot](results/extraction-pilot-2026-11-13/README.md): eight conversations,
+six proposals, all accepted, five strict matches (precision/recall 0.8333). The only mismatch
+was `assert` versus the oracle's `decide` for a hosting statement. A larger blind trial and
+end-to-end recall evaluation after real extraction remain open.
+
+New extraction trials also report paired recall. Evaluation loads the same sampled
+conversations into a separate benchmark tenant, runs oracle extraction, and scores both
+tenants with lexical indexing. Both arms use the same questions. A question is excluded if
+any recorded support or stale fact is missing from the sample. The report gives both counts.
+Manifests generated before this feature still support extraction scoring.
+
+Replaying the eight-conversation pilot produced two correct answers and 13 correct
+abstentions in each arm. The 155 exclusions leave too few answerable cases to estimate
+recall quality. See the [paired report](results/extraction-pilot-2026-11-13/paired-recall.json).

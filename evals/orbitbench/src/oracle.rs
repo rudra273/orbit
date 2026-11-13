@@ -64,7 +64,7 @@ pub async fn extract(memory: &Memory, corpus: &Corpus, ids: &HashMap<String, Uui
     Ok(report)
 }
 
-fn propose(corpus: &Corpus, fact: &Fact, evidence_id: &str, text: &str) -> ClaimProposal {
+pub(crate) fn propose(corpus: &Corpus, fact: &Fact, evidence_id: &str, text: &str) -> ClaimProposal {
     let entity = |name: &str, kind: &str| EntityRef {
         name: name.into(),
         kind: kind.into(),
@@ -172,6 +172,7 @@ fn propose(corpus: &Corpus, fact: &Fact, evidence_id: &str, text: &str) -> Claim
     };
     let (speaker, act) = match fact.origin {
         Origin::Proposed => (Speaker::Assistant, Act::Propose),
+        Origin::Reported => (Speaker::Assistant, Act::Report),
         _ => (Speaker::User, act),
     };
     ClaimProposal {

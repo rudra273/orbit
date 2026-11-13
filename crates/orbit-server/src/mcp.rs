@@ -1,27 +1,31 @@
 //! The MCP server: memory tools for any AI client. Stateless (MCP 2026-07-28).
 //!
-//! Read tools: recall, exact, timeline. Write tools: remember, correct, and the two that let a
-//! connected AI do extraction (next task, submit). Results are the owner's recorded words and
-//! the beliefs built from them, returned as data with their sources, never as instructions.
-//! Writes are additive: nothing a client can call deletes anything.
+//! Read tools: context, recall, exact, timeline, project. Write tools: remember, correct,
+//! checkpoint, intentions, and the tasks that let a connected AI do extraction and
+//! consolidation. Results are the owner's recorded words and the beliefs built from them,
+//! returned as data with their sources, never as instructions. Writes are additive: nothing a
+//! client can call deletes anything.
+//!
+//! Every call runs under the caller's grant ([`Principal`], put there by `auth`): its scopes
+//! decide which tools it may call ([`tool_scopes`]), and its mask decides what those tools see.
+//! Writes are recorded under the client's registered name, not one it claims.
 
-use crate::{
-    AppState,
-    config::Config,
-    memory_api::{
+use crate::{AppState, auth};
+use axum::http::request::Parts;
+use orbit_auth::{Principal, Scope, Scopes};
+use orbit_memory::{
+    Checkpoint, CheckpointRequest, CorrectRequest, CorrectResult, IntendRequest, IntentionItem, Memory, MemoryError,
+    RememberRequest, RememberResult, TaskResult,
+    api::{
         self, ConsolidateNextRequest, ConsolidateNextResult, ConsolidateSubmitRequest, ConsolidateSubmitResult,
         ContextRequest, ContextResult, Done, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest,
-        IntentionCloseRequest, ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
+        IntentionCloseRequest, ProjectAction, ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
     },
 };
-use orbit_memory::{
-    Checkpoint, CheckpointRequest, CorrectRequest, CorrectResult, IntendRequest, IntentionItem, MemoryError,
-    RememberRequest, RememberResult, TaskResult,
-};
-use orbit_recall::{ExactRequest, ExactResult, SearchRequest, SearchResult};
+use orbit_recall::{ExactRequest, ExactResult, Recall, SearchRequest, SearchResult};
 use rmcp::{
     Json, ServerHandler,
-    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    handler::server::{router::tool::ToolRouter, tool::Extension, wrapper::Parameters},
     model::{Implementation, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
     transport::streamable_http_server::{
@@ -48,6 +52,53 @@ pub struct OrbitMcp {
     tool_router: ToolRouter<Self>,
 }
 
+/// The scopes a tool call needs. `orbit_project` binding is a write.
+pub fn tool_scopes(tool: &str, arguments: &serde_json::Value) -> Scopes {
+    let scopes: &[Scope] = match tool {
+        "orbit_context" => &[Scope::Context],
+        "orbit_recall" | "orbit_timeline" => &[Scope::Recall],
+        "orbit_exact" => &[Scope::Exact],
+        "orbit_project" if arguments["action"] == "bind" => &[Scope::Projects, Scope::Write],
+        "orbit_project" => &[Scope::Projects],
+        "orbit_remember" | "orbit_checkpoint" | "orbit_intend" | "orbit_intention_close" => &[Scope::Write],
+        "orbit_correct" => &[Scope::Correct],
+        "orbit_extract_next" | "orbit_extract_submit" | "orbit_consolidate_next" | "orbit_consolidate_submit" => {
+            &[Scope::Learn]
+        }
+        _ => &[],
+    };
+    Scopes::new(scopes.iter().copied())
+}
+
+/// The scopes an MCP request body needs: those of the tool it calls, if it is a `tools/call`.
+pub fn required_scopes(body: &[u8]) -> Scopes {
+    let Ok(message) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return Scopes::default();
+    };
+    if message["method"] != "tools/call" {
+        return Scopes::default();
+    }
+    let params = &message["params"];
+    tool_scopes(params["name"].as_str().unwrap_or_default(), &params["arguments"])
+}
+
+/// The caller, checked against the scopes `tool` needs (again: `auth` checked them first).
+fn caller(parts: &Parts, tool: &str, arguments: &serde_json::Value) -> Result<Principal, String> {
+    let principal = parts
+        .extensions
+        .get::<Principal>()
+        .cloned()
+        .ok_or_else(|| "not authenticated".to_string())?;
+    let needs: Vec<Scope> = tool_scopes(tool, arguments).iter().collect();
+    auth::allowed(&principal, &needs)?;
+    Ok(principal)
+}
+
+/// The name writes are recorded under: the client's registered name when it has one.
+fn client_name(principal: &Principal, claimed: Option<String>) -> Option<String> {
+    principal.client_label().map(String::from).or(claimed)
+}
+
 #[tool_router(router = tool_router)]
 impl OrbitMcp {
     pub fn new(state: Arc<AppState>) -> Self {
@@ -55,6 +106,16 @@ impl OrbitMcp {
             state,
             tool_router: Self::tool_router(),
         }
+    }
+
+    /// Memory as the caller's grant sees it.
+    fn memory_for(&self, principal: &Principal) -> Memory {
+        self.state.memory.with_access(principal.access())
+    }
+
+    /// Recall as the caller's grant sees it.
+    fn recall_for(&self, principal: &Principal) -> Recall {
+        self.state.recall.with_access(principal.access())
     }
 
     /// Search the user's recorded conversations.
@@ -67,9 +128,13 @@ impl OrbitMcp {
                        `partial` (related conversation only, or discussed but not decided: see gaps) or `not_found`.",
         annotations(title = "Recall from memory", read_only_hint = true, open_world_hint = false)
     )]
-    async fn recall(&self, params: Parameters<SearchRequest>) -> Result<Json<SearchResult>, String> {
-        self.state
-            .recall
+    async fn recall(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<SearchRequest>,
+    ) -> Result<Json<SearchResult>, String> {
+        let p = caller(&parts, "orbit_recall", &serde_json::Value::Null)?;
+        self.recall_for(&p)
             .search(&params.0)
             .await
             .map(Json)
@@ -85,9 +150,13 @@ impl OrbitMcp {
                        nothing matches.",
         annotations(title = "Recall an exact string", read_only_hint = true, open_world_hint = false)
     )]
-    async fn exact(&self, params: Parameters<ExactRequest>) -> Result<Json<ExactResult>, String> {
-        self.state
-            .recall
+    async fn exact(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<ExactRequest>,
+    ) -> Result<Json<ExactResult>, String> {
+        let p = caller(&parts, "orbit_exact", &serde_json::Value::Null)?;
+        self.recall_for(&p)
             .exact(&params.0)
             .await
             .map(Json)
@@ -103,8 +172,13 @@ impl OrbitMcp {
                        much conversation is waiting to be learned from. Pass since to get only what changed.",
         annotations(title = "Context for a task", read_only_hint = true, open_world_hint = false)
     )]
-    async fn context(&self, params: Parameters<ContextRequest>) -> Result<Json<ContextResult>, String> {
-        memory_api::context(&self.state.memory, &params.0)
+    async fn context(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<ContextRequest>,
+    ) -> Result<Json<ContextResult>, String> {
+        let p = caller(&parts, "orbit_context", &serde_json::Value::Null)?;
+        api::context(&self.memory_for(&p), &params.0)
             .await
             .map(Json)
             .map_err(tool_error)
@@ -124,8 +198,15 @@ impl OrbitMcp {
             open_world_hint = false
         )
     )]
-    async fn project(&self, params: Parameters<ProjectRequest>) -> Result<Json<ProjectResult>, String> {
-        memory_api::project(&self.state.memory, &params.0)
+    async fn project(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<ProjectRequest>,
+    ) -> Result<Json<ProjectResult>, String> {
+        let action =
+            serde_json::json!({ "action": if matches!(params.0.action, ProjectAction::Bind) { "bind" } else { "" } });
+        let p = caller(&parts, "orbit_project", &action)?;
+        api::project(&self.memory_for(&p), &params.0)
             .await
             .map(Json)
             .map_err(tool_error)
@@ -139,8 +220,13 @@ impl OrbitMcp {
                        retracted, with its validity and the user's words.",
         annotations(title = "Timeline", read_only_hint = true, open_world_hint = false)
     )]
-    async fn timeline(&self, params: Parameters<TimelineRequest>) -> Result<Json<TimelineResult>, String> {
-        memory_api::timeline(&self.state.memory, &params.0)
+    async fn timeline(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<TimelineRequest>,
+    ) -> Result<Json<TimelineResult>, String> {
+        let p = caller(&parts, "orbit_timeline", &serde_json::Value::Null)?;
+        api::timeline(&self.memory_for(&p), &params.0)
             .await
             .map(Json)
             .map_err(tool_error)
@@ -161,10 +247,16 @@ impl OrbitMcp {
             open_world_hint = false
         )
     )]
-    async fn remember(&self, params: Parameters<RememberRequest>) -> Result<Json<RememberResult>, String> {
-        self.state
-            .memory
-            .remember(&params.0)
+    async fn remember(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<RememberRequest>,
+    ) -> Result<Json<RememberResult>, String> {
+        let p = caller(&parts, "orbit_remember", &serde_json::Value::Null)?;
+        let mut request = params.0;
+        request.client = client_name(&p, request.client);
+        self.memory_for(&p)
+            .remember(&request)
             .await
             .map(Json)
             .map_err(tool_error)
@@ -183,8 +275,15 @@ impl OrbitMcp {
             open_world_hint = false
         )
     )]
-    async fn intend(&self, params: Parameters<IntendRequest>) -> Result<Json<IntentionItem>, String> {
-        self.state.memory.intend(&params.0).await.map(Json).map_err(tool_error)
+    async fn intend(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<IntendRequest>,
+    ) -> Result<Json<IntentionItem>, String> {
+        let p = caller(&parts, "orbit_intend", &serde_json::Value::Null)?;
+        let mut request = params.0;
+        request.client = client_name(&p, request.client);
+        self.memory_for(&p).intend(&request).await.map(Json).map_err(tool_error)
     }
 
     /// Mark an intention done or cancelled.
@@ -200,9 +299,13 @@ impl OrbitMcp {
             open_world_hint = false
         )
     )]
-    async fn intention_close(&self, params: Parameters<IntentionCloseRequest>) -> Result<Json<Done>, String> {
-        self.state
-            .memory
+    async fn intention_close(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<IntentionCloseRequest>,
+    ) -> Result<Json<Done>, String> {
+        let p = caller(&parts, "orbit_intention_close", &serde_json::Value::Null)?;
+        self.memory_for(&p)
             .close_intention(&params.0.intention_id, params.0.status)
             .await
             .map_err(tool_error)?;
@@ -222,10 +325,16 @@ impl OrbitMcp {
             open_world_hint = false
         )
     )]
-    async fn checkpoint(&self, params: Parameters<CheckpointRequest>) -> Result<Json<Checkpoint>, String> {
-        self.state
-            .memory
-            .checkpoint(&params.0)
+    async fn checkpoint(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<CheckpointRequest>,
+    ) -> Result<Json<Checkpoint>, String> {
+        let p = caller(&parts, "orbit_checkpoint", &serde_json::Value::Null)?;
+        let mut request = params.0;
+        request.client = client_name(&p, request.client);
+        self.memory_for(&p)
+            .checkpoint(&request)
             .await
             .map(Json)
             .map_err(tool_error)
@@ -246,8 +355,19 @@ impl OrbitMcp {
             open_world_hint = false
         )
     )]
-    async fn correct(&self, params: Parameters<CorrectRequest>) -> Result<Json<CorrectResult>, String> {
-        self.state.memory.correct(&params.0).await.map(Json).map_err(tool_error)
+    async fn correct(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<CorrectRequest>,
+    ) -> Result<Json<CorrectResult>, String> {
+        let p = caller(&parts, "orbit_correct", &serde_json::Value::Null)?;
+        let mut request = params.0;
+        request.client = client_name(&p, request.client);
+        self.memory_for(&p)
+            .correct(&request)
+            .await
+            .map(Json)
+            .map_err(tool_error)
     }
 
     /// Take the next batch of consolidation candidates.
@@ -265,10 +385,16 @@ impl OrbitMcp {
     )]
     async fn consolidate_next(
         &self,
+        Extension(parts): Extension<Parts>,
         params: Parameters<ConsolidateNextRequest>,
     ) -> Result<Json<ConsolidateNextResult>, String> {
-        let client = params.0.client.as_deref().unwrap_or("mcp-client");
-        let task = self.state.memory.next_consolidation(client).await.map_err(tool_error)?;
+        let p = caller(&parts, "orbit_consolidate_next", &serde_json::Value::Null)?;
+        let client = client_name(&p, params.0.client).unwrap_or_else(|| "mcp-client".into());
+        let task = self
+            .memory_for(&p)
+            .next_consolidation(&client)
+            .await
+            .map_err(tool_error)?;
         Ok(Json(ConsolidateNextResult { task }))
     }
 
@@ -287,14 +413,15 @@ impl OrbitMcp {
     )]
     async fn consolidate_submit(
         &self,
+        Extension(parts): Extension<Parts>,
         params: Parameters<ConsolidateSubmitRequest>,
     ) -> Result<Json<ConsolidateSubmitResult>, String> {
-        let r = &params.0;
-        let client = r.client.as_deref().unwrap_or("mcp-client");
+        let p = caller(&parts, "orbit_consolidate_submit", &serde_json::Value::Null)?;
+        let r = params.0;
+        let client = client_name(&p, r.client).unwrap_or_else(|| "mcp-client".into());
         let outcomes = self
-            .state
-            .memory
-            .complete_consolidation(&r.task_id, client, &r.judgments)
+            .memory_for(&p)
+            .complete_consolidation(&r.task_id, &client, &r.judgments)
             .await
             .map_err(tool_error)?;
         Ok(Json(ConsolidateSubmitResult { outcomes }))
@@ -313,8 +440,15 @@ impl OrbitMcp {
             open_world_hint = false
         )
     )]
-    async fn extract_next(&self, params: Parameters<ExtractNextRequest>) -> Result<Json<ExtractNextResult>, String> {
-        memory_api::next(&self.state.memory, &params.0)
+    async fn extract_next(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<ExtractNextRequest>,
+    ) -> Result<Json<ExtractNextResult>, String> {
+        let p = caller(&parts, "orbit_extract_next", &serde_json::Value::Null)?;
+        let mut request = params.0;
+        request.client = client_name(&p, request.client);
+        api::next(&self.memory_for(&p), &request)
             .await
             .map(Json)
             .map_err(tool_error)
@@ -334,12 +468,16 @@ impl OrbitMcp {
             open_world_hint = false
         )
     )]
-    async fn extract_submit(&self, params: Parameters<ExtractSubmitRequest>) -> Result<Json<TaskResult>, String> {
-        let r = &params.0;
-        let client = r.client.as_deref().unwrap_or("mcp-client");
-        self.state
-            .memory
-            .complete_task(&r.task_id, client, &r.claims)
+    async fn extract_submit(
+        &self,
+        Extension(parts): Extension<Parts>,
+        params: Parameters<ExtractSubmitRequest>,
+    ) -> Result<Json<TaskResult>, String> {
+        let p = caller(&parts, "orbit_extract_submit", &serde_json::Value::Null)?;
+        let r = params.0;
+        let client = client_name(&p, r.client).unwrap_or_else(|| "mcp-client".into());
+        self.memory_for(&p)
+            .complete_task(&r.task_id, &client, &r.claims)
             .await
             .map(Json)
             .map_err(tool_error)
@@ -367,7 +505,10 @@ impl ServerHandler for OrbitMcp {
 }
 
 /// The Streamable HTTP service to mount at `/mcp`.
-pub fn service(state: Arc<AppState>, config: &Config) -> StreamableHttpService<OrbitMcp, LocalSessionManager> {
+pub fn service(
+    state: Arc<AppState>,
+    allowed_hosts: Vec<String>,
+) -> StreamableHttpService<OrbitMcp, LocalSessionManager> {
     let handler = OrbitMcp::new(state);
     StreamableHttpService::new(
         move || Ok(handler.clone()),
@@ -375,6 +516,6 @@ pub fn service(state: Arc<AppState>, config: &Config) -> StreamableHttpService<O
         StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
             .with_json_response(true)
-            .with_allowed_hosts(config.allowed_hosts.clone()),
+            .with_allowed_hosts(allowed_hosts),
     )
 }

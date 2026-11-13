@@ -78,6 +78,9 @@ impl Memory {
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>()
         );
+        let project = self
+            .write_target(None, &request.project.iter().cloned().collect::<Vec<_>>())
+            .await?;
         let (evidence, _) = self
             .write_evidence(
                 client,
@@ -85,6 +88,7 @@ impl Memory {
                 Integrity::UserRelayed,
                 &request.user_quote,
                 &key,
+                project,
             )
             .await?;
         let mut scope = std::collections::BTreeMap::new();
@@ -150,7 +154,7 @@ impl Memory {
         mentioned: &[String],
         all: bool,
     ) -> Result<Vec<IntentionItem>, MemoryError> {
-        let mut tx = self.begin().await?;
+        let mut tx = self.read().await?;
         type Row = (Uuid, serde_json::Value, String, DateTime<Utc>, Option<String>, Uuid);
         let rows: Vec<Row> = sqlx::query_as(
             "select i.intention_id, i.trigger, i.status, c.asserted_at, l.exact, i.claim_id from intention i
@@ -219,7 +223,8 @@ impl Memory {
         let intention = parse(id).ok_or_else(|| MemoryError::Invalid(format!("{id} is not an intention id (in_…)")))?;
         let mut tx = self.begin().await?;
         let changed = sqlx::query(
-            "update intention set status = $3, closed_at = now() where tenant_id = $1 and intention_id = $2 and status = 'open'",
+            "update intention set status = $3, closed_at = now()
+             where tenant_id = $1 and intention_id = $2 and status = 'open' and orbit_claim_admitted(tenant_id, claim_id)",
         )
         .bind(self.tenant_id)
         .bind(intention)

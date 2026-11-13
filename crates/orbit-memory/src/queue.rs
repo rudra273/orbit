@@ -100,7 +100,9 @@ impl Memory {
         .await
     }
 
-    /// Leases the next task to `client`, or returns `None` when everything is processed.
+    /// Leases the next task to `client`, or returns `None` when everything is processed. Under a
+    /// grant, only conversations whose unprocessed turns are all inside it are handed out; the
+    /// rest wait for a client that may see them.
     pub async fn next_task(&self, client: &str) -> Result<Option<ExtractionTask>, MemoryError> {
         let mut tx = self.begin().await?;
         let next: Option<(Uuid, i32, Option<String>, Option<String>)> = sqlx::query_as(&format!(
@@ -110,6 +112,7 @@ impl Memory {
              where e.tenant_id = $1 and e.seq > coalesce(p.done_seq, -1) and {CONVERSATION}
                and (p.leased_until is null or p.leased_until < now())
              group by e.source_id, p.done_seq, s.title, s.app
+             having bool_and(orbit_evidence_admitted(e.tenant_id, e.evidence_id))
              order by min(e.occurred_at) limit 1"
         ))
         .bind(self.tenant_id)
@@ -144,7 +147,8 @@ impl Memory {
         }
         let context_rows: Vec<T> = sqlx::query_as(&format!(
             "select * from (select e.evidence_id, e.seq, e.author_role, e.occurred_at, e.content from evidence e
-             where e.tenant_id = $1 and e.source_id = $2 and e.seq <= $3 and {CONVERSATION} order by e.seq desc limit $4) c
+             where e.tenant_id = $1 and e.source_id = $2 and e.seq <= $3 and {CONVERSATION}
+               and orbit_evidence_admitted(e.tenant_id, e.evidence_id) order by e.seq desc limit $4) c
              order by seq"
         ))
         .bind(self.tenant_id)

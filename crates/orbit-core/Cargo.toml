@@ -4,9 +4,14 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Transactions with an `Access` applied (`access::db`).
+db = ["dep:sqlx"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
 uuid.workspace = true

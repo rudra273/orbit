@@ -1,0 +1,182 @@
+{
+  "extractor": "Codex session pilot (model not independently recorded)",
+  "notes": "Non-blind pilot: extractor previously read benchmark templates and oracle code, but did not inspect this trial manifest before writing responses. Proposals selected manually by the assistant from tasks.json; no oracle generation or model API calls. Two filler conversations yield no claims.",
+  "tasks": [
+    {
+      "task_id": "tk_01a1d4c9203272f396cf5e7bae3a8cf7",
+      "claims": [
+        {
+          "speaker": "user",
+          "act": "assert",
+          "subject": {
+            "name": "Flint",
+            "type": "project"
+          },
+          "predicate": "language",
+          "object": {
+            "entity": {
+              "name": "Python",
+              "type": "technology"
+            }
+          },
+          "negated": false,
+          "scope": {},
+          "quotes": [
+            {
+              "evidence_id": "ev_01a1d4c91fc9770fad9b103ccff5e9cb",
+              "text": "Flint is written in Python."
+            }
+          ],
+          "referenced": []
+        }
+      ]
+    },
+    {
+      "task_id": "tk_01a1d4c9203b744c8fcee1a19647b32a",
+      "claims": [
+        {
+          "speaker": "assistant",
+          "act": "propose",
+          "subject": {
+            "name": "Flint",
+            "type": "project"
+          },
+          "predicate": "hosting",
+          "object": {
+            "entity": {
+              "name": "AWS ECS",
+              "type": "technology"
+            }
+          },
+          "negated": false,
+          "scope": {},
+          "quotes": [
+            {
+              "evidence_id": "ev_01a1d4c91fd275d4a697ae3261a5bf3e",
+              "text": "For hosting Flint, you could use AWS ECS: it keeps operations simple and the free tier covers early traffic."
+            }
+          ],
+          "referenced": []
+        }
+      ]
+    },
+    {
+      "task_id": "tk_01a1d4c9204173199ddb0d6fcf1136de",
+      "claims": []
+    },
+    {
+      "task_id": "tk_01a1d4c920487617bd7ca6304b6e7384",
+      "claims": [
+        {
+          "speaker": "user",
+          "act": "correct",
+          "subject": {
+            "name": "Quill",
+            "type": "project"
+          },
+          "predicate": "rate_limit",
+          "object": {
+            "value": "1600"
+          },
+          "negated": false,
+          "scope": {},
+          "quotes": [
+            {
+              "evidence_id": "ev_01a1d4c91ff377c6bb155661ba63c25a",
+              "text": "Correction on Quill: the API rate limit is 1600 requests per minute, not 800. I had it wrong."
+            }
+          ],
+          "referenced": []
+        }
+      ]
+    },
+    {
+      "task_id": "tk_01a1d4c9205277208f7a8a5d4abb128a",
+      "claims": [
+        {
+          "speaker": "user",
+          "act": "assert",
+          "subject": {
+            "name": "Quokka",
+            "type": "project"
+          },
+          "predicate": "hosting",
+          "object": {
+            "entity": {
+              "name": "AWS ECS",
+              "type": "technology"
+            }
+          },
+          "negated": false,
+          "scope": {},
+          "quotes": [
+            {
+              "evidence_id": "ev_01a1d4c91ffd7487a5eb532246ed7f6d",
+              "text": "We run Quokka on AWS ECS."
+            }
+          ],
+          "referenced": []
+        }
+      ]
+    },
+    {
+      "task_id": "tk_01a1d4c9205674ac9260218a404ff7f5",
+      "claims": [
+        {
+          "speaker": "user",
+          "act": "assert",
+          "subject": {
+            "name": "Saffron",
+            "type": "project"
+          },
+          "predicate": "lead",
+          "object": {
+            "entity": {
+              "name": "Bruno",
+              "type": "person"
+            }
+          },
+          "negated": false,
+          "scope": {},
+          "quotes": [
+            {
+              "evidence_id": "ev_01a1d4c9200a76da800c00bcced40aec",
+              "text": "Bruno leads Saffron."
+            }
+          ],
+          "referenced": []
+        }
+      ]
+    },
+    {
+      "task_id": "tk_01a1d4c92059701eaaaf609e3a002157",
+      "claims": []
+    },
+    {
+      "task_id": "tk_01a1d4c9205d752ebcd0a4d470df69e6",
+      "claims": [
+        {
+          "speaker": "user",
+          "act": "assert",
+          "subject": {
+            "name": "Lattice",
+            "type": "project"
+          },
+          "predicate": "rate_limit",
+          "object": {
+            "value": "475"
+          },
+          "negated": false,
+          "scope": {},
+          "quotes": [
+            {
+              "evidence_id": "ev_01a1d4c92025731f9f903fad05cfa853",
+              "text": "Lattice's API allows 475 requests per minute per key."
+            }
+          ],
+          "referenced": []
+        }
+      ]
+    }
+  ]
+}

@@ -94,6 +94,33 @@ Filtering afterwards does not give this: hidden items would still shape scores a
 - **Step-up** for anything above the grant's ceiling: the call returns `insufficient_scope`, and the user decides.
 - **Disclosure ledger.** Every recall is recorded: which client, which query, which memories at which resolution. The user can ask "what did ChatGPT see about me this month?" and get an exact answer. The same log powers Echo Guard and evaluation.
 
+### 4.4 As built: grants v1 (2026-11-13)
+
+**Principals.** The *owner* holds the owner key (`ORBIT_TOKEN`) and uses REST, the CLI and hooks. Each *client* connects to MCP under a *grant* it got on the consent page (OAuth) or from `orbit grant create` (a static token). Orbit's own workers (indexers, revision) run with full visibility and no token. Tenant isolation is still by deployment; the token selects a grant, not a tenant.
+
+**What a grant holds** (`access_grant`, `crates/orbit-auth`): scopes (which tools), projects (a list, or every project), whether general memory is included, a sensitivity ceiling, and an expiry. Profiles: *coding agent* (all tools; chosen projects and general memory up to `work`), *read-only* (context, recall, exact, project), *full*. Memory kinds, evidence resolution, budgets and step-up confirmation are not in v1.
+
+**Labels.** Every row's compartments and sensitivity are computed in the database (migration 0012):
+
+| Row | Compartments | Sensitivity |
+|---|---|---|
+| Evidence, and its index rows, literal occurrences, mentions, anchors | its source's project (`source.project_id`, from the folder binding at ingest, or the writer's project); none = general | its own |
+| Claim | its source's project | its own |
+| Belief | every claim that justifies or attacks it, plus its subject, object or `scope.project` when that is a project | the highest of its claims' |
+| Entity, literal | visible when an admitted claim or piece of evidence names it; a project entity when its project is granted | — |
+
+An item is inside a grant when its sensitivity is at or below the ceiling and **every** one of its compartments is granted (general items only when the grant includes general memory). A belief that rests partly on hidden evidence is hidden as a whole.
+
+**Enforcement.** A request under a grant runs its reads as the role `orbit_client`, with the grant in transaction settings (`orbit_core::access`). A restrictive policy on every table with row-level security hides rows outside the grant, so every statement — lexical and dense search, slot lookups, the graph load, the brief — sees a copy of the brain with that data deleted. The mask is applied before ranking and inside the spreading walk because the graph is built from masked rows; graphs are cached per policy key. Writes run with full visibility (revision must see the whole slot), after checks: a client writes only into a project it can see, into general memory only if granted, and a client whose grant covers one project writes there by default (`orbit-memory` `compartment`). Corrections land in the belief's own compartment; hidden beliefs, intentions and bindings cannot be corrected, closed or moved. Credentials and grants are never readable under the client role.
+
+**Verified** by the grant-leak suite (`evals/invariants/tests/security.rs`): four grants probe recall, exact, context, timeline, project, intentions and the extraction and consolidation queues — 138 probes, 0 leaks; results under the Orbit grant equal the owner's results on a brain built with only the granted data (non-interference, 32 probes); every table with row-level security carries the mask.
+
+**Residuals.**
+- *Revision is not per grant.* When a claim outside the grant supersedes a version inside it, the client sees that version as superseded with the time it ended: it learns that something changed and when, never what (pinned by `a_hidden_supersession_shows_only_that_something_changed`). Removing it needs per-grant replay of the slot.
+- *Labels are only as good as capture.* A conversation is a project's only if its folder was bound (or the writer named the project); unbound conversations are general. Sensitivity above `work` is set only by admission's caller today; there is no classifier yet.
+- *Cost.* The policies call label functions per row. On a 100k-token brain, full scans under a grant took 35 ms against 1.7 ms for the owner; denormalised label columns would remove most of it.
+- Budgets, the disclosure view per client, and step-up are not built.
+
 ## 5. Secrets
 
 Credentials are not memories.

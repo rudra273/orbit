@@ -1445,6 +1445,7 @@ dependencies = [
  "orbit-memory",
  "orbit-recall",
  "orbitbench",
+ "regex",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
@@ -1913,6 +1914,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbit-auth"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.3.4",
+ "orbit-core",
+ "orbit-ledger",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "orbit-cli"
 version = "0.0.1"
 dependencies = [
@@ -1935,6 +1956,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sqlx",
  "thiserror",
  "uuid",
 ]
@@ -1966,6 +1988,7 @@ name = "orbit-graph"
 version = "0.0.1"
 dependencies = [
  "chrono",
+ "orbit-core",
  "schemars",
  "serde",
  "serde_json",
@@ -2072,18 +2095,26 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "chrono",
+ "form_urlencoded",
+ "http-body-util",
+ "orbit-auth",
+ "orbit-core",
  "orbit-embed",
  "orbit-index",
  "orbit-ledger",
  "orbit-memory",
  "orbit-recall",
+ "reqwest",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "tokio",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "uuid",

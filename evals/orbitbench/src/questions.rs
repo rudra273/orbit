@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 pub enum Suite {
     /// A stable fact, asked in different words.
     Semantic,
+    /// The returned value retains the basis warranted by its source.
+    Epistemic,
     /// The current value after a change.
     Update,
     /// The value after a correction made through another client.

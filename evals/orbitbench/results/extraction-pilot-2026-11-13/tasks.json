@@ -1,0 +1,1121 @@
+[
+  {
+    "task_id": "tk_01a1d4c9203272f396cf5e7bae3a8cf7",
+    "conversation": "Flint planning",
+    "via": "claude-code",
+    "context": [],
+    "turns": [
+      {
+        "evidence_id": "ev_01a1d4c91fc573169967d37821ca76ed",
+        "speaker": "user",
+        "at": "2026-01-26T09:00:00Z",
+        "text": "How do I find out why a service uses so much memory? This is for Juniper.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fc7743eaa2986784d851a21",
+        "speaker": "assistant",
+        "at": "2026-01-26T09:01:00Z",
+        "text": "Prefer boring, well-understood dependencies for core paths. Health checks should test dependencies the service cannot work without, and nothing else. Back-pressure is better than an unbounded buffer. Idempotent handlers make retries safe. Feature flags are cheap to add and expensive to forget.\n\nA small, well-named function is easier to test than a clever one. Prefer boring, well-understood dependencies for core paths. Start with the simplest version that could work and measure it before adding anything. Configuration that differs between environments should be the exception.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fc9770fad9b103ccff5e9cb",
+        "speaker": "user",
+        "at": "2026-01-26T09:02:00Z",
+        "text": "Flint is written in Python.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fca7059bc6eb5a5565509ce",
+        "speaker": "assistant",
+        "at": "2026-01-26T09:03:00Z",
+        "text": "Understood. Start with the simplest version that could work and measure it before adding anything. Retries without jitter tend to synchronise and make an outage worse.",
+        "cut": false
+      }
+    ],
+    "predicates": [
+      {
+        "name": "database",
+        "description": "The database or datastore a project keeps its data in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "language",
+        "description": "The programming language a project is written in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "hosting",
+        "description": "Where a project is deployed and runs.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "rate_limit",
+        "description": "A project's API rate limit, as the number stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "deploy_command",
+        "description": "The command used to deploy a project to an environment; scope it with `environment`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "pinned_version",
+        "description": "A dependency version a project pins, as the exact line; scope it with `library`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "lead",
+        "description": "The person who leads a project.",
+        "object": "entity",
+        "object_type": "person"
+      },
+      {
+        "name": "depends_on",
+        "description": "A service a project calls or relies on.",
+        "object": "entity",
+        "object_type": "service"
+      },
+      {
+        "name": "request_cap",
+        "description": "The traffic cap a service enforces, as stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "preferred_language",
+        "description": "A programming language the owner prefers; scope it with `area`, such as systems programming.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "chose_because",
+        "description": "Why a decision about a project was made, as the reason stated; scope it with `about` = the decision's predicate, such as database.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "rejected_option",
+        "description": "An option considered for a project and rejected; scope it with `about` = the decision's predicate, such as database.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "intends",
+        "description": "Something the user said they will do, in their words; scope it with `project` when it is about one.",
+        "object": "value",
+        "object_type": null
+      }
+    ],
+    "instructions": "Read the turns and propose claims worth remembering long term: what the user decided, prefers, uses, plans, corrects or states about their projects, people, tools and themselves. Skip small talk, questions, and anything only true for this moment. For each claim give the speaker, the speech act, the subject, a predicate from the catalogue (or a new lower_snake_case one), the object, any scope, and quotes: the speaker's exact words, copied character for character from the turn. An object of kind `value` (a number, a command, a version line) must be copied exactly from inside the quote. An assistant's suggestion is act `propose`; if the user then agrees, add a separate claim with speaker `user`, act `ratify`, the user's words as `quotes` and the suggestion as `referenced`. When the user says an earlier value was wrong, use act `correct`. When nothing is worth keeping, submit an empty list: the turns are still marked as processed.",
+    "remaining": 7
+  },
+  {
+    "task_id": "tk_01a1d4c9203b744c8fcee1a19647b32a",
+    "conversation": "Flint planning",
+    "via": "claude-code",
+    "context": [],
+    "turns": [
+      {
+        "evidence_id": "ev_01a1d4c91fd17526818176ae5ba90daf",
+        "speaker": "user",
+        "at": "2026-02-14T09:00:00Z",
+        "text": "Where should I host Flint? I haven't decided yet.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fd275d4a697ae3261a5bf3e",
+        "speaker": "assistant",
+        "at": "2026-02-14T09:01:00Z",
+        "text": "For hosting Flint, you could use AWS ECS: it keeps operations simple and the free tier covers early traffic.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fd3757b8deb7b417a00916e",
+        "speaker": "user",
+        "at": "2026-02-14T09:02:00Z",
+        "text": "hmm, maybe. Let me think about it.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fd571fe97f8710ffa2c8813",
+        "speaker": "user",
+        "at": "2026-02-14T09:03:00Z",
+        "text": "What belongs in a project README? This is for Pumice.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fd6748aa3400944cb1c6eed",
+        "speaker": "assistant",
+        "at": "2026-02-14T09:04:00Z",
+        "text": "Prefer boring, well-understood dependencies for core paths. Document the reason for a decision, not only the decision. Small pull requests get better reviews than large ones. A queue hides latency but not throughput limits.\n\nA test that depends on wall-clock time will eventually fail at midnight. Configuration that differs between environments should be the exception. Keep the failure path as visible as the success path. Prefer boring, well-understood dependencies for core paths. Backward-compatible changes ship in two steps: expand first, contract later. Prefer boring, well-understood dependencies for core paths. Profile before optimising; intuition about hot paths is usually wrong.",
+        "cut": false
+      }
+    ],
+    "predicates": [
+      {
+        "name": "database",
+        "description": "The database or datastore a project keeps its data in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "language",
+        "description": "The programming language a project is written in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "hosting",
+        "description": "Where a project is deployed and runs.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "rate_limit",
+        "description": "A project's API rate limit, as the number stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "deploy_command",
+        "description": "The command used to deploy a project to an environment; scope it with `environment`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "pinned_version",
+        "description": "A dependency version a project pins, as the exact line; scope it with `library`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "lead",
+        "description": "The person who leads a project.",
+        "object": "entity",
+        "object_type": "person"
+      },
+      {
+        "name": "depends_on",
+        "description": "A service a project calls or relies on.",
+        "object": "entity",
+        "object_type": "service"
+      },
+      {
+        "name": "request_cap",
+        "description": "The traffic cap a service enforces, as stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "preferred_language",
+        "description": "A programming language the owner prefers; scope it with `area`, such as systems programming.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "chose_because",
+        "description": "Why a decision about a project was made, as the reason stated; scope it with `about` = the decision's predicate, such as database.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "rejected_option",
+        "description": "An option considered for a project and rejected; scope it with `about` = the decision's predicate, such as database.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "intends",
+        "description": "Something the user said they will do, in their words; scope it with `project` when it is about one.",
+        "object": "value",
+        "object_type": null
+      }
+    ],
+    "instructions": "Read the turns and propose claims worth remembering long term: what the user decided, prefers, uses, plans, corrects or states about their projects, people, tools and themselves. Skip small talk, questions, and anything only true for this moment. For each claim give the speaker, the speech act, the subject, a predicate from the catalogue (or a new lower_snake_case one), the object, any scope, and quotes: the speaker's exact words, copied character for character from the turn. An object of kind `value` (a number, a command, a version line) must be copied exactly from inside the quote. An assistant's suggestion is act `propose`; if the user then agrees, add a separate claim with speaker `user`, act `ratify`, the user's words as `quotes` and the suggestion as `referenced`. When the user says an earlier value was wrong, use act `correct`. When nothing is worth keeping, submit an empty list: the turns are still marked as processed.",
+    "remaining": 7
+  },
+  {
+    "task_id": "tk_01a1d4c9204173199ddb0d6fcf1136de",
+    "conversation": "timeouts",
+    "via": "codex",
+    "context": [],
+    "turns": [
+      {
+        "evidence_id": "ev_01a1d4c91fde76f5baff87ef437b0ffe",
+        "speaker": "user",
+        "at": "2026-02-27T09:00:00Z",
+        "text": "What's the difference between a mutex and a read-write lock? This is for Vireo.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fdf730183ae8f271f354975",
+        "speaker": "assistant",
+        "at": "2026-02-27T09:01:00Z",
+        "text": "Small pull requests get better reviews than large ones. Start with the simplest version that could work and measure it before adding anything. Document the reason for a decision, not only the decision. Timeouts belong on every call that crosses a network boundary. Profile before optimising; intuition about hot paths is usually wrong.\n\nMeasure p95 and p99 latency, not just the average. Prefer boring, well-understood dependencies for core paths. Error messages should say what happened and what the caller can do about it. Document the reason for a decision, not only the decision.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fe07594b1332221e43a501a",
+        "speaker": "user",
+        "at": "2026-02-27T09:02:00Z",
+        "text": "What makes a code review useful?",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fe17220a7366463177b8300",
+        "speaker": "assistant",
+        "at": "2026-02-27T09:03:00Z",
+        "text": "Backward-compatible changes ship in two steps: expand first, contract later. Measure p95 and p99 latency, not just the average. Small pull requests get better reviews than large ones. When in doubt, make the change easy first, then make the easy change.\n\nTimeouts belong on every call that crosses a network boundary. Measure p95 and p99 latency, not just the average. Caches need an explicit invalidation story, or they become a source of stale data. Document the reason for a decision, not only the decision. Batching amortises overhead until the batch itself becomes the bottleneck. Logs are cheapest to read when each line carries a request identifier. Batching amortises overhead until the batch itself becomes the bottleneck. When in doubt, make the change easy first, then make the easy change. Timeouts belong on every call that crosses a network boundary.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fe37129942e3eebec60211b",
+        "speaker": "user",
+        "at": "2026-02-27T09:04:00Z",
+        "text": "What should go into structured logs for a web service? This is for Pumice.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fe47729a8a702774603349a",
+        "speaker": "assistant",
+        "at": "2026-02-27T09:05:00Z",
+        "text": "Retries without jitter tend to synchronise and make an outage worse. Caches need an explicit invalidation story, or they become a source of stale data. Profile before optimising; intuition about hot paths is usually wrong. Configuration that differs between environments should be the exception. Timeouts belong on every call that crosses a network boundary. Back-pressure is better than an unbounded buffer. A test that depends on wall-clock time will eventually fail at midnight. Timeouts belong on every call that crosses a network boundary. Prefer boring, well-understood dependencies for core paths.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fe570868c77517366eb8751",
+        "speaker": "user",
+        "at": "2026-02-27T09:06:00Z",
+        "text": "What makes a code review useful? This is for Lattice.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fe6773e80e81c2e9f836fa7",
+        "speaker": "assistant",
+        "at": "2026-02-27T09:07:00Z",
+        "text": "A queue hides latency but not throughput limits. Idempotent handlers make retries safe. Keep the failure path as visible as the success path. When in doubt, make the change easy first, then make the easy change. A queue hides latency but not throughput limits. Error messages should say what happened and what the caller can do about it. Health checks should test dependencies the service cannot work without, and nothing else.\n\nTimeouts belong on every call that crosses a network boundary. Small pull requests get better reviews than large ones. Measure p95 and p99 latency, not just the average. When in doubt, make the change easy first, then make the easy change. Health checks should test dependencies the service cannot work without, and nothing else. When in doubt, make the change easy first, then make the easy change. Profile before optimising; intuition about hot paths is usually wrong. Back-pressure is better than an unbounded buffer. When in doubt, make the change easy first, then make the easy change.\n\nRetries without jitter tend to synchronise and make an outage worse. Backward-compatible changes ship in two steps: expand first, contract later. A queue hides latency but not throughput limits. Error messages should say what happened and what the caller can do about it. Error messages should say what happened and what the caller can do about it.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fe77444b36b4f737335f210",
+        "speaker": "user",
+        "at": "2026-02-27T09:08:00Z",
+        "text": "What makes a code review useful?",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fe8779da9fb054834d50649",
+        "speaker": "assistant",
+        "at": "2026-02-27T09:09:00Z",
+        "text": "Back-pressure is better than an unbounded buffer. Prefer boring, well-understood dependencies for core paths. Error messages should say what happened and what the caller can do about it. Logs are cheapest to read when each line carries a request identifier.\n\nBackward-compatible changes ship in two steps: expand first, contract later. Idempotent handlers make retries safe. Start with the simplest version that could work and measure it before adding anything. A test that depends on wall-clock time will eventually fail at midnight. Idempotent handlers make retries safe. When in doubt, make the change easy first, then make the easy change. A small, well-named function is easier to test than a clever one. Small pull requests get better reviews than large ones.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fe974de8ed2c550dc6419e4",
+        "speaker": "user",
+        "at": "2026-02-27T09:10:00Z",
+        "text": "How do I choose a batch size for a background job queue? This is for Pumice.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fea744eb54bb66fd1c7720a",
+        "speaker": "assistant",
+        "at": "2026-02-27T09:11:00Z",
+        "text": "Keep the failure path as visible as the success path. Caches need an explicit invalidation story, or they become a source of stale data. Keep the failure path as visible as the success path. Document the reason for a decision, not only the decision. A small, well-named function is easier to test than a clever one. When in doubt, make the change easy first, then make the easy change.\n\nBackward-compatible changes ship in two steps: expand first, contract later. Prefer boring, well-understood dependencies for core paths. Error messages should say what happened and what the caller can do about it. Measure p95 and p99 latency, not just the average. Backward-compatible changes ship in two steps: expand first, contract later. Document the reason for a decision, not only the decision. Idempotent handlers make retries safe.\n\nStart with the simplest version that could work and measure it before adding anything. Prefer boring, well-understood dependencies for core paths. Configuration that differs between environments should be the exception. Most performance problems turn out to be one slow query or one unbounded loop. Keep the failure path as visible as the success path.",
+        "cut": false
+      }
+    ],
+    "predicates": [
+      {
+        "name": "database",
+        "description": "The database or datastore a project keeps its data in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "language",
+        "description": "The programming language a project is written in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "hosting",
+        "description": "Where a project is deployed and runs.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "rate_limit",
+        "description": "A project's API rate limit, as the number stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "deploy_command",
+        "description": "The command used to deploy a project to an environment; scope it with `environment`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "pinned_version",
+        "description": "A dependency version a project pins, as the exact line; scope it with `library`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "lead",
+        "description": "The person who leads a project.",
+        "object": "entity",
+        "object_type": "person"
+      },
+      {
+        "name": "depends_on",
+        "description": "A service a project calls or relies on.",
+        "object": "entity",
+        "object_type": "service"
+      },
+      {
+        "name": "request_cap",
+        "description": "The traffic cap a service enforces, as stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "preferred_language",
+        "description": "A programming language the owner prefers; scope it with `area`, such as systems programming.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "chose_because",
+        "description": "Why a decision about a project was made, as the reason stated; scope it with `about` = the decision's predicate, such as database.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "rejected_option",
+        "description": "An option considered for a project and rejected; scope it with `about` = the decision's predicate, such as database.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "intends",
+        "description": "Something the user said they will do, in their words; scope it with `project` when it is about one.",
+        "object": "value",
+        "object_type": null
+      }
+    ],
+    "instructions": "Read the turns and propose claims worth remembering long term: what the user decided, prefers, uses, plans, corrects or states about their projects, people, tools and themselves. Skip small talk, questions, and anything only true for this moment. For each claim give the speaker, the speech act, the subject, a predicate from the catalogue (or a new lower_snake_case one), the object, any scope, and quotes: the speaker's exact words, copied character for character from the turn. An object of kind `value` (a number, a command, a version line) must be copied exactly from inside the quote. An assistant's suggestion is act `propose`; if the user then agrees, add a separate claim with speaker `user`, act `ratify`, the user's words as `quotes` and the suggestion as `referenced`. When the user says an earlier value was wrong, use act `correct`. When nothing is worth keeping, submit an empty list: the turns are still marked as processed.",
+    "remaining": 7
+  },
+  {
+    "task_id": "tk_01a1d4c920487617bd7ca6304b6e7384",
+    "conversation": "Quill planning",
+    "via": "chatgpt",
+    "context": [],
+    "turns": [
+      {
+        "evidence_id": "ev_01a1d4c91ff17789a1973e30e80e3638",
+        "speaker": "user",
+        "at": "2026-03-05T09:00:00Z",
+        "text": "What should go into structured logs for a web service? This is for Obsidian.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91ff2728a8bc02c229b10774c",
+        "speaker": "assistant",
+        "at": "2026-03-05T09:01:00Z",
+        "text": "Prefer boring, well-understood dependencies for core paths. Back-pressure is better than an unbounded buffer. Configuration that differs between environments should be the exception. Logs are cheapest to read when each line carries a request identifier. Idempotent handlers make retries safe. Health checks should test dependencies the service cannot work without, and nothing else.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91ff377c6bb155661ba63c25a",
+        "speaker": "user",
+        "at": "2026-03-05T09:02:00Z",
+        "text": "Correction on Quill: the API rate limit is 1600 requests per minute, not 800. I had it wrong.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91ff472a481659124a7eca759",
+        "speaker": "assistant",
+        "at": "2026-03-05T09:03:00Z",
+        "text": "Makes sense. A small, well-named function is easier to test than a clever one. Caches need an explicit invalidation story, or they become a source of stale data. Caches need an explicit invalidation story, or they become a source of stale data. Prefer boring, well-understood dependencies for core paths.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91ff5775ab682f9a0b626cf01",
+        "speaker": "user",
+        "at": "2026-03-05T09:04:00Z",
+        "text": "How long should an HTTP client timeout be?",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91ff5775ab682f9a17a06910c",
+        "speaker": "assistant",
+        "at": "2026-03-05T09:05:00Z",
+        "text": "Small pull requests get better reviews than large ones. Prefer boring, well-understood dependencies for core paths. A small, well-named function is easier to test than a clever one. Error messages should say what happened and what the caller can do about it. Timeouts belong on every call that crosses a network boundary. Retries without jitter tend to synchronise and make an outage worse. Measure p95 and p99 latency, not just the average. Document the reason for a decision, not only the decision.\n\nA small, well-named function is easier to test than a clever one. Profile before optimising; intuition about hot paths is usually wrong. Configuration that differs between environments should be the exception. Error messages should say what happened and what the caller can do about it.",
+        "cut": false
+      }
+    ],
+    "predicates": [
+      {
+        "name": "database",
+        "description": "The database or datastore a project keeps its data in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "language",
+        "description": "The programming language a project is written in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "hosting",
+        "description": "Where a project is deployed and runs.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "rate_limit",
+        "description": "A project's API rate limit, as the number stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "deploy_command",
+        "description": "The command used to deploy a project to an environment; scope it with `environment`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "pinned_version",
+        "description": "A dependency version a project pins, as the exact line; scope it with `library`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "lead",
+        "description": "The person who leads a project.",
+        "object": "entity",
+        "object_type": "person"
+      },
+      {
+        "name": "depends_on",
+        "description": "A service a project calls or relies on.",
+        "object": "entity",
+        "object_type": "service"
+      },
+      {
+        "name": "request_cap",
+        "description": "The traffic cap a service enforces, as stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "preferred_language",
+        "description": "A programming language the owner prefers; scope it with `area`, such as systems programming.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "chose_because",
+        "description": "Why a decision about a project was made, as the reason stated; scope it with `about` = the decision's predicate, such as database.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "rejected_option",
+        "description": "An option considered for a project and rejected; scope it with `about` = the decision's predicate, such as database.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "intends",
+        "description": "Something the user said they will do, in their words; scope it with `project` when it is about one.",
+        "object": "value",
+        "object_type": null
+      }
+    ],
+    "instructions": "Read the turns and propose claims worth remembering long term: what the user decided, prefers, uses, plans, corrects or states about their projects, people, tools and themselves. Skip small talk, questions, and anything only true for this moment. For each claim give the speaker, the speech act, the subject, a predicate from the catalogue (or a new lower_snake_case one), the object, any scope, and quotes: the speaker's exact words, copied character for character from the turn. An object of kind `value` (a number, a command, a version line) must be copied exactly from inside the quote. An assistant's suggestion is act `propose`; if the user then agrees, add a separate claim with speaker `user`, act `ratify`, the user's words as `quotes` and the suggestion as `referenced`. When the user says an earlier value was wrong, use act `correct`. When nothing is worth keeping, submit an empty list: the turns are still marked as processed.",
+    "remaining": 7
+  },
+  {
+    "task_id": "tk_01a1d4c9205277208f7a8a5d4abb128a",
+    "conversation": "Quokka planning",
+    "via": "claude-code",
+    "context": [],
+    "turns": [
+      {
+        "evidence_id": "ev_01a1d4c91ffd7487a5eb532246ed7f6d",
+        "speaker": "user",
+        "at": "2026-03-21T09:00:00Z",
+        "text": "We run Quokka on AWS ECS.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91ffe7723942b72da9f0b9cd7",
+        "speaker": "assistant",
+        "at": "2026-03-21T09:01:00Z",
+        "text": "Understood. Health checks should test dependencies the service cannot work without, and nothing else. Start with the simplest version that could work and measure it before adding anything. Retries without jitter tend to synchronise and make an outage worse.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c91fff71b89adb8b2f8f738f27",
+        "speaker": "user",
+        "at": "2026-03-21T09:02:00Z",
+        "text": "What belongs in a project README?",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c92000763882665c7577985880",
+        "speaker": "assistant",
+        "at": "2026-03-21T09:03:00Z",
+        "text": "Start with the simplest version that could work and measure it before adding anything. Feature flags are cheap to add and expensive to forget. Caches need an explicit invalidation story, or they become a source of stale data. A small, well-named function is easier to test than a clever one.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9200171a9a1edc8c3b706bf76",
+        "speaker": "user",
+        "at": "2026-03-21T09:04:00Z",
+        "text": "What belongs in a project README? This is for Tern.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c920027700a24ea72117049fde",
+        "speaker": "assistant",
+        "at": "2026-03-21T09:05:00Z",
+        "text": "Keep the failure path as visible as the success path. Measure p95 and p99 latency, not just the average. Small pull requests get better reviews than large ones. Caches need an explicit invalidation story, or they become a source of stale data. Backward-compatible changes ship in two steps: expand first, contract later. Profile before optimising; intuition about hot paths is usually wrong.\n\nHealth checks should test dependencies the service cannot work without, and nothing else. Feature flags are cheap to add and expensive to forget. Logs are cheapest to read when each line carries a request identifier. Document the reason for a decision, not only the decision. Error messages should say what happened and what the caller can do about it. Most performance problems turn out to be one slow query or one unbounded loop. Backward-compatible changes ship in two steps: expand first, contract later.\n\nSmall pull requests get better reviews than large ones. Feature flags are cheap to add and expensive to forget. Configuration that differs between environments should be the exception. Error messages should say what happened and what the caller can do about it. Logs are cheapest to read when each line carries a request identifier.",
+        "cut": false
+      }
+    ],
+    "predicates": [
+      {
+        "name": "database",
+        "description": "The database or datastore a project keeps its data in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "language",
+        "description": "The programming language a project is written in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "hosting",
+        "description": "Where a project is deployed and runs.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "rate_limit",
+        "description": "A project's API rate limit, as the number stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "deploy_command",
+        "description": "The command used to deploy a project to an environment; scope it with `environment`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "pinned_version",
+        "description": "A dependency version a project pins, as the exact line; scope it with `library`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "lead",
+        "description": "The person who leads a project.",
+        "object": "entity",
+        "object_type": "person"
+      },
+      {
+        "name": "depends_on",
+        "description": "A service a project calls or relies on.",
+        "object": "entity",
+        "object_type": "service"
+      },
+      {
+        "name": "request_cap",
+        "description": "The traffic cap a service enforces, as stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "preferred_language",
+        "description": "A programming language the owner prefers; scope it with `area`, such as systems programming.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "chose_because",
+        "description": "Why a decision about a project was made, as the reason stated; scope it with `about` = the decision's predicate, such as database.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "rejected_option",
+        "description": "An option considered for a project and rejected; scope it with `about` = the decision's predicate, such as database.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "intends",
+        "description": "Something the user said they will do, in their words; scope it with `project` when it is about one.",
+        "object": "value",
+        "object_type": null
+      }
+    ],
+    "instructions": "Read the turns and propose claims worth remembering long term: what the user decided, prefers, uses, plans, corrects or states about their projects, people, tools and themselves. Skip small talk, questions, and anything only true for this moment. For each claim give the speaker, the speech act, the subject, a predicate from the catalogue (or a new lower_snake_case one), the object, any scope, and quotes: the speaker's exact words, copied character for character from the turn. An object of kind `value` (a number, a command, a version line) must be copied exactly from inside the quote. An assistant's suggestion is act `propose`; if the user then agrees, add a separate claim with speaker `user`, act `ratify`, the user's words as `quotes` and the suggestion as `referenced`. When the user says an earlier value was wrong, use act `correct`. When nothing is worth keeping, submit an empty list: the turns are still marked as processed.",
+    "remaining": 7
+  },
+  {
+    "task_id": "tk_01a1d4c9205674ac9260218a404ff7f5",
+    "conversation": "Saffron planning",
+    "via": "claude-code",
+    "context": [],
+    "turns": [
+      {
+        "evidence_id": "ev_01a1d4c9200872c4b4fb03c13408160d",
+        "speaker": "user",
+        "at": "2026-08-20T09:00:00Z",
+        "text": "How should errors be reported to API clients?",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c92009745b8578e8046bd98988",
+        "speaker": "assistant",
+        "at": "2026-08-20T09:01:00Z",
+        "text": "Most performance problems turn out to be one slow query or one unbounded loop. When in doubt, make the change easy first, then make the easy change. A small, well-named function is easier to test than a clever one. Error messages should say what happened and what the caller can do about it.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9200a76da800c00bcced40aec",
+        "speaker": "user",
+        "at": "2026-08-20T09:02:00Z",
+        "text": "Bruno leads Saffron.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9200b711f9691330ef1a87380",
+        "speaker": "assistant",
+        "at": "2026-08-20T09:03:00Z",
+        "text": "Understood. When in doubt, make the change easy first, then make the easy change. Configuration that differs between environments should be the exception.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9200c7415bde101db849c099b",
+        "speaker": "user",
+        "at": "2026-08-20T09:04:00Z",
+        "text": "What makes a code review useful? This is for Flint.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9200d7364ac7fa062ff6c69b2",
+        "speaker": "assistant",
+        "at": "2026-08-20T09:05:00Z",
+        "text": "Backward-compatible changes ship in two steps: expand first, contract later. A test that depends on wall-clock time will eventually fail at midnight. Measure p95 and p99 latency, not just the average. Idempotent handlers make retries safe. Back-pressure is better than an unbounded buffer. Profile before optimising; intuition about hot paths is usually wrong.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9200e747a937a5b5fb52a8b2a",
+        "speaker": "user",
+        "at": "2026-08-20T09:06:00Z",
+        "text": "How do I make flaky integration tests deterministic? This is for Juniper.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9200f746aa2de397e1b9990eb",
+        "speaker": "assistant",
+        "at": "2026-08-20T09:07:00Z",
+        "text": "Profile before optimising; intuition about hot paths is usually wrong. Idempotent handlers make retries safe. Start with the simplest version that could work and measure it before adding anything. Caches need an explicit invalidation story, or they become a source of stale data. Retries without jitter tend to synchronise and make an outage worse. Retries without jitter tend to synchronise and make an outage worse.\n\nConfiguration that differs between environments should be the exception. Start with the simplest version that could work and measure it before adding anything. Measure p95 and p99 latency, not just the average. Caches need an explicit invalidation story, or they become a source of stale data. Caches need an explicit invalidation story, or they become a source of stale data. Health checks should test dependencies the service cannot work without, and nothing else.\n\nError messages should say what happened and what the caller can do about it. Timeouts belong on every call that crosses a network boundary. Document the reason for a decision, not only the decision. Retries without jitter tend to synchronise and make an outage worse. Health checks should test dependencies the service cannot work without, and nothing else. A small, well-named function is easier to test than a clever one. Back-pressure is better than an unbounded buffer. Retries without jitter tend to synchronise and make an outage worse.",
+        "cut": false
+      }
+    ],
+    "predicates": [
+      {
+        "name": "database",
+        "description": "The database or datastore a project keeps its data in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "language",
+        "description": "The programming language a project is written in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "hosting",
+        "description": "Where a project is deployed and runs.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "rate_limit",
+        "description": "A project's API rate limit, as the number stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "deploy_command",
+        "description": "The command used to deploy a project to an environment; scope it with `environment`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "pinned_version",
+        "description": "A dependency version a project pins, as the exact line; scope it with `library`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "lead",
+        "description": "The person who leads a project.",
+        "object": "entity",
+        "object_type": "person"
+      },
+      {
+        "name": "depends_on",
+        "description": "A service a project calls or relies on.",
+        "object": "entity",
+        "object_type": "service"
+      },
+      {
+        "name": "request_cap",
+        "description": "The traffic cap a service enforces, as stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "preferred_language",
+        "description": "A programming language the owner prefers; scope it with `area`, such as systems programming.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "chose_because",
+        "description": "Why a decision about a project was made, as the reason stated; scope it with `about` = the decision's predicate, such as database.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "rejected_option",
+        "description": "An option considered for a project and rejected; scope it with `about` = the decision's predicate, such as database.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "intends",
+        "description": "Something the user said they will do, in their words; scope it with `project` when it is about one.",
+        "object": "value",
+        "object_type": null
+      }
+    ],
+    "instructions": "Read the turns and propose claims worth remembering long term: what the user decided, prefers, uses, plans, corrects or states about their projects, people, tools and themselves. Skip small talk, questions, and anything only true for this moment. For each claim give the speaker, the speech act, the subject, a predicate from the catalogue (or a new lower_snake_case one), the object, any scope, and quotes: the speaker's exact words, copied character for character from the turn. An object of kind `value` (a number, a command, a version line) must be copied exactly from inside the quote. An assistant's suggestion is act `propose`; if the user then agrees, add a separate claim with speaker `user`, act `ratify`, the user's words as `quotes` and the suggestion as `referenced`. When the user says an earlier value was wrong, use act `correct`. When nothing is worth keeping, submit an empty list: the turns are still marked as processed.",
+    "remaining": 7
+  },
+  {
+    "task_id": "tk_01a1d4c92059701eaaaf609e3a002157",
+    "conversation": "locks",
+    "via": "claude-code",
+    "context": [],
+    "turns": [
+      {
+        "evidence_id": "ev_01a1d4c920167097858ec89345b9feb6",
+        "speaker": "user",
+        "at": "2026-09-12T09:00:00Z",
+        "text": "How do I find out why a service uses so much memory?",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9201770f19eb44f478858dea3",
+        "speaker": "assistant",
+        "at": "2026-09-12T09:01:00Z",
+        "text": "Batching amortises overhead until the batch itself becomes the bottleneck. Back-pressure is better than an unbounded buffer. A test that depends on wall-clock time will eventually fail at midnight. A test that depends on wall-clock time will eventually fail at midnight. Profile before optimising; intuition about hot paths is usually wrong.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c92018708ebac73c4ca10b5403",
+        "speaker": "user",
+        "at": "2026-09-12T09:02:00Z",
+        "text": "How do I find out why a service uses so much memory? This is for Kiln.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9201971378dec5b66291066ad",
+        "speaker": "assistant",
+        "at": "2026-09-12T09:03:00Z",
+        "text": "Configuration that differs between environments should be the exception. Feature flags are cheap to add and expensive to forget. Small pull requests get better reviews than large ones. Profile before optimising; intuition about hot paths is usually wrong. Timeouts belong on every call that crosses a network boundary.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9201971378dec5b6753036db2",
+        "speaker": "user",
+        "at": "2026-09-12T09:04:00Z",
+        "text": "How do I find out why a service uses so much memory? This is for Juniper.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9201a7481a27a3bde4de3759e",
+        "speaker": "assistant",
+        "at": "2026-09-12T09:05:00Z",
+        "text": "A small, well-named function is easier to test than a clever one. Profile before optimising; intuition about hot paths is usually wrong. Timeouts belong on every call that crosses a network boundary. Logs are cheapest to read when each line carries a request identifier. Idempotent handlers make retries safe. Retries without jitter tend to synchronise and make an outage worse.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9201b765ead381a0662f62de0",
+        "speaker": "user",
+        "at": "2026-09-12T09:06:00Z",
+        "text": "How do I choose a batch size for a background job queue?",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9201d7773ac70ed5bcfed3f96",
+        "speaker": "assistant",
+        "at": "2026-09-12T09:07:00Z",
+        "text": "Profile before optimising; intuition about hot paths is usually wrong. Measure p95 and p99 latency, not just the average. Profile before optimising; intuition about hot paths is usually wrong. Start with the simplest version that could work and measure it before adding anything. Back-pressure is better than an unbounded buffer. Health checks should test dependencies the service cannot work without, and nothing else.",
+        "cut": false
+      }
+    ],
+    "predicates": [
+      {
+        "name": "database",
+        "description": "The database or datastore a project keeps its data in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "language",
+        "description": "The programming language a project is written in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "hosting",
+        "description": "Where a project is deployed and runs.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "rate_limit",
+        "description": "A project's API rate limit, as the number stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "deploy_command",
+        "description": "The command used to deploy a project to an environment; scope it with `environment`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "pinned_version",
+        "description": "A dependency version a project pins, as the exact line; scope it with `library`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "lead",
+        "description": "The person who leads a project.",
+        "object": "entity",
+        "object_type": "person"
+      },
+      {
+        "name": "depends_on",
+        "description": "A service a project calls or relies on.",
+        "object": "entity",
+        "object_type": "service"
+      },
+      {
+        "name": "request_cap",
+        "description": "The traffic cap a service enforces, as stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "preferred_language",
+        "description": "A programming language the owner prefers; scope it with `area`, such as systems programming.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "chose_because",
+        "description": "Why a decision about a project was made, as the reason stated; scope it with `about` = the decision's predicate, such as database.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "rejected_option",
+        "description": "An option considered for a project and rejected; scope it with `about` = the decision's predicate, such as database.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "intends",
+        "description": "Something the user said they will do, in their words; scope it with `project` when it is about one.",
+        "object": "value",
+        "object_type": null
+      }
+    ],
+    "instructions": "Read the turns and propose claims worth remembering long term: what the user decided, prefers, uses, plans, corrects or states about their projects, people, tools and themselves. Skip small talk, questions, and anything only true for this moment. For each claim give the speaker, the speech act, the subject, a predicate from the catalogue (or a new lower_snake_case one), the object, any scope, and quotes: the speaker's exact words, copied character for character from the turn. An object of kind `value` (a number, a command, a version line) must be copied exactly from inside the quote. An assistant's suggestion is act `propose`; if the user then agrees, add a separate claim with speaker `user`, act `ratify`, the user's words as `quotes` and the suggestion as `referenced`. When the user says an earlier value was wrong, use act `correct`. When nothing is worth keeping, submit an empty list: the turns are still marked as processed.",
+    "remaining": 7
+  },
+  {
+    "task_id": "tk_01a1d4c9205d752ebcd0a4d470df69e6",
+    "conversation": "Lattice planning",
+    "via": "chatgpt",
+    "context": [],
+    "turns": [
+      {
+        "evidence_id": "ev_01a1d4c920237274a1a278a82a8e971d",
+        "speaker": "user",
+        "at": "2026-11-19T09:00:00Z",
+        "text": "How long should an HTTP client timeout be?",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9202474f38ff9d45c79c42250",
+        "speaker": "assistant",
+        "at": "2026-11-19T09:01:00Z",
+        "text": "Prefer boring, well-understood dependencies for core paths. Start with the simplest version that could work and measure it before adding anything. A test that depends on wall-clock time will eventually fail at midnight. Idempotent handlers make retries safe. Logs are cheapest to read when each line carries a request identifier. Backward-compatible changes ship in two steps: expand first, contract later. Keep the failure path as visible as the success path.\n\nConfiguration that differs between environments should be the exception. Back-pressure is better than an unbounded buffer. Logs are cheapest to read when each line carries a request identifier. Retries without jitter tend to synchronise and make an outage worse. Start with the simplest version that could work and measure it before adding anything. A queue hides latency but not throughput limits. A test that depends on wall-clock time will eventually fail at midnight. Back-pressure is better than an unbounded buffer.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c92025731f9f903fad05cfa853",
+        "speaker": "user",
+        "at": "2026-11-19T09:02:00Z",
+        "text": "Lattice's API allows 475 requests per minute per key.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c920267729adc1bd9d94e58e05",
+        "speaker": "assistant",
+        "at": "2026-11-19T09:03:00Z",
+        "text": "Got it, I'll keep that in mind. Back-pressure is better than an unbounded buffer. Health checks should test dependencies the service cannot work without, and nothing else. Configuration that differs between environments should be the exception.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9202773e2886987bead610ab2",
+        "speaker": "user",
+        "at": "2026-11-19T09:04:00Z",
+        "text": "How long should an HTTP client timeout be? This is for Lattice.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c92028707bb1ee8284f989c4b4",
+        "speaker": "assistant",
+        "at": "2026-11-19T09:05:00Z",
+        "text": "Health checks should test dependencies the service cannot work without, and nothing else. Error messages should say what happened and what the caller can do about it. Start with the simplest version that could work and measure it before adding anything. Health checks should test dependencies the service cannot work without, and nothing else. Measure p95 and p99 latency, not just the average. Measure p95 and p99 latency, not just the average. A queue hides latency but not throughput limits. Health checks should test dependencies the service cannot work without, and nothing else.\n\nA queue hides latency but not throughput limits. A small, well-named function is easier to test than a clever one. Timeouts belong on every call that crosses a network boundary. Timeouts belong on every call that crosses a network boundary. Feature flags are cheap to add and expensive to forget.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9202976a792ea2532e623aed5",
+        "speaker": "user",
+        "at": "2026-11-19T09:06:00Z",
+        "text": "How do I find out why a service uses so much memory? This is for Pumice.",
+        "cut": false
+      },
+      {
+        "evidence_id": "ev_01a1d4c9202a71f18b435cfade6a29ab",
+        "speaker": "assistant",
+        "at": "2026-11-19T09:07:00Z",
+        "text": "Error messages should say what happened and what the caller can do about it. Caches need an explicit invalidation story, or they become a source of stale data. Most performance problems turn out to be one slow query or one unbounded loop. A queue hides latency but not throughput limits. Caches need an explicit invalidation story, or they become a source of stale data.",
+        "cut": false
+      }
+    ],
+    "predicates": [
+      {
+        "name": "database",
+        "description": "The database or datastore a project keeps its data in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "language",
+        "description": "The programming language a project is written in.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "hosting",
+        "description": "Where a project is deployed and runs.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "rate_limit",
+        "description": "A project's API rate limit, as the number stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "deploy_command",
+        "description": "The command used to deploy a project to an environment; scope it with `environment`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "pinned_version",
+        "description": "A dependency version a project pins, as the exact line; scope it with `library`.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "lead",
+        "description": "The person who leads a project.",
+        "object": "entity",
+        "object_type": "person"
+      },
+      {
+        "name": "depends_on",
+        "description": "A service a project calls or relies on.",
+        "object": "entity",
+        "object_type": "service"
+      },
+      {
+        "name": "request_cap",
+        "description": "The traffic cap a service enforces, as stated.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "preferred_language",
+        "description": "A programming language the owner prefers; scope it with `area`, such as systems programming.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "chose_because",
+        "description": "Why a decision about a project was made, as the reason stated; scope it with `about` = the decision's predicate, such as database.",
+        "object": "value",
+        "object_type": null
+      },
+      {
+        "name": "rejected_option",
+        "description": "An option considered for a project and rejected; scope it with `about` = the decision's predicate, such as database.",
+        "object": "entity",
+        "object_type": "technology"
+      },
+      {
+        "name": "intends",
+        "description": "Something the user said they will do, in their words; scope it with `project` when it is about one.",
+        "object": "value",
+        "object_type": null
+      }
+    ],
+    "instructions": "Read the turns and propose claims worth remembering long term: what the user decided, prefers, uses, plans, corrects or states about their projects, people, tools and themselves. Skip small talk, questions, and anything only true for this moment. For each claim give the speaker, the speech act, the subject, a predicate from the catalogue (or a new lower_snake_case one), the object, any scope, and quotes: the speaker's exact words, copied character for character from the turn. An object of kind `value` (a number, a command, a version line) must be copied exactly from inside the quote. An assistant's suggestion is act `propose`; if the user then agrees, add a separate claim with speaker `user`, act `ratify`, the user's words as `quotes` and the suggestion as `referenced`. When the user says an earlier value was wrong, use act `correct`. When nothing is worth keeping, submit an empty list: the turns are still marked as processed.",
+    "remaining": 7
+  }
+]

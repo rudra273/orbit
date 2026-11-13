@@ -83,13 +83,24 @@ impl Client {
 impl Client {
     /// Posts a JSON request to an API route and returns the JSON answer, or the server's reason.
     pub async fn call(&self, route: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
-        let response = self
+        self.request(reqwest::Method::POST, route, Some(body)).await
+    }
+
+    /// Any method; `body` is sent as JSON when given.
+    pub async fn request(
+        &self,
+        method: reqwest::Method,
+        route: &str,
+        body: Option<&serde_json::Value>,
+    ) -> anyhow::Result<serde_json::Value> {
+        let mut request = self
             .http
-            .post(format!("{}{route}", self.url))
-            .bearer_auth(&self.token)
-            .json(body)
-            .send()
-            .await?;
+            .request(method, format!("{}{route}", self.url))
+            .bearer_auth(&self.token);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request.send().await?;
         let status = response.status();
         if !status.is_success() {
             anyhow::bail!("{status}: {}", response.text().await.unwrap_or_default());

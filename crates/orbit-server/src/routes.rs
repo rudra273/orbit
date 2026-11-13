@@ -1,15 +1,14 @@
-//! REST routes, and where MCP is mounted.
+//! The router: REST for the owner, MCP for clients, and the OAuth endpoints between them.
+//!
+//! - `/healthz`, `/.well-known/*`, `/oauth/*`: no authentication (the consent page asks for the
+//!   owner key itself).
+//! - `/v1/*`: the owner key. Memory routes run as the owner; grant routes are in `grants_api`.
+//! - `/mcp`: a client token under a grant (see `auth`).
 
 use crate::{
     AppState,
-    auth::require_token,
-    config::Config,
-    mcp,
-    memory_api::{
-        self, ConsolidateNextRequest, ConsolidateNextResult, ConsolidateSubmitRequest, ConsolidateSubmitResult,
-        ContextRequest, ContextResult, Done, ExtractNextRequest, ExtractNextResult, ExtractSubmitRequest,
-        IntentionCloseRequest, ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
-    },
+    auth::{require_client, require_owner},
+    grants_api, mcp, oauth,
 };
 use axum::{
     Json, Router,
@@ -21,7 +20,12 @@ use axum::{
 use orbit_ledger::{IncomingEvent, SourceSpec, admit};
 use orbit_memory::{
     Checkpoint, CheckpointRequest, CorrectRequest, CorrectResult, IntendRequest, IntentionItem, MemoryError,
-    RememberRequest, RememberResult, TaskResult,
+    ProjectHints, RememberRequest, RememberResult, TaskResult,
+    api::{
+        self as memory_api, ConsolidateNextRequest, ConsolidateNextResult, ConsolidateSubmitRequest,
+        ConsolidateSubmitResult, ContextRequest, ContextResult, Done, ExtractNextRequest, ExtractNextResult,
+        ExtractSubmitRequest, IntentionCloseRequest, ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
+    },
 };
 use orbit_recall::{ExactRequest, ExactResult, SearchRequest, SearchResult};
 use serde::{Deserialize, Serialize};
@@ -32,8 +36,11 @@ const INGEST_BODY_LIMIT: usize = 32 * 1024 * 1024;
 
 type ApiError = (StatusCode, String);
 
-pub fn router(state: Arc<AppState>, config: &Config) -> Router {
-    let api = Router::new()
+pub fn router(state: Arc<AppState>, allowed_hosts: Vec<String>) -> Router {
+    let mcp = Router::new()
+        .nest_service("/mcp", mcp::service(state.clone(), allowed_hosts))
+        .layer(middleware::from_fn_with_state(state.clone(), require_client));
+    let rest = Router::new()
         .route(
             "/v1/ingest/events",
             post(ingest).layer(DefaultBodyLimit::max(INGEST_BODY_LIMIT)),
@@ -52,16 +59,24 @@ pub fn router(state: Arc<AppState>, config: &Config) -> Router {
         .route("/v1/consolidate/next", post(consolidate_next))
         .route("/v1/consolidate/submit", post(consolidate_submit))
         .route("/v1/extract/submit", post(extract_submit))
-        .nest_service("/mcp", mcp::service(state.clone(), config))
-        .layer(middleware::from_fn_with_state(state.clone(), require_token))
-        .with_state(state);
-    Router::new().route("/healthz", get(|| async { "ok" })).merge(api)
+        .merge(grants_api::router())
+        .layer(middleware::from_fn_with_state(state.clone(), require_owner));
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .merge(oauth::router())
+        .merge(rest)
+        .with_state(state)
+        .merge(mcp)
 }
 
 #[derive(Deserialize)]
 struct IngestRequest {
     source: SourceSpec,
     events: Vec<IncomingEvent>,
+    /// The project the conversation belongs to. Without it, the folder in `source.meta.cwd`
+    /// is looked up among project bindings; an unbound folder leaves it general.
+    #[serde(default)]
+    project: Option<ProjectHints>,
 }
 
 #[derive(Serialize)]
@@ -81,7 +96,26 @@ async fn ingest(
         .map(admit)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
-    let source_id = state.ledger.upsert_source(&request.source).await.map_err(internal)?;
+    let mut hints = request.project.unwrap_or_default();
+    if hints.folder.is_none() {
+        hints.folder = request
+            .source
+            .meta
+            .get("cwd")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+    }
+    let project = state
+        .memory
+        .resolve_project(&hints)
+        .await
+        .map_err(memory_error)?
+        .map(|(id, _)| id);
+    let source_id = state
+        .ledger
+        .upsert_source_in(&request.source, project)
+        .await
+        .map_err(internal)?;
     let appended = state
         .ledger
         .append_batch(source_id, &admitted)

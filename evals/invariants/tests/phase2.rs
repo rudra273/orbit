@@ -119,7 +119,10 @@ async fn consolidation_links_only_what_a_client_states_validly(pool: PgPool) {
         );
     }
 
-    let graph = orbit_graph::GraphCache::new(pool.clone(), T).get().await.unwrap();
+    let graph = orbit_graph::GraphCache::new(pool.clone(), T)
+        .get(&orbit_core::Access::Owner)
+        .await
+        .unwrap();
     let id = |s: &str| Uuid::parse_str(s.strip_prefix("bl_").unwrap()).unwrap();
     let a = graph.get(id(&task.pairs[0][0].id)).unwrap();
     let b = graph.get(id(&task.pairs[0][1].id)).unwrap();

@@ -7,6 +7,9 @@
 //! - [`load`]: the corpus into a fresh brain; [`oracle`]: gold claims through the extraction
 //!   queue; [`score`]: Orbit's recall against the answers.
 
+pub mod database;
+pub mod epistemic;
+pub mod extraction;
 pub mod load;
 pub mod oracle;
 pub mod questions;
@@ -31,11 +34,13 @@ impl Corpus {
         let world = world::World::generate(seed, projects);
         let sessions = render::render(&world, target_tokens);
         let questions = questions::generate(&world);
-        Self {
+        let mut corpus = Self {
             world,
             sessions,
             questions,
-        }
+        };
+        epistemic::extend(&mut corpus);
+        corpus
     }
 
     pub fn tokens(&self) -> usize {

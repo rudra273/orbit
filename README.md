@@ -23,8 +23,9 @@ The design is in [docs/](docs/README.md).
 | `crates/orbit-memory` | Claims and beliefs: the extraction queue for connected AIs, verified intake, bitemporal revision, belief lookup, remember and correct |
 | `crates/orbit-graph` | The per-brain graph, projected from PostgreSQL into memory, and Typed Spreading Activation over it |
 | `crates/orbit-recall` | Recall: the slot channel over beliefs with the grounding gate; search by meaning and by words over raw evidence; byte-exact literal lookup |
-| `crates/orbit-server` | The engine: ingest, recall and exact over REST; `orbit_recall` and `orbit_exact` over MCP; background indexing |
-| `crates/orbit-cli` | The `orbit` command: `orbit import claude-code`, `orbit import codex` |
+| `crates/orbit-auth` | OAuth 2.1 and grants: scopes, grants and their data mask, client registration (Client ID Metadata Documents, pre-registration), opaque tokens, PKCE, the token store |
+| `crates/orbit-server` | The engine: REST for the owner, MCP for clients under their grants, the OAuth authorization server and consent page, background indexing |
+| `crates/orbit-cli` | The `orbit` command: import, capture hooks, project binding, `AGENTS.md` export, `orbit grant` |
 | `crates/orbit-formation` | Phase 1: deterministic checks on model output (literals, handle templates, anchor-verified claims) |
 | `crates/orbit-revision` | Phase 1: belief revision (Scope-Before-Supersede, slot replay, assessment) |
 | `migrations/` | PostgreSQL schema, applied at start-up |
@@ -42,7 +43,7 @@ make db
 cp .env.example .env
 ```
 
-Fill in `ORBIT_TENANT_ID` (`uuidgen`) and `ORBIT_TOKEN` (`openssl rand -hex 32`) in `.env`. For search by meaning, also set `OPENROUTER_API_KEY`; without it, search is by words only. Then:
+Fill in `ORBIT_TENANT_ID` (`uuidgen`) and `ORBIT_TOKEN` (`openssl rand -hex 32`, the owner key) in `.env`. Beyond localhost, set `ORBIT_PUBLIC_URL` to the HTTPS origin clients use: it is the OAuth issuer, and tokens are bound to `<ORBIT_PUBLIC_URL>/mcp`. For search by meaning, also set `OPENROUTER_API_KEY`; without it, search is by words only. Then:
 
 ```bash
 make run
@@ -100,11 +101,27 @@ orbit import agents-md CLAUDE.md
 
 ## Connect an AI client
 
-The MCP endpoint is `http://127.0.0.1:8787/mcp`, with the token as a bearer header. For Claude Code:
+The MCP endpoint is `http://127.0.0.1:8787/mcp` (or `ORBIT_PUBLIC_URL` + `/mcp`). Every client connects under a **grant**: which tools it may call (scopes), which projects it may see, whether it sees memory that belongs to no project, a sensitivity ceiling, and an expiry. The owner key (`ORBIT_TOKEN`) is for REST, the CLI and hooks; MCP refuses it.
+
+**Clients that can do OAuth** find Orbit's authorization server from the `401` challenge, and the owner approves them on Orbit's consent page with the owner key. Orbit accepts clients that publish a Client ID Metadata Document (an `https` `client_id`), and clients the owner registers by hand:
 
 ```bash
-claude mcp add --transport http orbit http://127.0.0.1:8787/mcp --header "Authorization: Bearer $ORBIT_TOKEN"
+curl -H "Authorization: Bearer $ORBIT_TOKEN" -H "Content-Type: application/json" \
+  -d '{"client_id":"my-client","client_name":"My client","redirect_uris":["http://127.0.0.1/callback"]}' \
+  http://127.0.0.1:8787/v1/clients
 ```
+
+**Clients that cannot do OAuth** get a static token. For Claude Code working on one project:
+
+```bash
+orbit grant create claude-code --profile coding-agent --project Orbit
+```
+
+```bash
+claude mcp add --transport http orbit http://127.0.0.1:8787/mcp --header "Authorization: Bearer <token>"
+```
+
+`orbit grant list` shows every grant; `orbit grant revoke gr_…` ends one at once. Profiles: `coding-agent` (all tools; the chosen projects and general memory up to `work`), `read-only` (context, recall, exact, project), `full` (everything, every project, up to `sensitive`).
 
 Tools:
 
@@ -122,7 +139,7 @@ Write (additive; nothing a client can call deletes anything):
 - **`orbit_extract_next`** and **`orbit_extract_submit`:** the connected AI reads unprocessed conversation and proposes claims, and Orbit verifies every quote byte for byte before storing them.
 - **`orbit_consolidate_next`** and **`orbit_consolidate_submit`:** the connected AI judges which memories connect and which names mean the same thing. Validated links only shape ranking.
 
-REST equivalents live under `/v1/` (`context`, `recall`, `recall/exact`, `timeline`, `project`, `checkpoint`, `intend`, `intention/close`, `remember`, `correct`, `extract/next`, `extract/submit`, `consolidate/next`, `consolidate/submit`).
+REST equivalents live under `/v1/` (`context`, `recall`, `recall/exact`, `timeline`, `project`, `checkpoint`, `intend`, `intention/close`, `remember`, `correct`, `extract/next`, `extract/submit`, `consolidate/next`, `consolidate/submit`), with the owner key; they read as the owner. Grants and clients: `GET/POST /v1/grants`, `DELETE /v1/grants/{id}`, `GET/POST /v1/clients`, `GET /v1/projects`.
 
 ## Test
 

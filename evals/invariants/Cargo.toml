@@ -20,5 +20,6 @@ orbit-graph.workspace = true
 orbit-ledger.workspace = true
 orbit-recall.workspace = true
 orbitbench.workspace = true
+regex.workspace = true
 tokio.workspace = true
 serde_json.workspace = true

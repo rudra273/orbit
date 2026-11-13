@@ -132,9 +132,21 @@ impl Memory {
     }
 
     /// Binds every fingerprint in the hints to the named project, creating the project if needed.
+    /// Conversations already recorded from a bound folder join the project.
+    ///
+    /// Under a grant the project must be one the client can see (only an all-project grant may
+    /// create one), and a fingerprint already bound to another project is not moved.
     pub async fn bind_project(&self, name: &str, hints: &ProjectHints) -> Result<Uuid, MemoryError> {
         if name.trim().is_empty() {
             return Err(MemoryError::Invalid("a project needs a name".into()));
+        }
+        if !self.access.is_owner() {
+            let named = ProjectHints {
+                name: Some(name.into()),
+                ..Default::default()
+            };
+            let existing = self.resolve_project(&named).await?.map(|(id, _)| id);
+            self.write_target(existing, &[name.to_string()]).await?;
         }
         let mut tx = self.begin().await?;
         let project = entity::resolve(
@@ -146,7 +158,23 @@ impl Memory {
             },
         )
         .await?;
+        self.check_writable(Some(project))?;
         for (kind, fingerprint) in hints.fingerprints() {
+            if !self.access.is_owner() {
+                let taken: Option<Uuid> = sqlx::query_scalar(
+                    "select project_id from project_binding where tenant_id = $1 and kind = $2 and fingerprint = $3",
+                )
+                .bind(self.tenant_id)
+                .bind(kind)
+                .bind(&fingerprint)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if taken.is_some_and(|p| p != project) {
+                    return Err(MemoryError::Invalid(format!(
+                        "that {kind} is already bound to another project; the owner can move it"
+                    )));
+                }
+            }
             sqlx::query(
                 "insert into project_binding (tenant_id, kind, fingerprint, project_id) values ($1, $2, $3, $4)
                  on conflict (tenant_id, kind, fingerprint) do update set project_id = excluded.project_id",
@@ -157,9 +185,58 @@ impl Memory {
             .bind(project)
             .execute(&mut *tx)
             .await?;
+            if kind == "folder" {
+                // Conversations recorded in that folder before it was bound.
+                sqlx::query(
+                    "update source set project_id = $3
+                     where tenant_id = $1 and project_id is null
+                       and lower(rtrim(btrim(meta->>'cwd'), '/')) = $2",
+                )
+                .bind(self.tenant_id)
+                .bind(&fingerprint)
+                .bind(project)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
         tx.commit().await?;
         Ok(project)
+    }
+
+    /// Every project the reader can see, by name.
+    pub async fn projects(&self) -> Result<Vec<(Uuid, String)>, MemoryError> {
+        let mut tx = self.read().await?;
+        let rows = sqlx::query_as(
+            "select entity_id, canonical_name from entity where tenant_id = $1 and type = 'project'
+             order by lower(canonical_name)",
+        )
+        .bind(self.tenant_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    /// The project a recorded folder belongs to, by its binding.
+    pub async fn project_for_folder(&self, folder: &str) -> Result<Option<Uuid>, MemoryError> {
+        let hints = ProjectHints {
+            folder: Some(folder.into()),
+            ..Default::default()
+        };
+        Ok(self.resolve_project(&hints).await?.map(|(id, _)| id))
+    }
+
+    /// A project's name.
+    pub(crate) async fn project_name(&self, project: Uuid) -> Result<String, MemoryError> {
+        let mut tx = self.read().await?;
+        let name: String =
+            sqlx::query_scalar("select canonical_name from entity where tenant_id = $1 and entity_id = $2")
+                .bind(self.tenant_id)
+                .bind(project)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        Ok(name)
     }
 
     /// The living brief of a project.

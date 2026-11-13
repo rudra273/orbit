@@ -46,10 +46,19 @@ impl Memory {
             return Err(MemoryError::Invalid("a checkpoint needs a summary".into()));
         }
         let client = request.client.clone().unwrap_or_else(|| "mcp-client".into());
-        let project = match &request.project {
+        let mut project = match &request.project {
             Some(h) => self.resolve_project(h).await?,
             None => None,
         };
+        if project.is_none() && request.project.is_some() && !self.access.is_owner() {
+            return Err(MemoryError::Invalid("no such project in this client's grant".into()));
+        }
+        let target = self.write_target(project.as_ref().map(|(id, _)| *id), &[]).await?;
+        if project.is_none()
+            && let Some(id) = target
+        {
+            project = Some((id, self.project_name(id).await?));
+        }
         let list = |title: &str, items: &[String]| {
             if items.is_empty() {
                 String::new()
@@ -76,6 +85,7 @@ impl Memory {
                 orbit_core::Integrity::Agent,
                 &text,
                 &key,
+                target,
             )
             .await?;
 

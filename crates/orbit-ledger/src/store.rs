@@ -65,15 +65,22 @@ impl Ledger {
 
     /// Creates the source, or updates what is known about it.
     pub async fn upsert_source(&self, spec: &SourceSpec) -> Result<SourceId, LedgerError> {
+        self.upsert_source_in(spec, None).await
+    }
+
+    /// Like [`Self::upsert_source`], for a source that belongs to a project (an entity of type
+    /// `project`). The project decides which grants can read the source; once set it is kept.
+    pub async fn upsert_source_in(&self, spec: &SourceSpec, project: Option<Uuid>) -> Result<SourceId, LedgerError> {
         let mut tx = self.begin().await?;
         let id: Uuid = sqlx::query_scalar(
-            "insert into source (tenant_id, kind, external_ref, app, model, title, meta)
-             values ($1, $2, $3, $4, $5, $6, $7)
+            "insert into source (tenant_id, kind, external_ref, app, model, title, meta, project_id)
+             values ($1, $2, $3, $4, $5, $6, $7, $8)
              on conflict (tenant_id, kind, external_ref) do update set
                app   = coalesce(excluded.app, source.app),
                model = coalesce(excluded.model, source.model),
                title = coalesce(excluded.title, source.title),
-               meta  = source.meta || excluded.meta
+               meta  = source.meta || excluded.meta,
+               project_id = coalesce(source.project_id, excluded.project_id)
              returning source_id",
         )
         .bind(self.tenant_id)
@@ -83,6 +90,7 @@ impl Ledger {
         .bind(&spec.model)
         .bind(&spec.title)
         .bind(Json(&spec.meta))
+        .bind(project)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

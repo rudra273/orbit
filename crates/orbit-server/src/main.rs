@@ -1,32 +1,14 @@
-//! The Orbit engine: one brain per deployment.
-//!
-//! Phase 0 surface: ingest evidence, search it by meaning and by words, recall exact strings,
-//! over REST and MCP.
-
-mod auth;
-mod config;
-mod indexing;
-mod mcp;
-mod memory_api;
-mod routes;
+//! `orbit-server`: runs the engine for one brain.
 
 use anyhow::Context;
 use orbit_embed::{Embedder, OpenRouter, QueryCache};
 use orbit_index::{DenseIndexer, RawIndexer};
-use orbit_ledger::{Ledger, MIGRATOR};
-use orbit_recall::Recall;
+use orbit_ledger::MIGRATOR;
+use orbit_server::{AppState, config, indexing, routes};
 use std::sync::Arc;
 
 /// Distinct query vectors kept in memory (~16 KB each at 4096 dimensions).
 const QUERY_CACHE: usize = 2_048;
-
-/// Everything request handlers share.
-pub struct AppState {
-    pub ledger: Ledger,
-    pub recall: Recall,
-    pub memory: orbit_memory::Memory,
-    pub token: String,
-}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -70,18 +52,19 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let state = Arc::new(AppState {
-        ledger: Ledger::new(pool.clone(), config.tenant_id),
-        memory: orbit_memory::Memory::new(pool.clone(), config.tenant_id),
-        recall: Recall::new(pool, config.tenant_id, embedder),
-        token: config.token.clone(),
-    });
-    let router = routes::router(state, &config);
+    let state = Arc::new(AppState::new(
+        pool,
+        config.tenant_id,
+        config.owner_key.clone(),
+        &config.public_url,
+        embedder,
+    ));
+    let router = routes::router(state, config.allowed_hosts.clone());
 
     let listener = tokio::net::TcpListener::bind(&config.bind)
         .await
         .with_context(|| format!("cannot bind {}", config.bind))?;
-    tracing::info!("orbit listening on {}", config.bind);
+    tracing::info!("orbit listening on {} as {}", config.bind, config.public_url);
     axum::serve(listener, router)
         .with_graceful_shutdown(async {
             tokio::signal::ctrl_c().await.ok();

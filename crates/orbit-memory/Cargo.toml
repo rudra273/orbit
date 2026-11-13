@@ -6,7 +6,7 @@ publish.workspace = true
 description = "Claims and beliefs: verified intake from connected AI clients, revision, and belief lookup."
 
 [dependencies]
-orbit-core.workspace = true
+orbit-core = { workspace = true, features = ["db"] }
 orbit-formation.workspace = true
 orbit-ledger.workspace = true
 orbit-revision.workspace = true

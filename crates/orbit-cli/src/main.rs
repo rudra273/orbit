@@ -1,9 +1,10 @@
-//! `orbit`: the command-line client. Imports history into a running Orbit server, and captures
-//! agent sessions live through hooks.
+//! `orbit`: the command-line client. Imports history into a running Orbit server, captures
+//! agent sessions live through hooks, and manages which clients may read the brain.
 
 mod artifact;
 mod client;
 mod export;
+mod grant;
 mod hook;
 mod import;
 
@@ -51,6 +52,39 @@ enum Command {
         #[command(subcommand)]
         agent: HookAgent,
     },
+    /// Grants: which MCP clients may read and write which memory.
+    Grant {
+        #[command(subcommand)]
+        action: GrantCommand,
+    },
+}
+
+#[derive(Subcommand, Clone)]
+pub enum GrantCommand {
+    /// Grant a client access and print a static token for it (shown once). For MCP clients
+    /// that cannot do OAuth; OAuth clients get theirs on the consent page.
+    Create {
+        /// A stable name for the client, such as local-llama.
+        client_id: String,
+        /// coding-agent, read-only or full.
+        #[arg(long, value_enum, default_value_t = grant::Profile::CodingAgent)]
+        profile: grant::Profile,
+        /// A project it may see; repeat for more. Without any, every project.
+        #[arg(long = "project")]
+        projects: Vec<String>,
+        /// Leave out memory that belongs to no project.
+        #[arg(long)]
+        no_general: bool,
+        /// The highest sensitivity it may see: public, work, personal or sensitive.
+        #[arg(long)]
+        ceiling: Option<String>,
+        #[arg(long, default_value_t = 90)]
+        days: i64,
+    },
+    /// Every grant, with whether it is active.
+    List,
+    /// Revoke a grant (gr_…) and every token issued under it.
+    Revoke { id: String },
 }
 
 #[derive(Subcommand, Clone)]
@@ -129,6 +163,10 @@ async fn main() -> anyhow::Result<()> {
             match what {
                 ExportCommand::AgentsMd { project, out } => export::agents_md(&client, project, &out).await,
             }
+        }
+        Command::Grant { action } => {
+            let client = authed(cli.url, cli.token)?;
+            grant::run(&client, action).await
         }
         Command::Hook { agent } => {
             let Some(token) = cli.token else {

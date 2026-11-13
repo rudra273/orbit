@@ -99,6 +99,10 @@ pub enum Origin {
     Stated,
     /// The user stated a value that a later fact corrects as wrong from the start.
     Mistaken,
+    /// An explicit assistant report, not the owner's statement.
+    Reported,
+    /// A value whose association with the subject is only assumed.
+    Assumed,
     /// The assistant proposed it and the user did not agree: not a decision.
     Proposed,
 }

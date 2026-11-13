@@ -1,0 +1,174 @@
+{
+  "seed": 42,
+  "extractor": "Codex session pilot (model not independently recorded)",
+  "notes": "Non-blind pilot: extractor previously read benchmark templates and oracle code, but did not inspect this trial manifest before writing responses. Proposals selected manually by the assistant from tasks.json; no oracle generation or model API calls. Two filler conversations yield no claims. Replayed unchanged proposals with fresh task and evidence IDs for paired recall.",
+  "complete": true,
+  "counts": {
+    "gold": 6,
+    "proposed": 6,
+    "correct": 5,
+    "accepted": 6,
+    "accepted_correct": 5,
+    "rejected": 0
+  },
+  "precision": 0.8333333333333334,
+  "recall": 0.8333333333333334,
+  "accepted_precision": 0.8333333333333334,
+  "accepted_recall": 0.8333333333333334,
+  "tasks": [
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1d51c32317211a97d69cbeab25ddf",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 7
+      },
+      "task_id": "tk_01a1d51bb9987457b7380bb0e4c20818"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1d51c324376f880db2e8d5ca0879c",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 6
+      },
+      "task_id": "tk_01a1d51bb99d7020a414c91a737353d1"
+    },
+    {
+      "gold": 0,
+      "matched": [],
+      "result": {
+        "accepted": 0,
+        "outcomes": [],
+        "rejected": 0,
+        "remaining": 5
+      },
+      "task_id": "tk_01a1d51bb9a374dbbfb73d1582da5fe9"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1d51c325c77c9aa796625bc4a8e43",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 4
+      },
+      "task_id": "tk_01a1d51bb9a671b8bc74b7286735bc19"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1d51c326a7066b4f404405ea9d995",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 3
+      },
+      "task_id": "tk_01a1d51bb9a8765f91eeff7dd1cdeb9b"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1d51c32777273a84e90b2bf8b5ef6",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 2
+      },
+      "task_id": "tk_01a1d51bb9ab7747a71d87f5c34362a6"
+    },
+    {
+      "gold": 0,
+      "matched": [],
+      "result": {
+        "accepted": 0,
+        "outcomes": [],
+        "rejected": 0,
+        "remaining": 1
+      },
+      "task_id": "tk_01a1d51bb9ad730a801dae5a4afa66ab"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1d51c328e773f8f8b6dfe291aea82",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 0
+      },
+      "task_id": "tk_01a1d51bb9b07690adb5bd4161141ad1"
+    }
+  ],
+  "recall_comparison": {
+    "eligible_questions": 15,
+    "excluded_questions": 155,
+    "oracle": "| suite | n | answer | stale answer | abstained | attributed | basis match | epistemic violation | hit@5 | all@10 | MRR | stale-first | grounded | p50 ms | p95 ms |\n|---|---:|---|---|---|---|---|---|---|---|---:|---|---:|---:|---:|\n| Semantic | 2 | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | 1.000 [1.000–1.000] | 0.625 | – | 1.000 | 10 | 12 |\n| Ratification | 1 | – | – | 1.000 [1.000–1.000] | – | – | – | – | – | – | – | 0.000 | 12 | 12 |\n| Lure | 12 | – | – | 1.000 [1.000–1.000] | – | – | – | – | – | – | – | 0.000 | 8 | 15 |\n",
+    "connected_ai": "| suite | n | answer | stale answer | abstained | attributed | basis match | epistemic violation | hit@5 | all@10 | MRR | stale-first | grounded | p50 ms | p95 ms |\n|---|---:|---|---|---|---|---|---|---|---|---:|---|---:|---:|---:|\n| Semantic | 2 | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | 1.000 [1.000–1.000] | 0.625 | – | 1.000 | 9 | 11 |\n| Ratification | 1 | – | – | 1.000 [1.000–1.000] | – | – | – | – | – | – | – | 0.000 | 11 | 11 |\n| Lure | 12 | – | – | 1.000 [1.000–1.000] | – | – | – | – | – | – | – | 0.000 | 7 | 13 |\n"
+  }
+}

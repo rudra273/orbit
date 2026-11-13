@@ -241,6 +241,24 @@ Orbit's MCP endpoint is an OAuth 2.1 **resource server**; Orbit Auth is the auth
 
 Profiles make this one click: **Coding agent** (projects, coding preferences, procedures; nothing personal), **General assistant** (identity and projects; personal up to a ceiling), **Read-only**, **Full**. The reasoning is contextual integrity: a fact is not simply private or public; it is appropriate to some contexts and not others.
 
+### 6.1 As built (2026-11-13)
+
+Written against the 2026-07-28 authorization specification ([authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), [client registration](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration), [server discovery](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/authorization-server-discovery), [security considerations](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)).
+
+| Piece | Implementation (`crates/orbit-auth`, `crates/orbit-server` `oauth`, `auth`, `consent`) |
+|---|---|
+| Discovery | `/.well-known/oauth-protected-resource[/mcp]` (RFC 9728) and `/.well-known/oauth-authorization-server` (RFC 8414). The issuer is `ORBIT_PUBLIC_URL`, an origin; the resource is `<issuer>/mcp` |
+| Challenges | `401` with `WWW-Authenticate: Bearer resource_metadata=…, scope=…`; a `tools/call` beyond the grant's scopes gets `403 error="insufficient_scope"` with every scope the call needs |
+| Clients | Client ID Metadata Documents (fetched over HTTPS, public addresses only, pinned, no redirects, 64 KiB, kept an hour; `client_id` must equal the URL) and owner pre-registration. Dynamic Client Registration is not offered. Public clients only |
+| Authorization | Code flow with PKCE S256 only; exact redirect URIs (any port for loopback, RFC 8252); `resource` must be this server (RFC 8707); `iss` and `state` on every redirect (RFC 9207); errors that make the redirect untrustworthy are shown, not redirected |
+| Consent | A server-rendered page: client name and id, the redirect host, profile, projects, general memory, ceiling, days, and the owner key. No scripts; framing and caching forbidden |
+| Tokens | Opaque, 256-bit, stored as SHA-256. Codes 60 s, single use (reuse revokes what they issued); access tokens 1 h; refresh tokens 30 d, rotated, reuse revokes the family; nothing outlives its grant. Static tokens for clients without OAuth, until the grant expires |
+| Revocation | `POST /oauth/revoke` (RFC 7009), `DELETE /v1/grants/{id}`, `orbit grant revoke`. Every request looks its token up, so revocation and expiry apply to the next call |
+| Audience | `/mcp` accepts only tokens bound to `<issuer>/mcp`, never the owner key; REST accepts only the owner key |
+| Tool list | The same for every client; calls outside the grant's scopes are refused. (Filtering `tools/list` by authorization is allowed but not done) |
+
+Scopes: `orbit:context` (context), `orbit:recall` (recall, timeline), `orbit:exact`, `orbit:projects` (resolve, brief; binding also needs `orbit:write`), `orbit:write` (remember, checkpoint, intend, intention close), `orbit:correct`, `orbit:learn` (extraction and consolidation tasks, drawn only from what the grant sees). What the tools can see is the grant's mask ([11 §4.4](11-security-privacy.md#44-as-built-grants-v1-2026-11-13)). Writes are recorded under the client's registered name, not the name it sends.
+
 ## 7. REST API
 
 | Method and path | Purpose |
