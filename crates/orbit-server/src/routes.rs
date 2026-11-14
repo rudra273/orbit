@@ -255,7 +255,7 @@ async fn extract_submit(
     let client = request.client.as_deref().unwrap_or("rest-client");
     state
         .memory
-        .complete_task(&request.task_id, client, &request.claims)
+        .complete_task(&request.task_id, client, &request.claims, &request.topic_changes)
         .await
         .map(Json)
         .map_err(memory_error)

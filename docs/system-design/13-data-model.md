@@ -109,6 +109,27 @@ create table episode (
 );
 ```
 
+As built (migration 0013), an episode also records where it sits in its conversation and how far extraction has got, and two small tables hold what segmentation works from:
+
+```sql
+alter table episode
+  add column seq_from int, add column seq_to int,   -- first and last evidence of the source in it
+  add column boundary text,                         -- start | time_gap | topic_shift | length | reported
+  add column done_seq int,                          -- every turn up to here has been through extraction
+  add column promoted_tier smallint, add column promoted_at timestamptz;  -- recalled, so worth more
+
+create table turn_salience (                        -- per conversation turn, with the features behind it
+  tenant_id uuid, evidence_id uuid, score real, features text[],
+  primary key (tenant_id, evidence_id)
+);
+create table episode_boundary (                     -- topic changes reported by connected AIs
+  tenant_id uuid, source_id uuid, seq int, client text, created_at timestamptz,
+  primary key (tenant_id, source_id, seq)
+);
+```
+
+`extraction_progress` now only holds the lease on a conversation (one task out per conversation at a time); its `done_seq` is the watermark from before episodes and seeds `episode.done_seq` the first time a conversation is segmented.
+
 ## 4. Literals and entities
 
 ```sql

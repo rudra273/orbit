@@ -48,6 +48,8 @@ struct Stored {
     standing: String,
     basis: String,
     confidence: i32,
+    /// What it replaced or refined. A late-arriving older claim changes only this.
+    links: serde_json::Value,
 }
 
 impl Memory {
@@ -173,10 +175,11 @@ impl Memory {
             String,
             String,
             f32,
+            serde_json::Value,
         );
         let rows: Vec<Row> = sqlx::query_as(
             "select belief_id, version_key, object_entity_id, object_literal_id, negated, scope, lower(valid), upper(valid),
-                    lifecycle::text, standing::text, basis::text, confidence
+                    lifecycle::text, standing::text, basis::text, confidence, links
              from belief where tenant_id = $1 and subject_id = $2 and predicate = $3 and upper_inf(believed)",
         )
         .bind(self.tenant_id)
@@ -187,7 +190,21 @@ impl Memory {
         Ok(rows
             .into_iter()
             .map(
-                |(id, key, entity, literal, negated, scope, from, to, lifecycle, standing, basis, confidence)| {
+                |(
+                    id,
+                    key,
+                    entity,
+                    literal,
+                    negated,
+                    scope,
+                    from,
+                    to,
+                    lifecycle,
+                    standing,
+                    basis,
+                    confidence,
+                    links,
+                )| {
                     let stored = Stored {
                         object_entity: entity,
                         object_literal: literal,
@@ -199,6 +216,7 @@ impl Memory {
                         standing,
                         basis,
                         confidence: (confidence * 1000.0).round() as i32,
+                        links,
                     };
                     (id, key, stored)
                 },
@@ -252,11 +270,6 @@ impl Memory {
         .bind(crate::intake::ENGINE)
         .fetch_one(&mut **tx)
         .await?;
-        let links: Vec<serde_json::Value> = v
-            .links
-            .iter()
-            .map(|l| serde_json::json!({ "kind": link_name(l.kind), "target": l.target.0 }))
-            .collect();
         let belief_id = Uuid::now_v7();
         sqlx::query(
             "insert into belief (tenant_id, belief_id, slot_key, version_key, kind, subject_id, predicate,
@@ -287,7 +300,7 @@ impl Memory {
         .bind(&stored.lifecycle)
         .bind(a.confidence)
         .bind(a.integrity.as_str())
-        .bind(serde_json::Value::Array(links))
+        .bind(&stored.links)
         .bind(derivation)
         .execute(&mut **tx)
         .await?;
@@ -329,6 +342,12 @@ fn to_stored(v: &BeliefVersion, a: &orbit_revision::Assessment) -> Stored {
         },
         basis: a.basis.as_str().to_string(),
         confidence: (a.confidence * 1000.0).round() as i32,
+        links: serde_json::Value::Array(
+            v.links
+                .iter()
+                .map(|l| serde_json::json!({ "kind": link_name(l.kind), "target": l.target.0 }))
+                .collect(),
+        ),
     }
 }
 

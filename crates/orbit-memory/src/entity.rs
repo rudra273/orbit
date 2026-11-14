@@ -118,7 +118,7 @@ pub async fn mentioned(
 
 /// Lower case words separated by single spaces; punctuation other than apostrophes and dots
 /// inside a word becomes a space, so "Heron's" still names Heron.
-fn words(text: &str) -> String {
+pub(crate) fn words(text: &str) -> String {
     let cleaned: String = text
         .chars()
         .map(|c| {

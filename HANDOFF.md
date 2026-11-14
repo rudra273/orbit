@@ -59,7 +59,7 @@ You are continuing work on **Orbit**, in this repository. Orbit is a persistent 
 - `orbit-cli`: the `orbit` binary (import, hook, project bind, export agents-md, import agents-md, grant create/list/revoke).
 - `evals/`: `evalkit`, `orbitbench`, `invariants`, `embed-bench`.
 
-Migrations live in `migrations/` (0001–0012; 0012 is grants: the `orbit_client` role, the mask policies, and the OAuth tables).
+Migrations live in `migrations/` (0001–0013; 0012 is grants: the `orbit_client` role, the mask policies, and the OAuth tables; 0013 is episodes and salience).
 
 ## MCP tools now
 Every MCP call runs under the caller's grant (OAuth access token or static token); the owner key is for REST only. See `docs/architecture/10-interop-mcp-apis.md` §6.1 and `11-security-privacy.md` §4.4.
@@ -83,7 +83,6 @@ All of the above passed at handoff (2026-11-13).
 - **Phase 0 (floor and yardstick):** built, with invariants INV-1 to INV-3 and the OrbitBench baselines. Still the owner's: the dogfood question set and daily use.
 - **Phase 1 (claims and beliefs):** built, including OAuth and grants v1. Not yet:
   - the minimal UI;
-  - segmentation and salience;
   - full Epistemic coverage (`observed` and `inferred` remain; `stated`, `reported`, and `assumed` are now tested);
   - a larger blind real-extraction trial (a small non-blind pilot and evaluation harness now exist).
 - **Phase 2 (association, consolidation, projects):** built:
@@ -218,3 +217,59 @@ OrbitBench 100k with oracle extraction unchanged (every suite 1.00, abstention 1
   unbound sources from that folder).
 - Not built: budgets, per-client disclosure view, step-up confirmation, memory-kind filters in
   grants, `tools/list` filtered by scope, a Codex capture hook.
+
+## Continuation: segmentation and salience (2026-11-14)
+
+Owner-approved design: boundaries from deterministic signals, with the connected AI reporting
+missed topic changes inside its extraction answer (no extra calls); a salience gate with promotion;
+episode summaries deferred to the abstraction pass; an outside check on DialSeg711. As built:
+`docs/architecture/06-memory-formation.md` §3.1 and §6, data model in `13` §3.
+
+**Where it lives:**
+- `orbit-formation` `segment` and `salience`: pure functions, no database, unit-tested.
+- `orbit-memory` `episode`: `Memory::segment_once` / `segment_pending` (follows the change feed),
+  `resegment`, `promote` (recalled turns → `Full`), `promote_project` (`Raw` → `Light`), and
+  `Formation` (settings; `Memory::with_formation` for ablations).
+- `orbit-memory` `queue`: a task is one episode; `next_task` segments first, then picks by tier,
+  salience, age; `complete_task(task, client, proposals, topic_changes)`.
+- `orbit-server` `indexing::episodes` runs the worker; `orbit-recall` promotes the episodes of raw
+  hits when no belief answered; `orbit_context` promotes the active project's raw episodes.
+- Migration 0013: episode columns, `turn_salience`, `episode_boundary`, with grant masks.
+
+**Rules to keep:**
+- A new read path over episodes needs nothing extra; a new table needs a `grant_mask` policy.
+- Anything that calls `next_task` in a loop without completing tasks gets one task per
+  conversation: only one lease per conversation is out at a time.
+- The extraction trial harness (`evals/orbitbench/src/extraction.rs`) deliberately runs ungated
+  with fixed cuts (`trial_memory`): it measures extraction, not what Orbit sends.
+- Salience weights and thresholds are hand-set in `orbit-formation` `salience`; `turn_salience`
+  keeps each turn's features so they can be fitted to labels later.
+
+**Verified:** `make check`; every workspace database test with `--ignored`, including four new
+episode tests (`crates/orbit-memory/tests/episodes.rs`), a late-claim regression test and a
+promotion-on-recall test; OrbitBench at 100k and 1M with oracle extraction (every suite 1.00,
+abstention 1.00, every fact turn reached, 66.5% of text sent at 1M); the ablations at 100k;
+DialSeg711 with words alone (F1 0.62, Pk 0.30). Only `orbitbench_*` databases were used. No paid
+calls. Numbers and caveats: `evals/orbitbench/README.md`.
+
+**Also changed, and why:**
+- `orbit-memory` `revise`: a belief version whose only change is its links is now rewritten. An
+  older claim extracted after a newer one used to leave the newer belief without its
+  `supersedes` link (Evolution answers lost the earlier version). Out-of-order extraction is now
+  normal, since the queue goes by salience.
+- OrbitBench filler answers are now about their question (per-topic sentences). Phase 0 baseline
+  tables in the README predate this.
+
+**Not verified / open:**
+- The embedding boundary signal with a real model (unit-tested; runs with the offline embedder).
+- Boundary and salience quality on real coding sessions; the weights are untuned on real data.
+- OrbitBench boundary recall is 0.46: half the topic changes inside a session are missed.
+- Spillover is off (no gain on OrbitBench, which cannot test its purpose).
+- **Phase 0 finding, fixed:** raw lexical search ranked poorly when filler shared words with the
+  question, because PostgreSQL full-text ranking has no rare-word weighting. `orbit-recall`
+  `search::lexical` now ranks matches by the summed rarity of the query words they contain
+  (capped counts, weights materialised once per query). At 1M: Semantic hit@5 0.21 → 0.46,
+  Rationale 0.00 → 1.00, same latency; regression test in `tests/raw_recall.rs`. The fused numbers
+  with real embeddings have not been rerun on the new filler or ranking (a paid run, well under $1).
+- Not built: episode summaries, general events and periods, a per-turn project-switch signal,
+  salience weights fitted to labels.

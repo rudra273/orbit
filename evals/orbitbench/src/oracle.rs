@@ -54,7 +54,7 @@ pub async fn extract(memory: &Memory, corpus: &Corpus, ids: &HashMap<String, Uui
             .collect();
         report.proposed += proposals.len();
         let result = memory
-            .complete_task(&task.task_id, "orbitbench-oracle", &proposals)
+            .complete_task(&task.task_id, "orbitbench-oracle", &proposals, &[])
             .await?;
         report.accepted += result.accepted;
         report

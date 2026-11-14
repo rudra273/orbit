@@ -477,7 +477,7 @@ impl OrbitMcp {
         let r = params.0;
         let client = client_name(&p, r.client).unwrap_or_else(|| "mcp-client".into());
         self.memory_for(&p)
-            .complete_task(&r.task_id, &client, &r.claims)
+            .complete_task(&r.task_id, &client, &r.claims, &r.topic_changes)
             .await
             .map(Json)
             .map_err(tool_error)

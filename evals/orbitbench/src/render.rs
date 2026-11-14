@@ -27,6 +27,10 @@ pub struct Turn {
     pub text: String,
     /// The fact this turn states, if any.
     pub fact: Option<usize>,
+    /// What the exchange this turn belongs to is about. A new episode should start where it
+    /// changes within a session (the gold boundaries for segmentation).
+    #[serde(default)]
+    pub topic: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -112,6 +116,7 @@ fn push(s: &mut Session, speaker: Speaker, text: String, fact: Option<usize>) {
         speaker,
         text,
         fact,
+        topic: String::new(),
     });
 }
 
@@ -133,7 +138,20 @@ fn previous(world: &World, fact: &Fact) -> Option<String> {
         .map(|f| f.value.clone())
 }
 
+/// Labels the turns added since `from` with their topic.
+fn label(s: &mut Session, from: usize, topic: &str) {
+    for turn in &mut s.turns[from..] {
+        turn.topic = topic.to_string();
+    }
+}
+
 fn fact_turns(rng: &mut Rng, world: &World, fact: &Fact, s: &mut Session) {
+    let from = s.turns.len();
+    state_fact(rng, world, fact, s);
+    label(s, from, &format!("fact:{}", fact.id));
+}
+
+fn state_fact(rng: &mut Rng, world: &World, fact: &Fact, s: &mut Session) {
     let (p, v) = (fact.subject.as_str(), fact.value.as_str());
     let old = previous(world, fact);
     let corrects = world
@@ -238,20 +256,145 @@ fn fact_turns(rng: &mut Rng, world: &World, fact: &Fact, s: &mut Session) {
     push(s, Speaker::Assistant, format!("{ack} {}", paragraph(rng, 2, 4)), None);
 }
 
-const TOPICS: &[(&str, &str)] = &[
-    ("retries", "How should I write a retry loop with exponential backoff?"),
-    ("locks", "What's the difference between a mutex and a read-write lock?"),
-    ("tests", "How do I make flaky integration tests deterministic?"),
-    ("logging", "What should go into structured logs for a web service?"),
-    ("migrations", "How do I run a schema migration without downtime?"),
-    ("caching", "When does a cache make an API slower instead of faster?"),
-    ("errors", "How should errors be reported to API clients?"),
-    ("reviews", "What makes a code review useful?"),
-    ("queues", "How do I choose a batch size for a background job queue?"),
-    ("timeouts", "How long should an HTTP client timeout be?"),
-    ("profiling", "How do I find out why a service uses so much memory?"),
-    ("readme", "What belongs in a project README?"),
+/// Filler topics: a user's question and sentences an answer to it would contain.
+const TOPICS: &[(&str, &str, &[&str])] = &[
+    (
+        "retries",
+        "How should I write a retry loop with exponential backoff?",
+        &[
+            "Double the backoff after each failed retry and cap it at a sensible maximum.",
+            "Add random jitter to every backoff so retrying clients do not line up.",
+            "Only retry errors that are transient; a retry of a validation error never succeeds.",
+            "Give the retry loop a total budget, not just a maximum number of attempts.",
+            "A retried request must be idempotent, or the retry loop will duplicate work.",
+        ],
+    ),
+    (
+        "locks",
+        "What's the difference between a mutex and a read-write lock?",
+        &[
+            "A mutex lets one thread in at a time, whether it reads or writes.",
+            "A read-write lock admits many readers together but only one writer.",
+            "Under heavy writing a read-write lock is slower than a plain mutex.",
+            "Hold a lock for as short a time as possible and never across a network call.",
+            "Writers can starve behind a steady stream of readers unless the lock is fair.",
+        ],
+    ),
+    (
+        "tests",
+        "How do I make flaky integration tests deterministic?",
+        &[
+            "Give each integration test its own database schema so tests cannot see each other.",
+            "Inject the clock into the code under test instead of reading the system time.",
+            "Seed every random generator in a test and print the seed when the test fails.",
+            "Wait for a condition in a test, never for a fixed sleep.",
+            "A flaky test that is retried until it passes hides a real race.",
+        ],
+    ),
+    (
+        "logging",
+        "What should go into structured logs for a web service?",
+        &[
+            "Write each log line as one JSON object with a timestamp, a level and a message.",
+            "Put the request identifier and the user identifier into every structured log line.",
+            "Log the duration and the status of each request once, when it finishes.",
+            "Keep secrets and personal data out of logs, even at debug level.",
+            "Choose log field names once and use the same names in every service.",
+        ],
+    ),
+    (
+        "migrations",
+        "How do I run a schema migration without downtime?",
+        &[
+            "Add the new column as nullable first, so the migration takes no long lock.",
+            "Backfill the new column in small batches while the old code keeps running.",
+            "Deploy code that writes both the old and the new schema before switching reads.",
+            "Drop the old column only in a later migration, once nothing reads it.",
+            "Create indexes concurrently during a migration, so writes are not blocked.",
+        ],
+    ),
+    (
+        "caching",
+        "When does a cache make an API slower instead of faster?",
+        &[
+            "A cache with a low hit rate adds a lookup to every request and saves almost none.",
+            "When cached entries expire together, the stampede that follows is slower than no cache.",
+            "Serialising large values into a cache can cost more than recomputing them.",
+            "A remote cache adds a network round trip that a fast query never needed.",
+            "Measure the cache hit rate before trusting that the cache helps.",
+        ],
+    ),
+    (
+        "errors",
+        "How should errors be reported to API clients?",
+        &[
+            "Return a stable machine-readable error code alongside the human-readable message.",
+            "Use the HTTP status for the class of error and the body for the detail.",
+            "Never put a stack trace or an internal identifier into an error response.",
+            "Tell the API client whether repeating the request could succeed.",
+            "Validation errors should name the field that was wrong and why.",
+        ],
+    ),
+    (
+        "reviews",
+        "What makes a code review useful?",
+        &[
+            "A useful code review asks about the design first and the formatting last.",
+            "Review comments should say why something matters, not only what to change.",
+            "A reviewer who runs the change finds problems that reading alone misses.",
+            "Agree in the review which comments block the merge and which are suggestions.",
+            "Reviewing within a day keeps the author's context fresh.",
+        ],
+    ),
+    (
+        "queues",
+        "How do I choose a batch size for a background job queue?",
+        &[
+            "Start with a batch size that finishes well inside the job's visibility timeout.",
+            "Larger batches raise throughput until one failed job makes the whole batch repeat.",
+            "Tune the batch size against the downstream system's write limits, not the queue's.",
+            "Watch queue depth and job age; a growing backlog means the workers are too slow.",
+            "Let a worker acknowledge each job in a batch separately when jobs can fail alone.",
+        ],
+    ),
+    (
+        "timeouts",
+        "How long should an HTTP client timeout be?",
+        &[
+            "Set the HTTP client timeout a little above the slowest response you consider healthy.",
+            "Use separate connect and read timeouts; connecting should fail much sooner.",
+            "A timeout longer than the caller's own deadline only wastes the connection.",
+            "Pass the remaining deadline downstream so every hop shares one timeout budget.",
+            "Derive the timeout from measured p99 latency, then revisit it when latency changes.",
+        ],
+    ),
+    (
+        "profiling",
+        "How do I find out why a service uses so much memory?",
+        &[
+            "Take a heap profile under real load before guessing where the memory went.",
+            "Compare two heap snapshots taken minutes apart to see what keeps growing.",
+            "Unbounded in-memory maps and caches are the usual cause of memory growth.",
+            "Check whether the memory is live objects or fragmentation the allocator holds on to.",
+            "Limit the service's memory in staging, so a leak shows up as a crash there first.",
+        ],
+    ),
+    (
+        "readme",
+        "What belongs in a project README?",
+        &[
+            "A README should open with what the project does and who it is for.",
+            "Show how to install and run the project in the first screen of the README.",
+            "Include one complete example in the README that a newcomer can copy.",
+            "Link from the README to deeper documentation instead of repeating it.",
+            "State the project's status and how to report a problem.",
+        ],
+    ),
 ];
+
+/// How many times a topic's own sentences are counted against the general ones when an answer is
+/// drawn: most of an answer is about its question.
+const ON_TOPIC: usize = 8;
 
 const SENTENCES: &[&str] = &[
     "Start with the simplest version that could work and measure it before adding anything.",
@@ -287,9 +430,11 @@ fn paragraph(rng: &mut Rng, lo: u32, hi: u32) -> String {
         .join(" ")
 }
 
-/// A user question on an unrelated topic and a long answer; sometimes it names a project, as a distractor.
+/// A user question on an unrelated topic and a long answer, mostly about that question; sometimes
+/// it names a project, as a distractor.
 fn filler_exchange(rng: &mut Rng, world: &World, s: &mut Session) {
-    let (_, question) = *rng.pick(TOPICS);
+    let from = s.turns.len();
+    let (topic, question, about) = *rng.pick(TOPICS);
     let question = if rng.chance(0.3) {
         format!("{question} This is for {}.", rng.pick(&world.projects))
     } else {
@@ -297,10 +442,22 @@ fn filler_exchange(rng: &mut Rng, world: &World, s: &mut Session) {
     };
     push(s, Speaker::User, question, None);
     let answer = (0..rng.range(1, 3))
-        .map(|_| paragraph(rng, 4, 9))
+        .map(|_| {
+            (0..rng.range(4, 9))
+                .map(|_| {
+                    let i = rng.below(ON_TOPIC * about.len() + SENTENCES.len());
+                    about
+                        .get(i / ON_TOPIC)
+                        .copied()
+                        .unwrap_or_else(|| SENTENCES[i % SENTENCES.len()])
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .collect::<Vec<_>>()
         .join("\n\n");
     push(s, Speaker::Assistant, answer, None);
+    label(s, from, topic);
 }
 
 #[cfg(test)]

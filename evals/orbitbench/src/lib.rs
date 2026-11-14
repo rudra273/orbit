@@ -6,10 +6,12 @@
 //! - [`questions`]: suites of questions with exact answers, support and stale facts.
 //! - [`load`]: the corpus into a fresh brain; [`oracle`]: gold claims through the extraction
 //!   queue; [`score`]: Orbit's recall against the answers.
+//! - [`formation`]: segmentation and salience against the corpus's topics and facts.
 
 pub mod database;
 pub mod epistemic;
 pub mod extraction;
+pub mod formation;
 pub mod load;
 pub mod oracle;
 pub mod questions;

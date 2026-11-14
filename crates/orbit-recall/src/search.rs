@@ -31,6 +31,8 @@ const DENSE_CHUNKS: i64 = 200;
 /// Chunks the 1-bit scan passes on to be re-ranked with full vectors.
 const BINARY_CANDIDATES: i64 = 1_000;
 const RRF_K: f64 = 60.0;
+/// Rows counted when judging how rare a word is; a word in more turns than this is common.
+const RARITY_CAP: i64 = 200_000;
 /// Connected items returned beside the matches.
 const RELATED: usize = 5;
 const LEXICAL_WEIGHT: f64 = 0.1;
@@ -185,6 +187,14 @@ impl Recall {
         };
         let served: Vec<String> = slot.beliefs.iter().chain(&slot.path).map(|b| b.id.clone()).collect();
         self.memory.disclosed(&served).await?;
+        // Raw turns answered where no belief could: their episodes have earned extraction.
+        if status == Verdict::Partial {
+            let recalled: Vec<Uuid> = hits
+                .iter()
+                .filter_map(|h| h.evidence_id.strip_prefix("ev_").and_then(|s| Uuid::parse_str(s).ok()))
+                .collect();
+            self.memory.promote(&recalled).await?;
+        }
         let intent = orbit_graph::intent_in(&request.query);
         let related = self
             .related(&request.query, &slot, &hits, intent, request.as_of)
@@ -279,21 +289,36 @@ impl Recall {
     /// Evidence ids ranked by full-text match. Any query word may match; rarer and denser matches rank higher.
     async fn lexical(&self, request: &SearchRequest) -> Result<Vec<Uuid>, RecallError> {
         let mut tx = self.begin().await?;
+        // A turn matches when it has any of the query's words. Matches are ranked by the summed
+        // rarity of the words they share with the query (the inverse-document-frequency part of
+        // BM25), so the one turn naming a project outranks many turns repeating a common word;
+        // cover density, then recency, break ties. Counts stop at `RARITY_CAP`: beyond it a word
+        // is simply common. The word weights are materialised: computed once, not per match.
         let ids = sqlx::query_scalar(
-            "with q as (select nullif(replace(plainto_tsquery('english', $2)::text, '&', '|'), '')::tsquery as q)
+            "with q as (select nullif(replace(plainto_tsquery('english', $2)::text, '&', '|'), '')::tsquery as q),
+                  n as materialized (select count(*)::float8 as n from
+                          (select 1 from evidence_search where tenant_id = $1 limit $5) s),
+                  w as materialized (select t.q, ln(1 + (n.n - d.df + 0.5) / (d.df + 0.5)) as rarity
+                        from n, unnest(tsvector_to_array(to_tsvector('english', $2))) as l(lexeme),
+                             lateral (select quote_literal(l.lexeme)::tsquery as q) t,
+                             lateral (select count(*)::float8 as df from
+                                        (select 1 from evidence_search s
+                                          where s.tenant_id = $1 and s.tsv @@ t.q limit $5) c) d)
              select e.evidence_id
              from q, evidence_search x
-             join evidence e using (tenant_id, evidence_id)
+             join evidence e using (tenant_id, evidence_id),
+             lateral (select coalesce(sum(w.rarity), 0) as score from w where x.tsv @@ w.q) r
              where x.tenant_id = $1 and q.q is not null and x.tsv @@ q.q and e.erased_at is null and e.content is not null
                and ($4 or (e.author_role in ('user', 'assistant') and coalesce(e.author_ref, '') not like 'tool_use:%'
                            and coalesce(e.author_ref, '') <> 'command_execution'))
-             order by ts_rank_cd(x.tsv, q.q) desc, e.occurred_at desc
+             order by r.score desc, ts_rank_cd(x.tsv, q.q) desc, e.occurred_at desc
              limit $3",
         )
         .bind(self.tenant_id)
         .bind(&request.query)
         .bind(CANDIDATES)
         .bind(request.include_tool_activity)
+        .bind(RARITY_CAP)
         .fetch_all(&mut *tx)
         .await?;
         Ok(ids)

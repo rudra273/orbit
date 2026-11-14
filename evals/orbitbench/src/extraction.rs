@@ -98,7 +98,7 @@ pub async fn prepare(url: &str, seed: u64, sessions: usize, out: &Path) -> anyho
         .flat_map(|s| &s.turns)
         .filter_map(|t| t.fact.map(|f| (format!("ev_{}", ids[&t.key].simple()), f)))
         .collect();
-    let memory = Memory::new(pool, tenant);
+    let memory = trial_memory(pool, tenant);
     let client = "orbitbench-connected-ai";
     let mut tasks = Vec::new();
     let mut gold = Vec::new();
@@ -138,6 +138,18 @@ pub async fn prepare(url: &str, seed: u64, sessions: usize, out: &Path) -> anyho
     Ok(())
 }
 
+/// A trial measures extraction, not what Orbit chooses to send: every conversation is handed out
+/// whole, with no salience gate and no topic cuts, in both arms.
+fn trial_memory(pool: sqlx::PgPool, tenant: Uuid) -> Memory {
+    Memory::new(pool, tenant).with_formation(
+        orbit_memory::Formation {
+            gate: false,
+            ..Default::default()
+        }
+        .fixed_cuts(),
+    )
+}
+
 fn sample_corpus(seed: u64, sessions: usize) -> anyhow::Result<Corpus> {
     let mut corpus = Corpus::generate(seed, 100_000);
     // Epistemic assumed-subject cases intentionally contain an ungrounded oracle association;
@@ -170,7 +182,7 @@ async fn compare_recall(
 
     let oracle_tenant = Uuid::now_v7();
     let ids = load::load(&orbit_ledger::Ledger::new(pool.clone(), oracle_tenant), &corpus).await?;
-    let oracle_report = oracle::extract(&Memory::new(pool.clone(), oracle_tenant), &corpus, &ids).await?;
+    let oracle_report = oracle::extract(&trial_memory(pool.clone(), oracle_tenant), &corpus, &ids).await?;
     ensure!(
         oracle_report.rejected.is_empty(),
         "oracle claims rejected: {:?}",
@@ -272,7 +284,7 @@ pub async fn evaluate(url: &str, manifest: &Path, responses: &Path, out: &Path) 
             );
         }
     }
-    let memory = Memory::new(pool.clone(), manifest.tenant);
+    let memory = trial_memory(pool.clone(), manifest.tenant);
     // Reserve a writable report before consuming tasks, then checkpoint every outcome.
     let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(out)?;
     let mut report = Report {
@@ -297,7 +309,7 @@ pub async fn evaluate(url: &str, manifest: &Path, responses: &Path, out: &Path) 
             .expect("validated");
         let correct = matches(&response.claims, &gold.claims);
         let result = memory
-            .complete_task(&gold.task_id, &manifest.client, &response.claims)
+            .complete_task(&gold.task_id, &manifest.client, &response.claims, &[])
             .await?;
         let accepted: Vec<_> = response
             .claims

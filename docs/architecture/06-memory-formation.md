@@ -58,6 +58,24 @@ Two properties follow from the order. **A write is durable and lexically searcha
 
 Episodes end where the *topic or goal* changes, mirroring how people segment experience at moments of prediction error. Signals, cheapest first: an explicit switch of project or client; a time gap; a drop in embedding similarity between a turn and the running episode centroid; and, only when those disagree, a small-model boundary check. Fixed-size chunking is used only for long documents, and even there along structural boundaries.
 
+### 3.1 As built (2026-11-14)
+
+Orbit holds no model, so the last signal is not a small-model check: the connected AI doing extraction may report it.
+
+| Signal | Rule | Default |
+|---|---|---|
+| Time gap | A silence longer than this starts an episode | 30 minutes |
+| Topic shift | Before a user turn, the words of the last few turns and of the next few overlap too little (cosine of word counts). Where every compared turn has a stored embedding, the embeddings are compared instead | 4 turns before, 2 after; word threshold 0.08, embedding threshold 0.45 |
+| Length | An episode this long is cut at the next user turn | 24 turns |
+| Reported | A connected AI lists turns that start a new topic in `topic_changes` when it submits a task. Orbit accepts a turn of that task and splits the episode there | – |
+
+- **Only the user changes the topic:** an automatic topic boundary falls only before a user turn.
+- **Order of arrival does not matter:** a decision at a gap reads only the current episode before it and a fixed number of turns after it, and a gap too near the end stays open until more turns arrive. Segmenting turn by turn gives the same episodes as segmenting the finished conversation (tested).
+- **Reported boundaries are pure splits:** they are stored apart from episodes, never change an automatic decision, and are applied again whenever a conversation is segmented.
+- **A project switch inside a conversation** is not a signal yet: evidence does not record the working folder per turn, only per conversation.
+
+Code: `orbit-formation` `segment` (pure), `orbit-memory` `episode` (the worker). Measured quality is in [OrbitBench](../../evals/orbitbench/README.md#segmentation-and-salience-seed-1-2026-11-14).
+
 ## 4. Anchor-verified extraction
 
 The extractor is never trusted on three things it is bad at — copying strings, attributing speakers, and telling what was said from what it implies. Each is checked mechanically.
@@ -179,6 +197,20 @@ $$ s = \sigma\Big(b + \sum_f w_f x_f\Big) $$
 | T2 full | + verified claims | |
 
 A T0 or T1 episode is promoted when it is retrieved and used, or when its project becomes active. So the cost of deep extraction is paid only for memories that turn out to matter, and a salience misjudgement costs latency, never information. Weights start hand-set and are then fitted to labels of what should have been remembered.
+
+### As built (2026-11-14)
+
+- **Features**, all read without a model:
+  - from the words: explicit intent, decision and correction phrases (counted for the user only), a statement as opposed to a question, first person, a name, length;
+  - from memory: the channel (user or assistant), exact literals, a catalogued predicate's cue next to something it could be about, a known entity, and a believed value the turn does not repeat.
+- **Not built:** the speech act (it needs a model), relevance to working memory, repetition, and weights fitted to labels. The weights are hand-set.
+- **An episode's salience** is its best turn's. Tiers: `Full` at 0.6 and above, `Light` from 0.3, otherwise `Raw`.
+- **What the tiers do** differs from the table above, because extraction costs a connected AI's tokens, not Orbit's:
+  - `Full` is extracted first, most salient first;
+  - `Light` is extracted after everything `Full`;
+  - `Raw` is not handed out. It becomes `Full` when recall returns one of its turns and no belief answered, and `Light` when its project comes up in `orbit_context`.
+- **Episode summaries** (the "light" processing in the table) are left to the abstraction pass.
+- **Spillover** is implemented between neighbouring episodes of a conversation and is **off**: on OrbitBench it sent more text and reached no more facts. That corpus states every fact in one turn, so it cannot show the gain spillover is meant to have; the question stays open.
 
 ### What happens to typical utterances
 

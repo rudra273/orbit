@@ -133,3 +133,37 @@ async fn returns_exact_strings_byte_for_byte_with_who_typed_them(pool: PgPool) {
             .any(|m| m.exact == suggested && m.role == "suggested_by_assistant")
     );
 }
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn a_rare_word_outranks_a_common_one_repeated(pool: PgPool) {
+    // Many turns repeat "database"; one names the project. The question has both words.
+    let mut turns: Vec<(AuthorRole, String)> = (0..30)
+        .map(|i| {
+            (
+                AuthorRole::Assistant,
+                format!("Give each test its own database schema; a shared database makes database tests flaky ({i})."),
+            )
+        })
+        .collect();
+    turns.insert(
+        17,
+        (AuthorRole::User, "Quokka keeps its records in CockroachDB.".into()),
+    );
+    let turns: Vec<(AuthorRole, &str)> = turns.iter().map(|(a, t)| (*a, t.as_str())).collect();
+    let recall = brain(&pool, &turns).await;
+    let result = recall
+        .search(&SearchRequest {
+            query: "Which database does Quokka use?".into(),
+            limit: 5,
+            include_tool_activity: false,
+            as_of: None,
+        })
+        .await
+        .unwrap();
+    assert!(
+        result.hits[0].text.contains("Quokka"),
+        "the turn naming the project comes first, not the ones repeating a common word: {}",
+        result.hits[0].text
+    );
+}

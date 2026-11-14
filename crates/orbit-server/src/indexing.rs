@@ -33,6 +33,20 @@ pub async fn settle(memory: orbit_memory::Memory) {
     }
 }
 
+/// Segmentation and salience: new turns are assigned to episodes, and episodes to tiers.
+pub async fn episodes(memory: orbit_memory::Memory) {
+    loop {
+        match memory.segment_once().await {
+            Ok(n) if n > 0 => tracing::debug!(conversations = n, "episodes advanced"),
+            Ok(_) => tokio::time::sleep(Duration::from_secs(2)).await,
+            Err(error) => {
+                tracing::error!(%error, "segmentation failed; retrying");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
+    }
+}
+
 /// Embedding. A failing provider only delays the dense channel; it backs off up to five minutes.
 pub async fn dense(indexer: DenseIndexer) {
     let mut backoff = Duration::from_secs(10);

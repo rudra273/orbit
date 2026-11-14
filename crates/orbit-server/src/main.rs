@@ -25,6 +25,10 @@ async fn main() -> anyhow::Result<()> {
         pool.clone(),
         config.tenant_id,
     )));
+    tokio::spawn(indexing::episodes(orbit_memory::Memory::new(
+        pool.clone(),
+        config.tenant_id,
+    )));
 
     let embedder: Option<Arc<dyn Embedder>> = match &config.embedding {
         Some(embedding) => {

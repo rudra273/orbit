@@ -45,11 +45,11 @@ Deterministic properties, run in CI on synthetic corpora. A failure blocks relea
 | Claim extraction | Precision, recall, F1; speech-act accuracy; rejection reasons | Human-annotated episodes |
 | Anchoring | Share of claims with valid anchors (should be 100% by construction); entailment precision | Annotated |
 | Literal detection | Recall by kind | Synthetic and annotated |
-| Segmentation | Boundary F1, WindowDiff | Annotated |
+| Segmentation | Boundary F1, WindowDiff, Pk | OrbitBench topic labels; DialSeg711 (`orbitbench segment-eval`). Annotated real sessions: not yet |
 | Entity resolution | B³ / CEAF F1; false-merge rate | Simulator |
 | Relation judgement (same / refines / contradicts) | Accuracy; confusion matrix | Simulator + annotated |
 | Revision | Outcome accuracy by case: scope, change, correction, noise | Simulator |
-| Salience | nDCG against "should have been remembered" labels | Annotated |
+| Salience | Share of fact-stating turns reached, against share of text sent to extraction (OrbitBench). nDCG against "should have been remembered" labels: not yet | Simulator; annotated later |
 | Confidence | Expected calibration error, Brier score | Outcomes |
 | Sensitivity and instruction-likeness classifiers | AUROC; false-negative rate | Labelled |
 

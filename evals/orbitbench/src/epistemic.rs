@@ -52,6 +52,7 @@ pub fn extend(corpus: &mut Corpus) {
                     speaker,
                     text,
                     fact: Some(fact),
+                    topic: format!("fact:{fact}"),
                 }],
             });
             corpus.questions.push(Question {

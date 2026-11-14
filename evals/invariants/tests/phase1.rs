@@ -197,3 +197,60 @@ async fn inv9_ingestion_order_does_not_change_beliefs(pool: PgPool) {
     assert!(a.len() > 50);
     assert_eq!(a, b);
 }
+
+/// Segmentation and salience against the rest of the system: a raw-tier turn that recall
+/// returns is promoted, and stored embeddings are readable as a boundary signal.
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn a_recalled_raw_turn_earns_extraction(pool: PgPool) {
+    use orbit_embed::{Embedder, Space, testing::WordHash};
+    use orbit_index::{DenseIndexer, RawIndexer};
+    use orbit_recall::{Recall, SearchRequest};
+    use std::sync::Arc;
+
+    let corpus = Corpus::generate(11, 20_000);
+    orbitbench::load::load(&Ledger::new(pool.clone(), A), &corpus)
+        .await
+        .unwrap();
+    let raw = RawIndexer::new(pool.clone(), A);
+    while raw.run_once(1_000).await.unwrap() > 0 {}
+    let embedder: Arc<dyn Embedder> = Arc::new(WordHash);
+    let dense = DenseIndexer::new(pool.clone(), A, Space::hosted("test/word-hash", 64), embedder.clone());
+    dense.register().await.unwrap();
+    while dense.run_once(500).await.unwrap() > 0 {}
+
+    // Episodes form with embeddings in place (the vectors are read back as a boundary signal).
+    let memory = Memory::new(pool.clone(), A);
+    memory.segment_pending().await.unwrap();
+    let promoted = |pool: PgPool| async move {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("select set_config('orbit.tenant_id', $1, true)")
+            .bind(A.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let n: i64 = sqlx::query_scalar("select count(*) from episode where promoted_at is not null and tier = 2")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        n
+    };
+    assert_eq!(promoted(pool.clone()).await, 0);
+
+    // A question no belief answers, whose words are in a filler exchange.
+    let recall = Recall::new(pool.clone(), A, Some(embedder));
+    let result = recall
+        .search(&SearchRequest {
+            query: "exponential backoff jitter retry loop".into(),
+            limit: 5,
+            include_tool_activity: false,
+            as_of: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(result.status, orbit_recall::Verdict::Partial);
+    assert!(
+        promoted(pool.clone()).await > 0,
+        "the episodes of recalled turns were promoted"
+    );
+}

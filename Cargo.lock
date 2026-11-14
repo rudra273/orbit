@@ -2130,6 +2130,7 @@ dependencies = [
  "evalkit",
  "orbit-core",
  "orbit-embed",
+ "orbit-formation",
  "orbit-index",
  "orbit-ledger",
  "orbit-memory",

@@ -4,7 +4,8 @@
 //! - [`intake`]: proposals from a connected AI become verified claims with byte anchors.
 //! - [`revise`]: a slot's claims are replayed into versioned beliefs, stored bitemporally.
 //! - [`query`]: beliefs by subject and predicate — now, as of a time, or first — with quotes.
-//! - [`queue`]: unprocessed conversation handed to connected AIs for extraction.
+//! - [`episode`]: conversations cut into episodes, each with a salience and a processing tier.
+//! - [`queue`]: unprocessed episodes handed to connected AIs for extraction.
 //! - [`write`]: notes and corrections written by AI clients on the user's behalf.
 //! - [`project`]: project bindings, the living brief, and what changed since a time.
 //! - [`checkpoint`]: working memory — where work stands, for the next agent.
@@ -24,6 +25,7 @@ pub mod compartment;
 pub mod consolidate;
 pub mod echo;
 pub mod entity;
+pub mod episode;
 pub mod intake;
 pub mod intention;
 pub mod project;
@@ -37,6 +39,7 @@ pub mod write;
 pub use checkpoint::{Checkpoint, CheckpointRequest};
 pub use consolidate::{ConsolidationTask, Judgment, JudgmentOutcome};
 pub use entity::EntityRef;
+pub use episode::Formation;
 pub use intention::{IntendRequest, IntentionItem, IntentionStatus};
 pub use project::{Brief, BriefLine, BriefSection, ProjectHints};
 pub use proposal::{Act, ClaimOutcome, ClaimProposal, Object, QuoteRef, Speaker};
@@ -63,6 +66,8 @@ pub struct Memory {
     tenant_id: Uuid,
     /// Whose view reads take: the owner's, or a client's grant.
     access: Access,
+    /// How conversations become episodes and tiers.
+    formation: Formation,
 }
 
 impl Memory {
@@ -72,6 +77,15 @@ impl Memory {
             pool,
             tenant_id,
             access: Access::Owner,
+            formation: Formation::default(),
+        }
+    }
+
+    /// The same brain with different segmentation and salience settings (for measuring them).
+    pub fn with_formation(&self, formation: Formation) -> Self {
+        Self {
+            formation,
+            ..self.clone()
         }
     }
 

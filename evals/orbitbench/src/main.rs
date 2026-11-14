@@ -60,6 +60,20 @@ enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Score Orbit's segmenter on an annotated dialogue set (SuperDialseg JSON, such as DialSeg711).
+    SegmentEval {
+        #[arg(long)]
+        file: PathBuf,
+        /// Override the word-overlap threshold below which the topic has shifted.
+        #[arg(long)]
+        lexical: Option<f32>,
+        #[arg(long)]
+        before: Option<usize>,
+        #[arg(long)]
+        after: Option<usize>,
+        #[arg(long)]
+        min_len: Option<usize>,
+    },
     /// Submit saved AI proposals through the queue and compare with gold claims.
     ExtractEvaluate {
         #[arg(long, env = "ORBITBENCH_DATABASE_URL")]
@@ -95,6 +109,24 @@ struct RunArgs {
     /// Ablation: recall without spreading activation.
     #[arg(long)]
     no_spread: bool,
+    /// How conversations become episodes and tiers.
+    #[arg(long, value_enum, default_value_t = Forming::Default)]
+    formation: Forming,
+    /// Spillover between neighbouring episodes (0 is off).
+    #[arg(long, default_value_t = 0.0)]
+    spillover: f32,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Forming {
+    /// Topic and time boundaries, with the salience gate.
+    Default,
+    /// Ablation: a cut every 24 turns, as before episodes; the gate stays.
+    FixedCuts,
+    /// Ablation: every episode is extracted (no gate).
+    NoGate,
+    /// Both ablations: what extraction did before segmentation and salience.
+    Neither,
 }
 
 #[tokio::main]
@@ -113,6 +145,35 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Run(args) => run(args).await,
+        Command::SegmentEval {
+            file,
+            lexical,
+            before,
+            after,
+            min_len,
+        } => {
+            let d = orbit_formation::segment::Params::default();
+            let params = orbit_formation::segment::Params {
+                lexical: lexical.unwrap_or(d.lexical),
+                before: before.unwrap_or(d.before),
+                after: after.unwrap_or(d.after),
+                min_len: min_len.unwrap_or(d.min_len),
+                ..d
+            };
+            let s = orbitbench::formation::score_dialogues(&std::fs::read(&file)?, &params)?;
+            println!(
+                "{} dialogues · {} gold boundaries, {} predicted · precision {:.3} · recall {:.3} · F1 {:.3} · Pk {:.3} · WindowDiff {:.3}",
+                s.dialogues,
+                s.gold_boundaries,
+                s.predicted_boundaries,
+                s.precision,
+                s.recall,
+                s.f1,
+                s.pk,
+                s.window_diff
+            );
+            Ok(())
+        }
         Command::ExtractPrepare {
             database_url,
             seed,
@@ -139,7 +200,21 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         providers,
         extract,
         no_spread,
+        formation,
+        spillover,
     } = args;
+    let formation = {
+        let f = orbit_memory::Formation {
+            spillover,
+            ..Default::default()
+        };
+        match formation {
+            Forming::Default => f,
+            Forming::FixedCuts => f.fixed_cuts(),
+            Forming::NoGate => orbit_memory::Formation { gate: false, ..f },
+            Forming::Neither => orbit_memory::Formation { gate: false, ..f }.fixed_cuts(),
+        }
+    };
     let model = model.as_str();
     let pool = orbitbench::database::fresh_database(&database_url).await?;
     MIGRATOR.run(&pool).await?;
@@ -192,10 +267,18 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         println!("embedded {chunks} chunks in {:.1}s", t.elapsed().as_secs_f64());
     }
 
+    let memory = orbit_memory::Memory::new(pool.clone(), tenant).with_formation(formation);
+    let t = Instant::now();
+    memory.segment_pending().await?;
+    let formed = orbitbench::formation::report(&pool, tenant, &corpus, &ids).await?;
+    println!("segmented in {:.1}s\n{}", t.elapsed().as_secs_f64(), formed.table());
+    for text in &formed.missed {
+        println!("  fact left raw: {text}");
+    }
+
     if let Extract::Oracle = extract {
         let t = Instant::now();
-        let report =
-            orbitbench::oracle::extract(&orbit_memory::Memory::new(pool.clone(), tenant), &corpus, &ids).await?;
+        let report = orbitbench::oracle::extract(&memory, &corpus, &ids).await?;
         println!(
             "oracle extraction: {} tasks, {} claims proposed, {} accepted, {} rejected in {:.1}s",
             report.tasks,

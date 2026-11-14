@@ -112,7 +112,7 @@ async fn extract(
         let proposals = propose(&task);
         all.extend(
             memory
-                .complete_task(&task.task_id, "test-client", &proposals)
+                .complete_task(&task.task_id, "test-client", &proposals, &[])
                 .await
                 .unwrap()
                 .outcomes,
@@ -875,5 +875,68 @@ async fn intentions_come_up_when_their_trigger_does(pool: PgPool) {
         on_quill
             .iter()
             .any(|i| i.what == "write the migration guide for Quill" && i.reason.as_deref() == Some("project"))
+    );
+}
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn an_older_claim_arriving_late_still_links_the_versions(pool: PgPool) {
+    let a = say(
+        &pool,
+        "old",
+        "codex",
+        day(0),
+        &[(AuthorRole::User, "Let's keep Quill's data in SQLite.")],
+    )
+    .await;
+    let b = say(
+        &pool,
+        "new",
+        "chatgpt",
+        day(30),
+        &[(AuthorRole::User, "We've moved Quill off SQLite and onto MongoDB.")],
+    )
+    .await;
+    let id = |ev: &str| Uuid::parse_str(ev.strip_prefix("ev_").unwrap()).unwrap();
+    let memory = Memory::new(pool.clone(), TENANT);
+    // The newer statement is extracted first, as happens when it is the more salient one.
+    for (ev, value, quote) in [
+        (&b[0], "MongoDB", "onto MongoDB"),
+        (&a[0], "SQLite", "keep Quill's data in SQLite"),
+    ] {
+        let outcomes = memory
+            .submit(
+                "test-client",
+                &[id(ev)],
+                &[claim(
+                    Speaker::User,
+                    Act::Decide,
+                    project("Quill"),
+                    "database",
+                    tech(value),
+                    (ev, quote),
+                )],
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcomes[0].status, "accepted", "{outcomes:?}");
+    }
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("select set_config('orbit.tenant_id', $1, true)")
+        .bind(TENANT.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let links: Vec<String> = sqlx::query_scalar(
+        "select l->>'kind' from belief b, jsonb_array_elements(b.links) l
+         where b.predicate = 'database' and b.lifecycle = 'current' and upper_inf(b.believed)",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        links,
+        ["supersedes"],
+        "the current version points at the one it replaced"
     );
 }

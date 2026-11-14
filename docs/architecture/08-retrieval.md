@@ -86,6 +86,8 @@ The current context is itself a cue. What the user is working on right now (work
 | **Temporal** | Interval index over episodes and validity | "Last September"; first / last / original | < 5 ms |
 | **Working memory** | The workspace | What is active now | < 1 ms |
 
+**Lexical, as built (2026-11-14).** PostgreSQL full-text search over evidence, where any query word may match. Matches are ranked by the summed rarity of the query words they contain (BM25's inverse document frequency, with document counts capped at 200,000), then by cover density, then recency. Term frequency and length normalisation, the rest of BM25, are not applied, and claim statements and summaries are not indexed yet.
+
 The slot channel is the one most systems lack and the reason indirect questions work: "that database technology I wanted for Orbit" becomes *beliefs in scope Orbit, of kind stack / decision / preference, whose object is a technology in category database* — a structured lookup, not a hope that an embedding lands near the right sentence.
 
 **Fusion.** Weighted reciprocal-rank fusion with per-intent channel weights to start with: it needs no score calibration and is hard to break. A learned, calibrated combiner replaces it once there are logged outcomes to train on.

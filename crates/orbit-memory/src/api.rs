@@ -32,6 +32,9 @@ pub struct ExtractSubmitRequest {
     pub task_id: String,
     /// The claims found; an empty list marks the turns processed with nothing to keep.
     pub claims: Vec<ClaimProposal>,
+    /// Turns of the task (`ev_…`) where the conversation moved to a different topic, if any.
+    #[serde(default)]
+    pub topic_changes: Vec<String>,
     #[serde(default)]
     pub client: Option<String>,
 }
@@ -162,6 +165,10 @@ pub async fn context(memory: &Memory, request: &ContextRequest) -> Result<Contex
             .iter()
             .find(|m| m.kind == "project")
             .map(|m| (m.entity_id, m.name.clone()));
+    }
+    if let Some((id, _)) = &project {
+        // Work is starting on this project: its unprocessed conversations are worth extracting.
+        memory.promote_project(*id).await?;
     }
     let project = match project {
         Some((id, name)) => Some(ProjectContext {

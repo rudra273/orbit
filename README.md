@@ -20,13 +20,13 @@ The design is in [docs/](docs/README.md).
 | `crates/orbit-import` | Parsers for agent transcripts on disk: Claude Code and Codex |
 | `crates/orbit-embed` | Embedding spaces and providers (OpenRouter); the only crate that knows a model's name |
 | `crates/orbit-index` | Raw indexing of new evidence: full-text vectors, literals (commands, paths, URLs, versions, code) and embeddings |
-| `crates/orbit-memory` | Claims and beliefs: the extraction queue for connected AIs, verified intake, bitemporal revision, belief lookup, remember and correct |
+| `crates/orbit-memory` | Claims and beliefs: episodes and salience tiers, the extraction queue for connected AIs, verified intake, bitemporal revision, belief lookup, remember and correct |
 | `crates/orbit-graph` | The per-brain graph, projected from PostgreSQL into memory, and Typed Spreading Activation over it |
 | `crates/orbit-recall` | Recall: the slot channel over beliefs with the grounding gate; search by meaning and by words over raw evidence; byte-exact literal lookup |
 | `crates/orbit-auth` | OAuth 2.1 and grants: scopes, grants and their data mask, client registration (Client ID Metadata Documents, pre-registration), opaque tokens, PKCE, the token store |
 | `crates/orbit-server` | The engine: REST for the owner, MCP for clients under their grants, the OAuth authorization server and consent page, background indexing |
 | `crates/orbit-cli` | The `orbit` command: import, capture hooks, project binding, `AGENTS.md` export, `orbit grant` |
-| `crates/orbit-formation` | Phase 1: deterministic checks on model output (literals, handle templates, anchor-verified claims) |
+| `crates/orbit-formation` | Phase 1: deterministic formation logic (segmentation, salience, literals, handle templates, anchor-verified claims) |
 | `crates/orbit-revision` | Phase 1: belief revision (Scope-Before-Supersede, slot replay, assessment) |
 | `migrations/` | PostgreSQL schema, applied at start-up |
 | `evals/` | The embedding benchmark; the evaluation harness goes here |
@@ -136,7 +136,7 @@ Write (additive; nothing a client can call deletes anything):
 - **`orbit_project`:** resolve or bind a repository to a project, or get its brief as `AGENTS.md`.
 - **`orbit_checkpoint`:** record where work stands. The next agent on the project sees it in `orbit_context`.
 - **`orbit_intend`** and **`orbit_intention_close`:** something you said you'd do, brought up when its project, person or due time comes up.
-- **`orbit_extract_next`** and **`orbit_extract_submit`:** the connected AI reads unprocessed conversation and proposes claims, and Orbit verifies every quote byte for byte before storing them.
+- **`orbit_extract_next`** and **`orbit_extract_submit`:** the connected AI reads one unprocessed episode (the most salient waiting one first) and proposes claims, and Orbit verifies every quote byte for byte before storing them. It can also report where the topic changed.
 - **`orbit_consolidate_next`** and **`orbit_consolidate_submit`:** the connected AI judges which memories connect and which names mean the same thing. Validated links only shape ranking.
 
 REST equivalents live under `/v1/` (`context`, `recall`, `recall/exact`, `timeline`, `project`, `checkpoint`, `intend`, `intention/close`, `remember`, `correct`, `extract/next`, `extract/submit`, `consolidate/next`, `consolidate/submit`), with the owner key; they read as the owner. Grants and clients: `GET/POST /v1/grants`, `DELETE /v1/grants/{id}`, `GET/POST /v1/clients`, `GET /v1/projects`.

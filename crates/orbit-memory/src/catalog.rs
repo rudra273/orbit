@@ -230,6 +230,22 @@ pub const PREDICATES: &[Predicate] = &[
     },
 ];
 
+/// The catalogue predicates whose cue words appear in `text` as whole words.
+pub fn cued(text: &str) -> Vec<&'static str> {
+    let lower = text.to_lowercase();
+    let whole = |cue: &str| {
+        lower.match_indices(cue).any(|(at, _)| {
+            let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+            edge(lower[..at].chars().next_back()) && edge(lower[at + cue.len()..].chars().next())
+        })
+    };
+    PREDICATES
+        .iter()
+        .filter(|p| p.cues.iter().any(|cue| whole(cue)))
+        .map(|p| p.name)
+        .collect()
+}
+
 pub fn get(name: &str) -> Option<&'static Predicate> {
     PREDICATES.iter().find(|p| p.name == name)
 }

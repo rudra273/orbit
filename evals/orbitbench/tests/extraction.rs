@@ -42,10 +42,11 @@ async fn extraction_trial_preflights_and_scores_validator_rejections() -> anyhow
     assert_eq!(result["counts"]["accepted_correct"], n);
     assert_eq!(result["accepted_recall"], 1.0);
     let comparison = &result["recall_comparison"];
-    assert_eq!(comparison["eligible_questions"], 15);
-    assert_eq!(comparison["excluded_questions"], 155);
+    // Counts for the seed-42 sample of eight conversations; they change when the generator does.
+    assert_eq!(comparison["eligible_questions"], 14, "{comparison:#}");
+    assert_eq!(comparison["excluded_questions"], 156);
     for arm in ["oracle", "connected_ai"] {
-        assert!(comparison[arm].as_str().unwrap().contains("| Semantic | 2 | 1.000"));
+        assert!(comparison[arm].as_str().unwrap().contains("| Semantic | 1 | 1.000"));
     }
     // A consumed trial cannot silently score itself again.
     assert!(

@@ -101,6 +101,71 @@ Latency p95 is 20–45 ms by suite, lexical only. Spreading adds about 10 ms at 
 
 **What this does and does not show.** It shows that revision, the slot channel, scope selection, hops, rationale lookup, spreading and the grounding gate do their jobs, given correct claims. It does not measure extraction by a real AI, or questions phrased in ways the predicate cues miss. The templated questions here use the cue words, so expect lower numbers on real use.
 
+## Segmentation and salience (seed 1, 2026-11-14)
+
+Every run now segments the corpus first and prints two lines: how well episode boundaries match the corpus's topics, and what the salience gate would send to a connected AI. The design is in [06 §3 and §6](../../docs/architecture/06-memory-formation.md).
+
+**The corpus changed for this.** Filler answers used to be random sentences from one shared pool, unrelated to their question, so neighbouring exchanges looked alike and no word-based method could tell topics apart. Each filler topic now has its own sentences, and most of an answer is about its question. Same seeds, same facts and questions; the filler text and the session counts differ. Every table above this section was recorded on the old filler.
+
+That change exposed a weakness in Phase 0 raw search, **fixed the same day**. With filler that shares words with the questions ("database", "migration"), lexical hit@5 collapsed, because PostgreSQL full-text ranking does not weigh rare words above common ones: a filler turn repeating a common query word outranked the one turn naming the project. Lexical matches are now ranked by the summed rarity of the words they share with the query (the inverse-document-frequency part of BM25), with cover density and recency as tie-breakers.
+
+Raw lexical search, hit@5, seed 1 at 1M tokens, no extraction:
+
+| Suite | n | Old ranking | Rarity-weighted |
+|---|---:|---:|---:|
+| Semantic | 160 | 0.21 | 0.46 [0.38–0.53] |
+| Epistemic | 180 | 0.00 | 0.67 [0.59–0.73] |
+| Update | 36 | 0.14 | 0.06 [0.00–0.14] |
+| Correction | 27 | 0.00 | 1.00 |
+| Temporal | 36 | 0.00 | 0.53 [0.36–0.69] |
+| Scope | 2 | 0.00 | 1.00 |
+| MultiHop | 12 | 0.00 | 1.00 |
+| Rationale | 120 | 0.00 | 1.00 |
+| Evolution | 17 | 0.00 | 0.41 [0.18–0.65] |
+
+Latency is unchanged: p50 16–39 ms and p95 16–59 ms by suite at 1M. Update stays low, with a replaced value ranked first in 0.53 of cases: words cannot tell which of two values is current, which is what beliefs are for. The fused (lexical + embedding) numbers have not been rerun on the new filler or the new ranking.
+
+### Formation, 1M tokens (1,651 sessions, 787 questions, oracle extraction)
+
+| Setting | Episodes | Boundary F1 | WindowDiff | Fact turns reached | Text sent to extraction | Extraction tasks | Answer, every suite |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Segmentation + gate (default)** | 3,016 | 0.63 (precision 0.99, recall 0.46) | 0.21 | 100% | **66.5%** | 1,910 | 1.00 |
+| Neither (`--formation neither`): what extraction did before | 1,651 | 0.00 | 0.38 | 100% | 100% | 1,651 | 1.00 |
+
+### Ablations, 100k tokens (240 sessions, 169 questions, oracle extraction)
+
+| Setting | Episodes | Boundary F1 | Fact turns reached | Text sent to extraction | Tasks |
+|---|---:|---:|---:|---:|---:|
+| **Default** | 399 | 0.66 | 100% | **68.1%** | 282 |
+| Gate without topic boundaries (`--formation fixed-cuts`) | 240 | 0.00 | 100% | 92.2% | 230 |
+| Topic boundaries without the gate (`--formation no-gate`) | 399 | 0.66 | 100% | 100% | 399 |
+| Neither | 240 | 0.00 | 100% | 100% | 240 |
+| Default with spillover 0.5 (`--spillover 0.5`) | 399 | 0.66 | 100% | 79.1% | 325 |
+
+Every setting answers 1.00 on every suite and abstains 1.00 on the unanswerable ones.
+
+What this shows:
+- **The gate needs segmentation.** Alone it saves 8% of the text, because one salient turn makes a whole conversation salient. With topic boundaries it saves 32–34%.
+- **Nothing was lost.** Every fact-stating turn is in an episode extraction reaches (`Full` or `Light`).
+- **Spillover does not pay here**, so it is off by default: it sends 11 points more text and reaches no more facts. This corpus cannot show its intended gain (reasoning that sits beside a decision), since every fact is stated in one turn.
+- **There is room left.** Exchanges that state a fact are 5% of the text at 1M (11% at 100k). The gate sends 66% because half the topic boundaries are missed and a question that names a project counts as light.
+
+### Boundaries on real dialogue: DialSeg711
+
+```bash
+cargo run --release -p orbitbench -- segment-eval --file path/to/dialseg711/test.json
+```
+
+DialSeg711 (711 dialogues, 2,754 topic boundaries) is public; the file is `test.json` from the `Coldog2333/dialseg711` dataset on Hugging Face and is not kept in this repository. On words alone, with Orbit's default settings:
+
+| Precision | Recall | F1 | Pk | WindowDiff |
+|---:|---:|---:|---:|---:|
+| 0.49 | 0.83 | 0.62 | 0.30 | 0.35 |
+
+A stricter word threshold (0.05 instead of 0.08) gives Pk 0.28 and WindowDiff 0.31 at the same F1; the default favours recall, because a missed boundary puts unrelated turns into one task and one tier, while an extra one only makes a smaller task. The thresholds were swept on this set, which has no separate tuning split, so these are not held-out numbers. Published unsupervised methods report Pk from about 0.40 (TextTiling) down to about 0.11–0.18 for recent embedding-based ones; those figures are quoted from the papers' abstracts and were not rerun here.
+
+Not measured: the embedding signal with a real model (it is unit-tested and runs end to end with the offline word-hash embedder), and boundary quality on real coding sessions.
+
 ## Epistemic suite (2026-11-13)
 
 The corpus appends three isolated database cases per project without changing the original
@@ -147,6 +212,8 @@ The repeated templates test pipeline behavior at scale, not independent real-wor
 or real extraction quality. The workspace's separate ignored database tests were not rerun.
 
 ## Connected-AI extraction evaluation
+
+The trial hands every sampled conversation out whole, with no salience gate and no topic cuts, in both arms: it measures extraction, not what Orbit chooses to send. The recorded pilot below predates the filler change above, so the seed-42 sample drawn today is a different one.
 
 `extract-prepare` samples whole conversations and exports actual extraction-queue tasks.
 `extract-evaluate` submits AI-written proposals through the production queue, then compares

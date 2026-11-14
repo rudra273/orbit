@@ -5,6 +5,8 @@
 
 pub mod literals;
 pub mod locate;
+pub mod salience;
+pub mod segment;
 pub mod template;
 pub mod verify;
 
