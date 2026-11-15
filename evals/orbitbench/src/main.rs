@@ -290,6 +290,19 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         for reason in report.rejected.iter().take(5) {
             println!("  rejected: {reason}");
         }
+        let t = Instant::now();
+        let report = orbitbench::oracle::consolidate(&memory, &corpus).await?;
+        println!(
+            "oracle consolidation: {} tasks, {} patterns, {} coincidences, {} rejected in {:.1}s",
+            report.tasks,
+            report.patterns,
+            report.coincidences,
+            report.rejected.len(),
+            t.elapsed().as_secs_f64()
+        );
+        for reason in report.rejected.iter().take(5) {
+            println!("  rejected: {reason}");
+        }
     }
 
     let recall = Recall::new(pool.clone(), tenant, embedder);

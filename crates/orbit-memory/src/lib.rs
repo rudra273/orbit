@@ -12,7 +12,8 @@
 //! - [`compartment`]: which project a write lands in, checked against the writer's grant.
 //! - [`weave`]: choosing what fits a token budget, at what resolution.
 //! - [`intention`]: prospective memory — what the user said they would do, and when to bring it up.
-//! - [`consolidate`]: association and entity judgements by connected AIs, validated by Orbit.
+//! - [`consolidate`]: association, entity and induction judgements by connected AIs, validated by Orbit.
+//! - [`induce`]: `inferred` beliefs from choices the user keeps making, served only once confirmed.
 //! - [`catalog`] and [`entity`]: the predicate registry and entity resolution.
 //!
 //! Orbit itself runs no model here: extraction is done by whichever AI is connected, and every
@@ -26,6 +27,7 @@ pub mod consolidate;
 pub mod echo;
 pub mod entity;
 pub mod episode;
+pub mod induce;
 pub mod intake;
 pub mod intention;
 pub mod project;
@@ -37,7 +39,7 @@ pub mod weave;
 pub mod write;
 
 pub use checkpoint::{Checkpoint, CheckpointRequest};
-pub use consolidate::{ConsolidationTask, Judgment, JudgmentOutcome};
+pub use consolidate::{ConsolidationTask, Judgment, JudgmentOutcome, Pattern};
 pub use entity::EntityRef;
 pub use episode::Formation;
 pub use intention::{IntendRequest, IntentionItem, IntentionStatus};

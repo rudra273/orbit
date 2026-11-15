@@ -16,9 +16,11 @@ pub fn day_zero() -> DateTime<Utc> {
 pub async fn load(ledger: &Ledger, corpus: &Corpus) -> anyhow::Result<HashMap<String, Uuid>> {
     let mut ids = HashMap::new();
     for session in &corpus.sessions {
+        // A session made only of files is a repository file, as `orbit import artifact` stores it.
+        let file = session.turns.iter().all(|t| t.speaker == Speaker::Tool);
         let source = ledger
             .upsert_source(&SourceSpec {
-                kind: "conversation".into(),
+                kind: if file { "repo_file" } else { "conversation" }.into(),
                 external_ref: session.id.clone(),
                 app: Some(session.client.clone()),
                 model: None,
@@ -32,15 +34,19 @@ pub async fn load(ledger: &Ledger, corpus: &Corpus) -> anyhow::Result<HashMap<St
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                let user = t.speaker == Speaker::User;
+                let (author_role, integrity, author_ref) = match t.speaker {
+                    Speaker::User => (AuthorRole::User, Integrity::UserDirect, None),
+                    Speaker::Assistant => (AuthorRole::Assistant, Integrity::Agent, None),
+                    Speaker::Tool => (AuthorRole::Tool, Integrity::UserArtifact, Some("file".to_string())),
+                };
                 admit(IncomingEvent {
                     seq: i as i32,
-                    author_role: if user { AuthorRole::User } else { AuthorRole::Assistant },
-                    author_ref: None,
+                    author_role,
+                    author_ref,
                     occurred_at: start + Duration::minutes(i as i64),
                     content: t.text.clone(),
                     idempotency_key: t.key.clone(),
-                    integrity: if user { Integrity::UserDirect } else { Integrity::Agent },
+                    integrity,
                     sensitivity: Sensitivity::Work,
                 })
             })

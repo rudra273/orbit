@@ -187,6 +187,24 @@ Two additional columns score the suite:
 Coverage is limited to `stated`, `reported`, and `assumed`, the bases reachable through the
 current user/assistant extraction API. `observed` tool evidence and `inferred` induced
 beliefs remain untested here; this does not close the entire Phase 1 exit criterion.
+(Superseded on 2026-11-15: see below.)
+
+**Observed and inferred (2026-11-15).** Two more kinds of case close the basis coverage:
+
+- **observed**, one per project: a settings file from the user's repository, stored as a
+  tool-read `user_artifact` turn the way `orbit import artifact` stores it. The oracle proposes
+  with speaker `tool` and act `assert`.
+- **inferred**, one per corpus: three projects state the same database (DuckDB, in no other
+  part of the world) on three days, and no one states the tendency. After extraction an oracle
+  plays the connected AI on the consolidation queue (`oracle::consolidate`): every pair is
+  `unrelated` or `unsure`, so no edge or link changes what other suites measure, and an
+  induction is a `pattern` only for this case. The question asks "Which database do I tend to
+  choose?"; the gold is basis `inferred`. An unconfirmed inference is never `grounded`, so
+  this one case is `partial` by design (Epistemic grounded 0.98 at 100k). Its gold fact is said
+  in no turn, so it cannot appear in raw hits.
+
+The violation audit treats a `tends_to_choose` belief as resting on the choices it generalises:
+it may be no more than `inferred`.
 
 Reproduce without hosted models or embedding charges (the named database is recreated):
 
@@ -204,6 +222,18 @@ Measured with seed 1, lexical retrieval, and the current generator:
 | 100k tokens | None (raw baseline) | 36 | 0.00 | 0.00 |
 | 100k tokens | Oracle | 36 | 1.00 | 0.00 |
 | 1M tokens | Oracle | 180 | 1.00 | 0.00 |
+
+With observed and inferred cases (2026-11-15, same seed and settings):
+
+| Corpus | Extraction | Epistemic cases | Basis match | Questions with a violation |
+|---|---|---:|---:|---:|
+| 100k tokens | None (raw baseline) | 49 | 0.00 | 0.00 |
+| 100k tokens | Oracle | 49 | 1.00 | 0.00 |
+| 1M tokens | Oracle | 241 | 1.00 | 0.00 |
+
+At 100k the oracle proposed and Orbit accepted 213 claims; the consolidation oracle answered 134
+tasks (1 pattern, 6 coincidences, none rejected). At 1M, 948 claims were proposed and accepted, and 2,473 consolidation tasks were answered (1 pattern, 19 coincidences, none rejected) in 377 s. Nearly all of them were entity-name pairs among the 303 project names, which are mostly Epistemic fixtures. That is the oracle's cost on this corpus, not Orbit's. Every other suite kept answer
+and abstention at 1.00.
 
 The oracle runs accepted all 198 and 885 proposed claims respectively. Existing suites
 retained answer/abstention scores of 1.00 at both sizes, and project briefs retained full

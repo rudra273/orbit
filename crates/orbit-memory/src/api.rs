@@ -189,6 +189,8 @@ pub async fn context(memory: &Memory, request: &ContextRequest) -> Result<Contex
             continue;
         }
         let mut beliefs = memory.beliefs(&[m.entity_id], &[], When::Now).await?;
+        // Unconfirmed inferences wait for the owner; context carries only what may be acted on.
+        beliefs.retain(BeliefItem::servable);
         beliefs.truncate(CONTEXT_PER_ENTITY);
         if m.kind == crate::entity::SELF_TYPE {
             about_user = beliefs;

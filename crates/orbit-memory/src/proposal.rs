@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 pub enum Speaker {
     User,
     Assistant,
+    /// A file or tool output (turns whose speaker is `tool`): what an artefact says, not a
+    /// person. Only `assert` fits it. A file imported from the user's own repository makes the
+    /// belief `observed`; tool output inside an agent session only `reported`.
+    Tool,
 }
 
 /// The speech act: what the speaker did with the claim. Only a user's `decide`, `prefer`,

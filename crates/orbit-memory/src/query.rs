@@ -31,7 +31,7 @@ pub struct Source {
     pub at: DateTime<Utc>,
     /// The client it came through.
     pub via: Option<String>,
-    /// user | assistant
+    /// Who wrote the words: user | assistant | tool (a file).
     pub role: String,
     /// The exact words.
     pub quote: String,
@@ -66,6 +66,15 @@ pub struct BeliefItem {
     /// The literal holding the value, for values copied from evidence.
     #[serde(skip)]
     pub literal_id: Option<Uuid>,
+}
+
+impl BeliefItem {
+    /// Whether it may be presented as a fact. An inference Orbit drew from repeated choices is
+    /// not, until the owner confirms it ([07 §9](../../../docs/architecture/07-consolidation.md)):
+    /// it is shown with its label, and never grounds an answer.
+    pub fn servable(&self) -> bool {
+        self.basis != orbit_core::Basis::Inferred.as_str() || self.standing == "confirmed"
+    }
 }
 
 type Row = (
@@ -240,7 +249,7 @@ impl Memory {
     ) -> Result<Vec<Source>, sqlx::Error> {
         type SourceRow = (Uuid, DateTime<Utc>, Option<String>, String, Vec<u8>, i32, i32);
         let rows: Vec<SourceRow> = sqlx::query_as(
-            "select e.evidence_id, e.occurred_at, s.app, c.speaker_role, e.content, a.byte_start, a.byte_end
+            "select e.evidence_id, e.occurred_at, s.app, e.author_role, e.content, a.byte_start, a.byte_end
              from justification j
              join claim c on c.tenant_id = j.tenant_id and c.claim_id = j.claim_id
              join claim_anchor a on a.tenant_id = c.tenant_id and a.claim_id = c.claim_id and a.role = 'content'
@@ -298,7 +307,7 @@ impl Memory {
             let (_, value) = self.render(&mut tx, &tpl).await?;
             type A = (Uuid, DateTime<Utc>, Option<String>, String, Vec<u8>, i32, i32);
             let anchor: Option<A> = sqlx::query_as(
-                "select e.evidence_id, e.occurred_at, s.app, c.speaker_role, e.content, a.byte_start, a.byte_end
+                "select e.evidence_id, e.occurred_at, s.app, e.author_role, e.content, a.byte_start, a.byte_end
                  from claim_anchor a join claim c using (tenant_id, claim_id)
                  join evidence e on e.tenant_id = a.tenant_id and e.evidence_id = a.evidence_id
                  join source s on s.tenant_id = e.tenant_id and s.source_id = e.source_id

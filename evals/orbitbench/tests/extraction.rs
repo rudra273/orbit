@@ -44,7 +44,7 @@ async fn extraction_trial_preflights_and_scores_validator_rejections() -> anyhow
     let comparison = &result["recall_comparison"];
     // Counts for the seed-42 sample of eight conversations; they change when the generator does.
     assert_eq!(comparison["eligible_questions"], 14, "{comparison:#}");
-    assert_eq!(comparison["excluded_questions"], 156);
+    assert_eq!(comparison["excluded_questions"], 169);
     for arm in ["oracle", "connected_ai"] {
         assert!(comparison[arm].as_str().unwrap().contains("| Semantic | 1 | 1.000"));
     }

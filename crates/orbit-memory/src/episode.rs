@@ -65,10 +65,13 @@ impl Formation {
     }
 }
 
-/// Conversation turns: what the user and assistants said, not tool activity or injected context.
+/// Turns worth reading: what the user and assistants said, and files from the user's own
+/// repositories (tool-read `user_artifact` evidence, from `orbit import artifact`) — not tool
+/// activity inside a session or injected context.
 pub(crate) const CONVERSATION: &str =
-    "e.author_role in ('user', 'assistant') and coalesce(e.author_ref, '') not like 'tool_use:%'
-     and coalesce(e.author_ref, '') not in ('command_execution', 'client_context')
+    "(e.author_role in ('user', 'assistant') and coalesce(e.author_ref, '') not like 'tool_use:%'
+       and coalesce(e.author_ref, '') not in ('command_execution', 'client_context')
+       or e.author_role = 'tool' and e.integrity = 'user_artifact')
      and e.content is not null and e.erased_at is null";
 
 struct Row {
@@ -153,8 +156,11 @@ impl Memory {
         let from = from.unwrap_or(i32::MIN);
 
         type Raw = (Uuid, i32, String, DateTime<Utc>, Option<Vec<u8>>, bool);
+        // A file the user controls counts as the user's for salience and boundaries: they keep it.
         let raw: Vec<Raw> = sqlx::query_as(&format!(
-            "select e.evidence_id, e.seq, e.author_role, e.occurred_at, e.content, ({CONVERSATION}) from evidence e
+            "select e.evidence_id, e.seq,
+                    case when e.integrity = 'user_artifact' then 'user' else e.author_role end,
+                    e.occurred_at, e.content, ({CONVERSATION}) from evidence e
              where e.tenant_id = $1 and e.source_id = $2 and e.seq >= $3 order by e.seq"
         ))
         .bind(self.tenant_id)

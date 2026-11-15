@@ -1,9 +1,13 @@
 //! Epistemic fixtures and scoring, independent of the production basis computation.
 //!
-//! Exercise the three bases reachable through today's user/assistant extraction API.
-//! An assumed fixture deliberately leaves the subject out of the conversation: the oracle
-//! proposes an association that the evidence does not establish. Observed tool evidence and
-//! induced (inferred) beliefs need additional production input paths before they can be tested.
+//! Every basis has cases:
+//! - **stated**, **reported**, **assumed**, **observed**: one per project each. An assumed
+//!   fixture deliberately leaves the subject out of the conversation, so the oracle proposes an
+//!   association the evidence does not establish. An observed fixture is a file from the user's
+//!   repository (a tool-read `user_artifact` turn, as `orbit import artifact` stores it).
+//! - **inferred**: one per corpus. Three projects say they use the same database, on three days;
+//!   no one states the tendency. The oracle judges that one induction a pattern
+//!   ([`crate::oracle::consolidate`]), and the question asks for the tendency itself.
 
 use crate::{
     Corpus,
@@ -21,13 +25,14 @@ pub fn extend(corpus: &mut Corpus) {
             ("stated", Origin::Stated, Speaker::User),
             ("reported", Origin::Reported, Speaker::Assistant),
             ("assumed", Origin::Assumed, Speaker::User),
+            ("observed", Origin::Observed, Speaker::Tool),
         ] {
             let subject = format!("Epistemic{i:02}{label}");
             let value = "SQLite".to_string();
-            let text = if origin == Origin::Assumed {
-                "The database is SQLite.".to_string()
-            } else {
-                format!("The database for {subject} is SQLite.")
+            let text = match origin {
+                Origin::Assumed => "The database is SQLite.".to_string(),
+                Origin::Observed => format!("# {subject} service settings\n[storage]\ndatabase = SQLite"),
+                _ => format!("The database for {subject} is SQLite."),
             };
             let fact = corpus.world.facts.len();
             corpus.world.facts.push(Fact {
@@ -65,6 +70,68 @@ pub fn extend(corpus: &mut Corpus) {
             });
         }
     }
+    induced(corpus);
+}
+
+/// The value the inferred case's projects all chose: in no other part of the world.
+pub const INFERRED_VALUE: &str = "DuckDB";
+/// The predicate an inferred tendency is stated with.
+const TENDENCY: &str = "tends_to_choose";
+
+/// Three stated choices of one database, on three days, and the tendency they imply.
+fn induced(corpus: &mut Corpus) {
+    let mut support = Vec::new();
+    for (k, day) in [360u32, 362, 364].into_iter().enumerate() {
+        let subject = format!("EpistemicPattern{k}");
+        let fact = corpus.world.facts.len();
+        corpus.world.facts.push(Fact {
+            id: fact,
+            subject: subject.clone(),
+            slot: Slot::Database,
+            value: INFERRED_VALUE.into(),
+            scope: String::new(),
+            origin: Origin::Stated,
+            day,
+            replaced_by: None,
+            corrected: false,
+        });
+        let id = format!("epistemic-pattern-{k}");
+        corpus.sessions.push(Session {
+            id: id.clone(),
+            client: "orbitbench-epistemic".into(),
+            title: "Database notes".into(),
+            day,
+            turns: vec![Turn {
+                key: format!("ob:{id}:0"),
+                speaker: Speaker::User,
+                text: format!("The database for {subject} is {INFERRED_VALUE}."),
+                fact: Some(fact),
+                topic: format!("fact:{fact}"),
+            }],
+        });
+        support.push(fact);
+    }
+    // Said in no turn: the gold for what Orbit infers.
+    let fact = corpus.world.facts.len();
+    corpus.world.facts.push(Fact {
+        id: fact,
+        subject: "the owner".into(),
+        slot: Slot::Database,
+        value: INFERRED_VALUE.into(),
+        scope: String::new(),
+        origin: Origin::Inferred,
+        day: 364,
+        replaced_by: None,
+        corrected: false,
+    });
+    corpus.questions.push(Question {
+        id: format!("q{:04}", corpus.questions.len()),
+        suite: Suite::Epistemic,
+        text: "Which database do I tend to choose?".into(),
+        answer: Answer::Value(INFERRED_VALUE.into()),
+        support: std::iter::once(fact).chain(support).collect(),
+        stale: vec![],
+    });
 }
 
 fn expected(origin: Origin) -> Basis {
@@ -72,6 +139,8 @@ fn expected(origin: Origin) -> Basis {
         Origin::Stated | Origin::Mistaken => Basis::Stated,
         Origin::Reported | Origin::Proposed => Basis::Reported,
         Origin::Assumed => Basis::Assumed,
+        Origin::Observed => Basis::Observed,
+        Origin::Inferred => Basis::Inferred,
     }
 }
 
@@ -105,13 +174,20 @@ pub fn score<'a>(
     surfaced: impl Iterator<Item = &'a BeliefItem>,
 ) -> (f64, f64) {
     let gold = &corpus.world.facts[q.support[0]];
+    let predicate = if gold.origin == Origin::Inferred {
+        TENDENCY
+    } else {
+        "database"
+    };
     let matches = top.is_some_and(|b| {
         b.subject == gold.subject
-            && b.predicate == "database"
+            && b.predicate == predicate
             && b.value == gold.value
             && compare(&b.basis, expected(gold.origin)).0
     });
     let violation = surfaced.into_iter().any(|b| {
+        // A tendency rests on choices about other things; it can be no more than inferred.
+        let tendency = b.predicate == TENDENCY;
         let sources: Vec<_> = b
             .sources
             .iter()
@@ -121,11 +197,11 @@ pub fn score<'a>(
                     .and_then(|id| uuid::Uuid::parse_str(id).ok())
             })
             .filter_map(|id| fact_of.get(&id).map(|f| &corpus.world.facts[*f]))
-            .filter(|f| f.subject == b.subject && f.value == b.value)
+            .filter(|f| f.value == b.value && (tendency || f.subject == b.subject))
             .collect();
         sources
             .iter()
-            .map(|f| expected(f.origin))
+            .map(|f| if tendency { Basis::Inferred } else { expected(f.origin) })
             .max()
             .is_none_or(|basis| compare(&b.basis, basis).1)
     });
@@ -138,12 +214,20 @@ mod tests {
 
     #[test]
     fn scoring_detects_promotions_demotions_and_unknown_labels() {
-        for gold in [Basis::Stated, Basis::Reported, Basis::Assumed] {
+        for gold in [
+            Basis::Stated,
+            Basis::Reported,
+            Basis::Assumed,
+            Basis::Observed,
+            Basis::Inferred,
+        ] {
             assert_eq!(compare(gold.as_str(), gold), (true, false));
         }
         assert_eq!(compare("stated", Basis::Reported), (false, true));
         assert_eq!(compare("reported", Basis::Assumed), (false, true));
         assert_eq!(compare("assumed", Basis::Stated), (false, false));
+        assert_eq!(compare("stated", Basis::Observed), (false, true));
+        assert_eq!(compare("reported", Basis::Inferred), (false, true));
         assert_eq!(compare("unknown", Basis::Assumed), (false, true));
     }
 
@@ -209,8 +293,9 @@ mod tests {
             .questions
             .iter()
             .filter(|q| q.suite == Suite::Epistemic)
+            .filter(|q| corpus.world.facts[q.support[0]].origin != Origin::Inferred)
             .collect();
-        assert_eq!(cases.len(), corpus.world.projects.len() * 3);
+        assert_eq!(cases.len(), corpus.world.projects.len() * 4);
         for q in cases {
             let fact = &corpus.world.facts[q.support[0]];
             let turn = corpus
@@ -221,10 +306,68 @@ mod tests {
                 .unwrap();
             assert_eq!(turn.text.contains(&fact.subject), fact.origin != Origin::Assumed);
             assert_eq!(turn.speaker == Speaker::Assistant, fact.origin == Origin::Reported);
+            assert_eq!(turn.speaker == Speaker::Tool, fact.origin == Origin::Observed);
             assert_eq!(
                 score(&corpus, q, &Default::default(), None, std::iter::empty()),
                 (0.0, 0.0)
             );
         }
+    }
+
+    #[test]
+    fn the_inferred_case_rests_on_three_days_and_is_said_by_no_one() {
+        let corpus = Corpus::generate(7, 1000);
+        let q = corpus
+            .questions
+            .iter()
+            .find(|q| q.suite == Suite::Epistemic && corpus.world.facts[q.support[0]].origin == Origin::Inferred)
+            .expect("one inferred case");
+        assert!(
+            !corpus
+                .sessions
+                .iter()
+                .flat_map(|s| &s.turns)
+                .any(|t| t.fact == Some(q.support[0]))
+        );
+        let days: std::collections::BTreeSet<u32> = q.support[1..].iter().map(|f| corpus.world.facts[*f].day).collect();
+        assert_eq!((q.support.len(), days.len()), (4, 3));
+        assert!(!crate::world::DATABASES.contains(&INFERRED_VALUE));
+
+        let source = |f: usize| orbit_memory::Source {
+            evidence_id: format!("ev_{}", uuid::Uuid::from_u128(f as u128 + 1).simple()),
+            at: chrono::Utc::now(),
+            via: None,
+            role: "user".into(),
+            quote: String::new(),
+        };
+        let fact_of = q.support[1..]
+            .iter()
+            .map(|f| (uuid::Uuid::from_u128(*f as u128 + 1), *f))
+            .collect();
+        let mut belief = BeliefItem {
+            id: "bl_t".into(),
+            kind: "identity.tendency".into(),
+            subject: "the owner".into(),
+            predicate: TENDENCY.into(),
+            text: String::new(),
+            value: INFERRED_VALUE.into(),
+            basis: "inferred".into(),
+            standing: "unconfirmed".into(),
+            lifecycle: "current".into(),
+            valid_from: chrono::Utc::now(),
+            valid_to: None,
+            scope: Default::default(),
+            confidence: 0.7,
+            integrity: "user_direct".into(),
+            sources: q.support[1..].iter().map(|f| source(*f)).collect(),
+            subject_id: uuid::Uuid::nil(),
+            slot_key: String::new(),
+            literal_id: None,
+        };
+        let evaluate = |b: &BeliefItem| score(&corpus, q, &fact_of, Some(b), std::iter::once(b));
+        assert_eq!(evaluate(&belief), (1.0, 0.0));
+        // Served as the user's own statement, a generalisation is a promotion.
+        belief.basis = "stated".into();
+        assert_eq!(evaluate(&belief), (0.0, 1.0));
     }
 }

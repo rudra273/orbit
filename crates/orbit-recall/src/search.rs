@@ -91,7 +91,8 @@ pub struct Hit {
 pub struct SearchResult {
     /// `grounded`: a stored belief answers the question (see `beliefs`). `conflicting`: stored
     /// beliefs disagree and the owner has not settled it. `partial`: only related conversation
-    /// was found, or something was discussed but not decided (see `gaps`, `undecided`).
+    /// was found, something was discussed but not decided, or the only answer is an unconfirmed
+    /// `inferred` belief (see `gaps`, `undecided`).
     /// `not_found`: nothing at all. Never present a `partial` result as settled.
     pub status: Verdict,
     /// The channels that ran.
@@ -174,11 +175,17 @@ impl Recall {
         if slot.understood {
             channels.insert(0, Channel::Slot);
         }
+        let mut slot = slot;
         let status = if !slot.beliefs.is_empty() {
             if slot.beliefs.iter().any(|b| b.standing == "disputed") {
                 Verdict::Conflicting
-            } else {
+            } else if slot.beliefs.iter().any(|b| b.servable()) {
                 Verdict::Grounded
+            } else {
+                // Only Orbit's own inferences answer: shown, labelled, never settled.
+                slot.gaps
+                    .push("Orbit inferred this from the user's repeated choices; the user has not confirmed it".into());
+                Verdict::Partial
             }
         } else if hits.is_empty() && slot.undecided.is_empty() {
             Verdict::NotFound

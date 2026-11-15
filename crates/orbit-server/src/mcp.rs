@@ -373,9 +373,10 @@ impl OrbitMcp {
     /// Take the next batch of consolidation candidates.
     #[tool(
         name = "orbit_consolidate_next",
-        description = "Help Orbit connect memories. Get a batch of candidate pairs — beliefs about different things that \
-                       share something, or similar names that may be one thing — with instructions. Judge them and call \
-                       orbit_consolidate_submit. Links you confirm only shape ranking; they are never shown as facts.",
+        description = "Help Orbit connect memories. Get a batch of candidates — beliefs about different things that \
+                       share something, similar names that may be one thing, or a choice the user keeps making — with \
+                       instructions. Judge them and call orbit_consolidate_submit. Links you confirm only shape ranking, \
+                       and patterns become inferred beliefs the user must confirm; neither is shown as a fact.",
         annotations(
             title = "Next consolidation task",
             read_only_hint = false,

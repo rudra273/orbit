@@ -63,6 +63,8 @@ Every claim and belief carries labels that are computed, not written by a model.
 | `inferred` | Orbit derived it | A recorded derivation with ≥ *k* independent supporting observations |
 | `assumed` | A weak default: a single implicit cue, or an unratified assistant suggestion | Any anchor |
 
+**As built (2026-11-15).** Revision computes the basis of each claim from its speaker, channel and explicitness: an implicit claim is `assumed`; a `system` claim (Orbit's own derivation) is `inferred`; a user's explicit claim at `user_direct` or `user_artifact` is `stated`; a `tool` claim at `user_artifact` — a file imported with `orbit import artifact` and extracted with speaker `tool` — is `observed`; everything else is `reported`, including tool output inside an agent session, which is `agent` evidence. A version takes the strongest basis among its supports. The only producer of `inferred` beliefs so far is induction over repeated stack choices ([07 §9](07-consolidation.md#9-identity-stable-traits-passing-states)), with *k* = 3 things, 3 independent episodes and 2 days.
+
 **The ratchet (INV-5).** Basis rises only on new evidence of the required kind. It does not rise because a model is confident, because the same derived text was regenerated, or because Orbit's own output came back through a conversation ([Echo Guard](07-consolidation.md#4-echo-guard)).
 
 **Ratification.** In AI conversations the content is often the assistant's and the commitment the user's ("yes, let's do that"). Such a belief is `stated` only when a user-authored span ratifies the assistant's proposal; the claim carries both anchors. Silence is not ratification.

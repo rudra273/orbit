@@ -52,14 +52,15 @@ You are continuing work on **Orbit**, in this repository. Orbit is a persistent 
   - remember and correct;
   - projects and the brief;
   - checkpoints and intentions;
-  - consolidation, the echo guard, the weaver.
+  - consolidation, the echo guard, the weaver;
+  - induction: `inferred` tendencies from repeated choices (`induce`).
 - `orbit-graph`: graph projection and spreading.
 - `orbit-recall`: search, slot channel, exact, related.
 - `orbit-server` (library and binary): axum REST for the owner, rmcp MCP at `/mcp` for clients under grants, the OAuth endpoints and consent page.
-- `orbit-cli`: the `orbit` binary (import, hook, project bind, export agents-md, import agents-md, grant create/list/revoke).
+- `orbit-cli`: the `orbit` binary (import, hook, project bind, export agents-md, import agents-md, import artifact, grant create/list/revoke).
 - `evals/`: `evalkit`, `orbitbench`, `invariants`, `embed-bench`.
 
-Migrations live in `migrations/` (0001–0013; 0012 is grants: the `orbit_client` role, the mask policies, and the OAuth tables; 0013 is episodes and salience).
+Migrations live in `migrations/` (0001–0014; 0012 is grants: the `orbit_client` role, the mask policies, and the OAuth tables; 0013 is episodes and salience; 0014 is inferred claims and their supports).
 
 ## MCP tools now
 Every MCP call runs under the caller's grant (OAuth access token or static token); the owner key is for REST only. See `docs/architecture/10-interop-mcp-apis.md` §6.1 and `11-security-privacy.md` §4.4.
@@ -83,7 +84,6 @@ All of the above passed at handoff (2026-11-13).
 - **Phase 0 (floor and yardstick):** built, with invariants INV-1 to INV-3 and the OrbitBench baselines. Still the owner's: the dogfood question set and daily use.
 - **Phase 1 (claims and beliefs):** built, including OAuth and grants v1. Not yet:
   - the minimal UI;
-  - full Epistemic coverage (`observed` and `inferred` remain; `stated`, `reported`, and `assumed` are now tested);
   - a larger blind real-extraction trial (a small non-blind pilot and evaluation harness now exist).
 - **Phase 2 (association, consolidation, projects):** built:
   - spreading, and its ablation;
@@ -273,3 +273,81 @@ calls. Numbers and caveats: `evals/orbitbench/README.md`.
   with real embeddings have not been rerun on the new filler or ranking (a paid run, well under $1).
 - Not built: episode summaries, general events and periods, a per-turn project-switch signal,
   salience weights fitted to labels.
+
+## Continuation: observed and inferred bases (2026-11-15)
+
+Owner-approved design (asked this session): `observed` comes from a CLI import of repository files
+that the connected AI then extracts; `inferred` comes from a minimal induce task now, which the
+abstraction pass (N3) can build on. This closes Phase 1's Epistemic coverage item.
+
+**Observed.**
+- `orbit import artifact <paths…>` (`crates/orbit-cli` `artifact`) stores a file as `user_artifact`
+  evidence authored by `tool`, cut into pieces of at most 60 lines near blank lines or headers,
+  anchored to path and commit. `meta.cwd` is the git top level, so a bound folder puts the file
+  in its project. Files above 512 KiB are refused, not cut. `import agents-md` is unchanged:
+  prose the user wrote stays `stated`.
+- `orbit-memory`: `Speaker::Tool` in proposals. Only `assert` is accepted, and verification
+  already requires the quoted turn's author to match. The episode `CONVERSATION` filter now also
+  admits `tool` + `user_artifact` turns, and they count as the user's for salience. Tool output
+  inside agent sessions (`agent` integrity) is still excluded from extraction; if quoted, it
+  would be `reported`.
+- `orbit-revision` `assess`: a `system` claim is `inferred`. The `tool` + `user_artifact` → `observed`
+  rule already existed.
+
+**Inferred** (`orbit-memory` `induce`, wired into `consolidate` as task kind `induce`):
+- Candidates are a `project.stack` predicate (database, language, hosting) with one entity value
+  across at least 3 subjects, 3 independence groups and 2 days. Each support is a current
+  `stated`/`observed` belief backed by an explicit, non-echo claim from the user (`user_direct` or
+  `user_artifact`) or from a tool (`user_artifact`).
+- The AI answers `pattern` or `coincidence` and types nothing. Orbit recomputes the supports under
+  the caller's grant, then writes a `system`/`evaluate` claim on `(self, tends_to_choose,
+  {about: <predicate>})`. It copies the supports' content anchors, records `claim_support`, and
+  opens a review item (reason `inference`).
+- `BeliefItem::servable()` is false for an unconfirmed `inferred` belief. Recall then returns
+  `partial` with a gap, not `grounded`, and `orbit_context` leaves the belief out.
+  `orbit_correct` confirm makes it `reported` (relayed words); confirmation in a future UI as
+  `user_direct` would make it `stated` and `confirmed`.
+- `refresh_inferences` runs at the start of every `next_consolidation`, and is also public. It
+  syncs supports, or retracts the claim and deletes its `induction` row when support drops below
+  the bar.
+- Grants (migration 0014): `orbit_claim_admitted`, the claim policy for `system` claims, and
+  `orbit_belief_compartments` follow `claim_support`. An inference over three projects is hidden
+  from a grant missing any one of them. `induction` is masked `false`.
+- `Source.role` now reads the evidence author rather than the claim speaker, so an inferred
+  belief's sources show `user`. This is unchanged for every other claim, because a content quote's
+  author always equals the speaker.
+
+**OrbitBench:** `Speaker::Tool` turns are loaded as `tool`/`user_artifact` evidence (source kind
+`repo_file`). `Origin::Observed` and `Origin::Inferred` are new. Each project gets one observed
+case, and each corpus one inferred case: three DuckDB projects on days 360/362/364, with the
+question "Which database do I tend to choose?". `oracle::consolidate` runs after oracle
+extraction. It answers every pair `unrelated`/`unsure`, so no graph edge or entity link changes,
+and an induction is a `pattern` only for the world's inferred fact. The extraction-trial test's
+excluded-question count went from 156 to 169 (13 new Epistemic questions, all excluded).
+
+**Verified:**
+- `make check`.
+- Every workspace database test with `--ignored --no-fail-fast`, including the new tests:
+  - `crates/orbit-memory/tests/epistemic.rs`, 4 tests: observed; the inferred lifecycle and its
+    retraction; the same-day burst and coincidence; grant hiding.
+  - `crates/orbit-recall/tests/inferred_recall.rs`: partial, then grounded after confirmation.
+- The invariants, including the check that every table has a grant mask.
+- OrbitBench, seed 1, with oracle extraction:
+  - 100k: Epistemic 49 cases, basis match 1.00, 0 violations; every other suite 1.00.
+  - 100k raw baseline: basis match 0.00.
+  - 1M: Epistemic 241 cases, basis match 1.00, 0 violations; every other suite 1.00 (abstention 1.00); 948/948 claims accepted. Oracle consolidation took 2,473 tasks in 377 s, mostly entity-name pairs.
+- Databases used: only `orbitbench_bases_*` and the test databases. No paid calls, no commits.
+
+**Not verified / open:**
+- No real AI has extracted from an imported file, or judged a pattern.
+- Real lockfiles have not been tried. A 60-line piece may separate a value from its section
+  header; the pieces cut at headers when one is near.
+- Imported files are not in the dense index or default raw search: those still filter to
+  user/assistant turns.
+- Inference re-checks happen only on `next_consolidation` or `refresh_inferences`. A support
+  retracted in between leaves the inference standing until then.
+- Only stack choices are induced. Traits, procedures and stability classes remain N3. A
+  coincidence verdict is never asked again, even if the pattern grows.
+- `sources` for an inferred belief list every support's quote. Recall clients see three quotes,
+  not one.
+

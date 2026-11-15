@@ -99,6 +99,12 @@ To go the other way, import a hand-written `AGENTS.md` or `CLAUDE.md` as your ow
 orbit import agents-md CLAUDE.md
 ```
 
+Other files in a repository you control — a manifest, a lockfile, a config — are imported as what the repository shows rather than what you said. Beliefs from them carry the basis `observed`:
+
+```bash
+orbit import artifact Cargo.toml docker-compose.yml
+```
+
 ## Connect an AI client
 
 The MCP endpoint is `http://127.0.0.1:8787/mcp` (or `ORBIT_PUBLIC_URL` + `/mcp`). Every client connects under a **grant**: which tools it may call (scopes), which projects it may see, whether it sees memory that belongs to no project, a sensitivity ceiling, and an expiry. The owner key (`ORBIT_TOKEN`) is for REST, the CLI and hooks; MCP refuses it.
@@ -137,7 +143,7 @@ Write (additive; nothing a client can call deletes anything):
 - **`orbit_checkpoint`:** record where work stands. The next agent on the project sees it in `orbit_context`.
 - **`orbit_intend`** and **`orbit_intention_close`:** something you said you'd do, brought up when its project, person or due time comes up.
 - **`orbit_extract_next`** and **`orbit_extract_submit`:** the connected AI reads one unprocessed episode (the most salient waiting one first) and proposes claims, and Orbit verifies every quote byte for byte before storing them. It can also report where the topic changed.
-- **`orbit_consolidate_next`** and **`orbit_consolidate_submit`:** the connected AI judges which memories connect and which names mean the same thing. Validated links only shape ranking.
+- **`orbit_consolidate_next`** and **`orbit_consolidate_submit`:** the connected AI judges which memories connect, which names mean the same thing, and whether a choice you keep making is a tendency. Validated links only shape ranking; a tendency becomes an `inferred` belief that waits in the review queue and is never served as fact until you confirm it.
 
 REST equivalents live under `/v1/` (`context`, `recall`, `recall/exact`, `timeline`, `project`, `checkpoint`, `intend`, `intention/close`, `remember`, `correct`, `extract/next`, `extract/submit`, `consolidate/next`, `consolidate/submit`), with the owner key; they read as the owner. Grants and clients: `GET/POST /v1/grants`, `DELETE /v1/grants/{id}`, `GET/POST /v1/clients`, `GET /v1/projects`.
 

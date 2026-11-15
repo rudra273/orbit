@@ -205,7 +205,12 @@ impl Memory {
         let speaker = match p.speaker {
             Speaker::User => AuthorRole::User,
             Speaker::Assistant => AuthorRole::Assistant,
+            Speaker::Tool => AuthorRole::Tool,
         };
+        // A file states what is so; it does not decide, prefer, plan or agree to anything.
+        if speaker == AuthorRole::Tool && p.act != Act::Assert {
+            return Ok(Err("a tool or file turn can only `assert` what it shows".into()));
+        }
 
         // 3. Entities, and a value copied from the evidence.
         let subject = entity::resolve(tx, self.tenant_id, &p.subject).await?;
@@ -429,7 +434,11 @@ impl Memory {
         .bind(start as i32)
         .bind(end as i32)
         .bind(&hash[..])
-        .bind(if speaker == AuthorRole::User { "typed_by_user" } else { "suggested_by_assistant" })
+        .bind(match speaker {
+            AuthorRole::User => "typed_by_user",
+            AuthorRole::Tool => "tool_output",
+            _ => "suggested_by_assistant",
+        })
         .execute(&mut **tx)
         .await?;
         Ok(literal)

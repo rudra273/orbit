@@ -105,6 +105,10 @@ pub enum Origin {
     Assumed,
     /// The assistant proposed it and the user did not agree: not a decision.
     Proposed,
+    /// Shown in a file from the user's own repository.
+    Observed,
+    /// Said by no one: Orbit should infer it from the user's repeated choices.
+    Inferred,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

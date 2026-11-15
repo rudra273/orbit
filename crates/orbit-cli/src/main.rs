@@ -128,6 +128,12 @@ pub enum Source {
         #[arg(default_value = "AGENTS.md")]
         path: PathBuf,
     },
+    /// Any other file in a repository you control (Cargo.toml, package.json, a lockfile, a
+    /// config): what it shows is stored as observed, not as something you said.
+    Artifact {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -146,9 +152,19 @@ async fn main() -> anyhow::Result<()> {
                 let token = cli.token.ok_or_else(|| anyhow::anyhow!("ORBIT_TOKEN is not set"))?;
                 Some(client::Client::new(cli.url, token))
             };
-            if let Source::AgentsMd { path } = &from {
-                let client = client.ok_or_else(|| anyhow::anyhow!("--dry-run is not supported for files"))?;
-                return artifact::agents_md(&client, path).await;
+            match &from {
+                Source::AgentsMd { path } => {
+                    let client = client.ok_or_else(|| anyhow::anyhow!("--dry-run is not supported for files"))?;
+                    return artifact::agents_md(&client, path).await;
+                }
+                Source::Artifact { paths } => {
+                    let client = client.ok_or_else(|| anyhow::anyhow!("--dry-run is not supported for files"))?;
+                    for path in paths {
+                        artifact::artifact(&client, path).await?;
+                    }
+                    return Ok(());
+                }
+                _ => {}
             }
             import::run(&from, &options, client.as_ref()).await
         }

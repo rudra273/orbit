@@ -56,7 +56,6 @@ A live check with an AI doing the extraction through the tools found and fixed o
 Not built yet:
 - a Codex capture hook: its transcripts are imported instead. (`orbit_context` is built, in `crates/orbit-server/src/mcp.rs`, and so is the Claude Code hook, `orbit hook claude-code` in `crates/orbit-cli`; an earlier version of this note said otherwise.)
 - the minimal UI;
-- full Epistemic coverage: `observed` and `inferred` cases remain; the suite now covers `stated`, `reported`, and `assumed` through the extraction API;
 - a larger blind measurement of real AI extraction quality (small non-blind pilot below).
 
 **OAuth and grants v1 (2026-11-13).** Orbit is its own OAuth 2.1 authorization server for the MCP endpoint, written against the 2026-07-28 authorization specification ([10 §6.1](../architecture/10-interop-mcp-apis.md#61-as-built-2026-11-13)): discovery, Client ID Metadata Documents and pre-registration (no Dynamic Client Registration), PKCE S256, audience-bound opaque tokens with rotating refresh tokens, `iss` on redirects, revocation, a consent page approved with the owner key, and static tokens for clients without OAuth (`orbit grant create`). A grant's scopes gate tools; its mask (projects, general memory, sensitivity ceiling) is enforced by PostgreSQL row-level security under a restricted role, so every read path — including the graph walk — sees only the granted brain; writes are kept inside the grant ([11 §4.4](../architecture/11-security-privacy.md#44-as-built-grants-v1-2026-11-13)). New crate `orbit-auth`; migration 0012. Verified: database tests for issuing, using, expiring and revoking grants and tokens; an end-to-end test through the real router (discovery, consent, exchange, MCP under the grant, scope challenge, revocation); and the grant-leak suite — 0 leaks in 138 probes, non-interference on 32. Not verified: a real OAuth client (Claude Code, Codex) completing the flow; whether those clients offer a Client ID Metadata Document or need Dynamic Client Registration. Known residual: revision is not per grant, so a hidden supersession shows that a visible version changed and when.
@@ -71,6 +70,17 @@ Seed 1 with oracle extraction: basis match 1.00 and zero violations on 36 cases 
 and 180 cases at 1M; raw retrieval at 100k has basis match 0.00. Missing answers cannot pass
 basis match. These are templated oracle tests; `observed`, `inferred`, and real extraction
 quality remain unmeasured. See [OrbitBench](../../evals/orbitbench/README.md#epistemic-suite-2026-11-13).
+
+**Epistemic coverage complete (2026-11-15):** every basis now has a production path and
+OrbitBench cases. `observed`: `orbit import artifact` stores files from the user's repository
+as tool-read `user_artifact` evidence, extraction tasks include them as speaker `tool`, and the
+claims are `observed` ([10 §5](../architecture/10-interop-mcp-apis.md#5-writes-from-ai-clients)).
+`inferred`: a third consolidation task kind, `induce`, turns a stack choice repeated for three
+things over two days into Orbit's own `system` claim, which waits in the review queue and never
+grounds an answer until confirmed ([07 §9](../architecture/07-consolidation.md#9-identity-stable-traits-passing-states));
+migration 0014. Seed 1 with oracle extraction and oracle consolidation: basis match 1.00 and zero
+violations on 49 cases at 100k and 241 at 1M. Still templated oracle tests: real
+extraction from files, and how a real AI judges patterns, are unmeasured.
 
 **Extraction evaluation progress (2026-11-13):** `orbitbench extract-prepare` exports actual
 queue tasks with gold kept separate; `extract-evaluate` scores AI-written proposals and

@@ -207,6 +207,26 @@ pub const PREDICATES: &[Predicate] = &[
         cues: &["rejected", "reject", "ruled out", "decided against", "instead of"],
     },
     Predicate {
+        name: "tends_to_choose",
+        description: "A choice the owner makes again and again, such as the database they usually pick; scope it with \
+                      `about` = the choice's predicate, such as database. Orbit also infers these from repeated choices.",
+        phrase: "{s} tends to choose {o}",
+        object: ObjectKind::Entity,
+        object_type: Some("technology"),
+        subject_types: &["self"],
+        info: FLUENT_MANY,
+        kind: "identity.tendency",
+        min_integrity: Integrity::UserRelayed,
+        cues: &[
+            "tend to choose",
+            "tends to choose",
+            "tend to pick",
+            "usually choose",
+            "usually pick",
+            "go-to",
+        ],
+    },
+    Predicate {
         name: "intends",
         description: "Something the user said they will do, in their words; scope it with `project` when it is about one.",
         phrase: "{s} intends to {o}",

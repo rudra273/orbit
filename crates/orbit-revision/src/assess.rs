@@ -55,9 +55,13 @@ pub fn assess(version: &BeliefVersion, claims: &[Claim]) -> Assessment {
     }
 }
 
+/// How one claim knows what it says ([05 §3.1](../../../docs/architecture/05-memory-model.md)).
+/// A `system` claim is Orbit's own derivation from several observations: `inferred`, whatever
+/// channel its supports came through, so a generalisation never reads as something the user said.
 fn basis_of(c: &Claim) -> Basis {
     match (c.explicitness, c.speaker, c.integrity) {
         (Explicitness::Implicit, ..) => Basis::Assumed,
+        (_, AuthorRole::System, _) => Basis::Inferred,
         (_, AuthorRole::User, Integrity::UserDirect | Integrity::UserArtifact) => Basis::Stated,
         (_, AuthorRole::Tool, Integrity::UserArtifact) => Basis::Observed,
         _ => Basis::Reported,

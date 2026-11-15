@@ -29,14 +29,15 @@ predicate from the catalogue (or a new lower_snake_case one), the object, any sc
 words, copied character for character from the turn. An object of kind `value` (a number, a command, a version \
 line) must be copied exactly from inside the quote. An assistant's suggestion is act `propose`; if the user then \
 agrees, add a separate claim with speaker `user`, act `ratify`, the user's words as `quotes` and the suggestion as \
-`referenced`. When the user says an earlier value was wrong, use act `correct`. When nothing is worth keeping, \
+`referenced`. When the user says an earlier value was wrong, use act `correct`. A turn with speaker `tool` is a \
+file from the user's repository: propose what it shows with speaker `tool` and act `assert`, quoting the line. When nothing is worth keeping, \
 submit an empty list: the turns are still marked as processed. If the conversation moves to a different topic \
 part-way through the turns, list the `evidence_id` of each turn that starts a new topic in `topic_changes`.";
 
 #[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 pub struct TaskTurn {
     pub evidence_id: String,
-    /// user | assistant
+    /// user | assistant | tool (a file from the user's repository)
     pub speaker: String,
     pub at: DateTime<Utc>,
     pub text: String,

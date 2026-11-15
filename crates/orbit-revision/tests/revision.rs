@@ -189,6 +189,36 @@ fn saying_it_on_two_days_confirms_it_saying_it_twice_in_one_does_not() {
 }
 
 #[test]
+fn a_file_read_from_the_users_repository_is_observed() {
+    let mut c = said(value(RUST), Scope::general(), 1);
+    c.speaker = AuthorRole::Tool;
+    c.act = SpeechAct::Assert;
+    c.integrity = Integrity::UserArtifact;
+    let state = replay(std::slice::from_ref(&c), &PREFERENCE, &StructuredOnly).unwrap();
+    assert_eq!(assess(state.get(c.id).unwrap(), &[c.clone()]).basis, Basis::Observed);
+    // Tool output inside an agent session is only what the agent saw: reported.
+    c.integrity = Integrity::Agent;
+    assert_eq!(assess(state.get(c.id).unwrap(), &[c]).basis, Basis::Reported);
+}
+
+#[test]
+fn orbits_own_derivation_is_inferred_until_the_user_says_it() {
+    let mut derived = said(value(RUST), Scope::general(), 1);
+    derived.speaker = AuthorRole::System;
+    derived.act = SpeechAct::Evaluate;
+    let state = replay(std::slice::from_ref(&derived), &USES, &StructuredOnly).unwrap();
+    let a = assess(state.get(derived.id).unwrap(), std::slice::from_ref(&derived));
+    assert_eq!((a.basis, a.standing), (Basis::Inferred, Standing::Unconfirmed));
+    // The user's own ratification raises it (INV-5: new evidence of the required kind).
+    let mut yes = said(value(RUST), Scope::general(), 2);
+    yes.act = SpeechAct::Ratify;
+    let both = [derived.clone(), yes];
+    let state = replay(&both, &USES, &StructuredOnly).unwrap();
+    let a = assess(state.get(derived.id).unwrap(), &both);
+    assert_eq!((a.basis, a.standing), (Basis::Stated, Standing::Confirmed));
+}
+
+#[test]
 fn what_an_assistant_said_is_reported_not_stated() {
     let mut c = said(value(RUST), Scope::general(), 1);
     c.speaker = AuthorRole::Assistant;

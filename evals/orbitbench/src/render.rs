@@ -17,6 +17,8 @@ pub const CLIENTS: &[&str] = &["claude-code", "codex", "chatgpt"];
 pub enum Speaker {
     User,
     Assistant,
+    /// A file from the user's own repository, read by a tool.
+    Tool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

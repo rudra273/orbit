@@ -211,6 +211,8 @@ A write through MCP is a **claim by that client on someone's behalf**, not a fac
 | `said_by: "assistant"` | Evidence at `agent` | `reported` / `assumed`; never identity or procedure |
 | `said_by: "observed"` (the agent read it in a file or tool result) | Evidence at `agent`, with the pointer | `reported` until the artefact itself is ingested |
 
+The artefact itself is ingested by the owner with `orbit import artifact <path>` (as built, 2026-11-15): `user_artifact` evidence authored by `tool`, anchored to the file and commit. It reaches `orbit_extract_next` as turns with speaker `tool`; a client proposes from them with speaker `tool` and act `assert` (any other act is rejected, and a user or assistant claim cannot quote them), and the belief is `observed`.
+
 Further rules: writes are idempotent by key; a write containing a credential is **rejected** with an instruction not to store secrets; writes that echo what Orbit served are recognised and do not corroborate; per-client rate limits apply; and high-impact changes return `input_required` with an elicitation asking the user to confirm — when the client has declared elicitation support. Otherwise they are stored as *pending review* and the result says so.
 
 `requestState` for those round trips is integrity-protected and binds the principal, an expiry and a digest of the original request, as the specification requires.

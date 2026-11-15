@@ -250,6 +250,30 @@ create table claim_anchor (                      -- INV-2: every claim cites byt
 );
 ```
 
+As built (migration 0014), an **inferred** claim is Orbit's own: `speaker_role = 'system'`, act `evaluate`, predicate `tends_to_choose`, scope `{"about": <choice>}`. It records what it rests on, and takes those claims' content anchors as its own, so it still cites the user's bytes (INV-2):
+
+```sql
+create table claim_support (                     -- an inferred claim's recorded derivation
+  tenant_id        uuid not null,
+  claim_id         uuid not null,                -- the inferred claim
+  support_claim_id uuid not null,                -- one of the user's claims it rests on
+  primary key (tenant_id, claim_id, support_claim_id)
+);
+
+create table induction (                         -- one judgement per repeated choice
+  tenant_id        uuid not null,
+  predicate        text not null,                -- database | language | hosting
+  object_entity_id uuid not null,
+  verdict          text not null,                -- pattern | coincidence
+  claim_id         uuid,                         -- for a pattern
+  client           text not null,
+  derivation_id    uuid not null,
+  primary key (tenant_id, predicate, object_entity_id)
+);
+```
+
+Under a grant an inferred claim, and any belief it supports, is visible only when every supporting claim is: `orbit_claim_admitted` and `orbit_belief_compartments` follow `claim_support`. `induction` is Orbit's working state and is never read on a client's behalf. A file from `orbit import artifact` is evidence with `author_role = 'tool'` and integrity `user_artifact`; its literals are recorded with role `tool_output`.
+
 ## 6. L2 — beliefs
 
 ```sql

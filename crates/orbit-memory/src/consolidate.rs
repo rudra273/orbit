@@ -10,8 +10,12 @@
 //! - **entity** (N1): entities of one type with similar names ("Postgres", "PostgreSQL 18"). The
 //!   client says same, different or unsure. Same and different become soft `entity_link`s — never
 //!   a merge — and unsure is left for the owner.
+//! - **induce**: one choice the user made the same way for several things (three projects on
+//!   one database). The client says `pattern` or `coincidence`; for a pattern Orbit stores an
+//!   `inferred` belief that waits for the owner's confirmation ([`crate::induce`]).
 //!
-//! Every judgement is kept, "unrelated" included, so no pair is asked twice.
+//! Every judgement is kept, "unrelated" included, so no pair is asked twice. Each task first
+//! brings existing inferences in line with their support.
 
 use crate::{Memory, MemoryError, intake::ENGINE};
 use orbit_formation::{HandleKind, parse_handles, validate};
@@ -37,6 +41,13 @@ const ENTITY_INSTRUCTIONS: &str = "Each pair is two names of the same type found
 name the same thing (`same`), different things (`different`), or you cannot tell (`unsure`). Different versions of a \
 technology (PostgreSQL 16 and PostgreSQL 18) are `different`. Use `unsure` rather than guess: the owner decides those.";
 
+const INDUCE_INSTRUCTIONS: &str = "Each pattern is one choice the user made the same way for several different \
+things, each time in their own words or files — say, three projects all on the same database. Judge whether it shows \
+the user's own tendency, worth knowing when they start something new (`pattern`), or a coincidence or something \
+imposed on them, such as one employer's platform (`coincidence`), using the beliefs and quotes given. Write nothing \
+else: Orbit states the tendency itself, labels it inferred, and asks the user to confirm it. When unsure, say \
+`coincidence`. Use `pair` for the pattern's index.";
+
 #[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 pub struct PairSide {
     /// `bl_…` for a belief, `en_…` for an entity.
@@ -51,17 +62,31 @@ pub struct PairSide {
 #[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 pub struct ConsolidationTask {
     pub task_id: String,
-    /// associate | entity
+    /// associate | entity | induce
     pub kind: String,
+    /// For associate and entity tasks.
     pub pairs: Vec<[PairSide; 2]>,
+    /// For induce tasks.
+    pub patterns: Vec<Pattern>,
     pub instructions: String,
+}
+
+/// One choice made the same way for several things.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+pub struct Pattern {
+    /// What was chosen each time: database, language, hosting.
+    pub choice: String,
+    /// The value chosen each time.
+    pub value: String,
+    /// The beliefs it rests on, with the user's words.
+    pub beliefs: Vec<PairSide>,
 }
 
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 pub struct Judgment {
-    /// Index of the pair in the task.
+    /// Index of the pair (or, for induce, the pattern) in the task.
     pub pair: usize,
-    /// associate: related | unrelated. entity: same | different | unsure.
+    /// associate: related | unrelated. entity: same | different | unsure. induce: pattern | coincidence.
     pub verdict: String,
     /// For related: one sentence citing both beliefs by handle.
     #[serde(default)]
@@ -80,6 +105,7 @@ impl Memory {
     /// grant, only pairs the client can see are offered.
     pub async fn next_consolidation(&self, client: &str) -> Result<Option<ConsolidationTask>, MemoryError> {
         let mut tx = self.begin().await?;
+        self.refresh_inferences_in(&mut tx).await?;
         let associate: Vec<(Uuid, Uuid)> = sqlx::query_as(
             "with cur as (
                select belief_id, subject_id, object_entity_id from belief
@@ -121,7 +147,24 @@ impl Memory {
             ("entity", entities)
         };
         if pairs.is_empty() {
-            return Ok(None);
+            let task = self.next_induction(&mut tx, client).await?;
+            tx.commit().await?;
+            return match task {
+                Some((task_id, candidates)) => {
+                    let mut patterns = Vec::new();
+                    for ((predicate, object), supports) in candidates {
+                        patterns.push(self.pattern(&predicate, object, &supports).await?);
+                    }
+                    Ok(Some(ConsolidationTask {
+                        task_id,
+                        kind: "induce".into(),
+                        pairs: Vec::new(),
+                        patterns,
+                        instructions: INDUCE_INSTRUCTIONS.into(),
+                    }))
+                }
+                None => Ok(None),
+            };
         }
         let task_id: Uuid = sqlx::query_scalar(
             "insert into consolidation_task (tenant_id, kind, pairs, client) values ($1, $2, $3, $4) returning task_id",
@@ -142,6 +185,7 @@ impl Memory {
             task_id: format!("ct_{}", task_id.simple()),
             kind: kind.into(),
             pairs: sides,
+            patterns: Vec::new(),
             instructions: if kind == "associate" {
                 ASSOCIATE_INSTRUCTIONS
             } else {
@@ -149,6 +193,56 @@ impl Memory {
             }
             .into(),
         }))
+    }
+
+    /// An induce task over the repeated choices no one has judged, or `None` when there are none.
+    async fn next_induction(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+        client: &str,
+    ) -> Result<Option<(String, Vec<((String, Uuid), Vec<crate::induce::Support>)>)>, MemoryError> {
+        let candidates = self.induction_candidates(tx, PAIRS_PER_TASK as usize).await?;
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let keys: Vec<_> = candidates.iter().map(|((p, o), _)| serde_json::json!([p, o])).collect();
+        let task_id: Uuid = sqlx::query_scalar(
+            "insert into consolidation_task (tenant_id, kind, pairs, client) values ($1, 'induce', $2, $3) returning task_id",
+        )
+        .bind(self.tenant_id)
+        .bind(serde_json::Value::Array(keys))
+        .bind(client)
+        .fetch_one(&mut **tx)
+        .await?;
+        Ok(Some((format!("ct_{}", task_id.simple()), candidates)))
+    }
+
+    async fn pattern(
+        &self,
+        predicate: &str,
+        object: Uuid,
+        supports: &[crate::induce::Support],
+    ) -> Result<Pattern, MemoryError> {
+        let mut beliefs: Vec<Uuid> = supports.iter().map(|s| s.belief).collect();
+        beliefs.sort();
+        beliefs.dedup();
+        let mut sides = Vec::new();
+        for b in beliefs {
+            sides.push(self.side("associate", b).await?);
+        }
+        let mut tx = self.read().await?;
+        let value: String =
+            sqlx::query_scalar("select canonical_name from entity where tenant_id = $1 and entity_id = $2")
+                .bind(self.tenant_id)
+                .bind(object)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        Ok(Pattern {
+            choice: predicate.to_string(),
+            value,
+            beliefs: sides,
+        })
     }
 
     async fn side(&self, kind: &str, id: Uuid) -> Result<PairSide, MemoryError> {
@@ -212,14 +306,29 @@ impl Memory {
                 "task {task_id} is unknown or finished; call orbit_consolidate_next"
             )));
         };
-        let pairs: Vec<[Uuid; 2]> = serde_json::from_value(pairs).map_err(|e| MemoryError::Invalid(e.to_string()))?;
         let derivation: Uuid = sqlx::query_scalar(
-            "insert into derivation (stage, engine_version, model_id, params) values ('relate', $1, $2, '{}') returning derivation_id",
+            "insert into derivation (stage, engine_version, model_id, params) values ($1, $2, $3, '{}') returning derivation_id",
         )
+        .bind(if kind == "induce" { "induce" } else { "relate" })
         .bind(ENGINE)
         .bind(client)
         .fetch_one(&mut *tx)
         .await?;
+        if kind == "induce" {
+            let keys: Vec<(String, Uuid)> =
+                serde_json::from_value(pairs).map_err(|e| MemoryError::Invalid(e.to_string()))?;
+            let outcomes = self
+                .complete_induction(&mut tx, derivation, client, &keys, judgments)
+                .await?;
+            sqlx::query("update consolidation_task set done_at = now() where tenant_id = $1 and task_id = $2")
+                .bind(self.tenant_id)
+                .bind(task)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(outcomes);
+        }
+        let pairs: Vec<[Uuid; 2]> = serde_json::from_value(pairs).map_err(|e| MemoryError::Invalid(e.to_string()))?;
 
         let mut outcomes = Vec::new();
         for j in judgments {
@@ -296,6 +405,57 @@ impl Memory {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        Ok(outcomes)
+    }
+}
+
+impl Memory {
+    async fn complete_induction(
+        &self,
+        tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+        derivation: Uuid,
+        client: &str,
+        keys: &[(String, Uuid)],
+        judgments: &[Judgment],
+    ) -> Result<Vec<JudgmentOutcome>, MemoryError> {
+        let mut outcomes = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for j in judgments {
+            let outcome = |status: &str, reason: Option<String>| JudgmentOutcome {
+                pair: j.pair,
+                status: status.into(),
+                reason,
+            };
+            let Some((predicate, object)) = keys.get(j.pair) else {
+                outcomes.push(outcome("rejected", Some(format!("there is no pattern {}", j.pair))));
+                continue;
+            };
+            let pattern = match j.verdict.as_str() {
+                "pattern" => true,
+                "coincidence" => false,
+                _ => {
+                    outcomes.push(outcome(
+                        "rejected",
+                        Some("verdict must be one of pattern, coincidence".into()),
+                    ));
+                    continue;
+                }
+            };
+            if !seen.insert(j.pair) {
+                outcomes.push(outcome(
+                    "rejected",
+                    Some(format!("pattern {} was already judged", j.pair)),
+                ));
+                continue;
+            }
+            match self
+                .judge_induction(tx, derivation, client, (predicate, *object), pattern)
+                .await?
+            {
+                Ok(()) => outcomes.push(outcome("accepted", None)),
+                Err(reason) => outcomes.push(outcome("rejected", Some(reason))),
+            }
+        }
         Ok(outcomes)
     }
 }
