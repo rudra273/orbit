@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "orbit-ui-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "DATABASE_URL=postgres://orbit:orbit-dev-only@127.0.0.1:54329/orbitbench_bases_100k",
+        "ORBIT_TENANT_ID=00000000-0000-0000-0000-00000bbe4c01",
+        "ORBIT_TOKEN=demo-owner-key-for-the-benchmark-brain-only",
+        "OPENROUTER_API_KEY=",
+        "ORBIT_BIND=127.0.0.1:8799",
+        "cargo", "run", "-q", "-p", "orbit-server"
+      ],
+      "port": 8799
+    }
+  ]
+}

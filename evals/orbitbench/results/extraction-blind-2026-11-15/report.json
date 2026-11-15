@@ -1,0 +1,852 @@
+{
+  "seed": 20261115,
+  "extractor": "Claude Sonnet 5.5",
+  "notes": "Read every task by hand; claims written manually with a helper that verifies quotes. Assistant turns were generic filler except one deploy command (task 7), proposed as assistant. No topic_changes given.",
+  "complete": true,
+  "counts": {
+    "gold": 33,
+    "proposed": 35,
+    "correct": 16,
+    "accepted": 35,
+    "accepted_correct": 16,
+    "rejected": 0
+  },
+  "precision": 0.45714285714285713,
+  "recall": 0.48484848484848486,
+  "accepted_precision": 0.45714285714285713,
+  "accepted_recall": 0.48484848484848486,
+  "tasks": [
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf99bb756d9f5fcf825dcc0b0e",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 39,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5d88778fa80efe8f7c7b5031"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf99ce77e391d8ceb54ea2b2ff",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 38,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5d8d729f9e8f3ea5dfb06192"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf99db729b8776e0eec1d748e1",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 37,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5d9170cdbcede2e51a8ac35f"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false,
+        false
+      ],
+      "result": {
+        "accepted": 2,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf99e872c98b389586c84eaae7",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          },
+          {
+            "claim_id": "cl_01a1dfcf99e973cb9378a90b8433b311",
+            "explicitness": "explicit",
+            "index": 1,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 36,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5d9573aba6422623a3f57406"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false,
+        false
+      ],
+      "result": {
+        "accepted": 2,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf99f7727da2fc9300266233e8",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          },
+          {
+            "claim_id": "cl_01a1dfcf99f874dd8228dadfe447ac2d",
+            "explicitness": "explicit",
+            "index": 1,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 35,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5d9a7009b3fac1a0ecdcbd3d"
+    },
+    {
+      "gold": 0,
+      "matched": [],
+      "result": {
+        "accepted": 0,
+        "outcomes": [],
+        "rejected": 0,
+        "remaining": 34,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5d9e761a9060362d4e0ba0b0"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a0e7384b02de2cd7072e4ff",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 33,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5da274d5b43e44b06b67cc72"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a1972ed9f08e128becb78bd",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 32,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5da575c5b077033903c0e917"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a257395a61691d0b97570a7",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 31,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5da971cfa7f8b3974be97864"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a31734d8b05f3dad969e079",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 30,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dad77f1bd4c2f81ed6ea68e"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a3c77b7b0aa19ae9d677e5b",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 29,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5db17268967f3f450dd68609"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a4772bfba04dc2b542ae522",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 28,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5db475cf9e26ca18650acba6"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a537245a7fad84b7bb67f5a",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 27,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5db8778da54cbe5ecff1ff19"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a6171b6b15ea9287730d859",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 26,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dbc724884c631894d14f940"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a6c76038297a08d68b221df",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 25,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dc0774d8f2c644c7a948a90"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a787267893856734a4445f3",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 24,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dc37049b4b49887d556f25b"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a8372c2906fdf9a9e5f7938",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 23,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dc7734c9a2251f0ae6c1038"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a8f768cb82da92b5994bd2c",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 22,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dca747b86e563e60d2f5cfa"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9a997218b6cf93c1ddc1ead9",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 21,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dce71b9acaa585c98cfe2d4"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9aa5749d8c83dac5b19ad163",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 20,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dd17364bcf9eaa7b4c9e93e"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9ab07575a07e6380eded3da6",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 19,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dd476d381b57c4ab87a527b"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9abb7523be143047ab67cfff",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 18,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dd8750d887a03eb24747cc6"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9ac67665b3354569bcac35d2",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 17,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5ddb70289319d2717e76f264"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9ad172b7a9d3e6175cf68b41",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 16,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dde701b8c0607d82232254e"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9add74d584aaf8208f0952b5",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 15,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5de1747ca248e653bc1232ab"
+    },
+    {
+      "gold": 0,
+      "matched": [],
+      "result": {
+        "accepted": 0,
+        "outcomes": [],
+        "rejected": 0,
+        "remaining": 14,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5de57368b48a0662bb1ba795"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9af47741aa04ae2c9ae515a8",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 13,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5de87357b0a332a817e96c3d"
+    },
+    {
+      "gold": 0,
+      "matched": [],
+      "result": {
+        "accepted": 0,
+        "outcomes": [],
+        "rejected": 0,
+        "remaining": 12,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5deb773e83ed93134b5613c1"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9b09712c9aea313640428d06",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 11,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dee736d970c0030e2b50e91"
+    },
+    {
+      "gold": 0,
+      "matched": [],
+      "result": {
+        "accepted": 0,
+        "outcomes": [],
+        "rejected": 0,
+        "remaining": 10,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5df17077845c80de79c18bad"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9b1d76d7be8ec8016d9f87ba",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 9,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5df47321901b770a5e5cb153"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9b297255ad4088e009d77550",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 8,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5df7705581f4ae464e6f4915"
+    },
+    {
+      "gold": 0,
+      "matched": [],
+      "result": {
+        "accepted": 0,
+        "outcomes": [],
+        "rejected": 0,
+        "remaining": 7,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dfa71a48f3cd34ea5063553"
+    },
+    {
+      "gold": 0,
+      "matched": [],
+      "result": {
+        "accepted": 0,
+        "outcomes": [],
+        "rejected": 0,
+        "remaining": 6,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5dfd72cf84dfe19a2e91859c"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9b45733c932df3c9f6818a58",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 5,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5e0077f7ac55f6f40656cb3d"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9b5174cf91b157d22e169349",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 4,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5e0376d29a084b9cc73a85da"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9b5d76c6b4ff655d1cfc6a49",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 3,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5e05758ab31a2ebcfcacb030"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        true
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9b6875c3aec4362804c9639c",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 2,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5e0872f38c8c49f7731a59fb"
+    },
+    {
+      "gold": 1,
+      "matched": [
+        false
+      ],
+      "result": {
+        "accepted": 1,
+        "outcomes": [
+          {
+            "claim_id": "cl_01a1dfcf9b7376a6a837b01d1048b0e1",
+            "explicitness": "explicit",
+            "index": 0,
+            "reason": null,
+            "status": "accepted"
+          }
+        ],
+        "rejected": 0,
+        "remaining": 1,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5e0b7163b23d9899621b3f39"
+    },
+    {
+      "gold": 0,
+      "matched": [],
+      "result": {
+        "accepted": 0,
+        "outcomes": [],
+        "rejected": 0,
+        "remaining": 0,
+        "topic_changes_accepted": 0
+      },
+      "task_id": "tk_01a1dfcd5e0d74cc99d99ca1bcc3b78f"
+    }
+  ],
+  "recall_comparison": {
+    "eligible_questions": 30,
+    "excluded_questions": 150,
+    "oracle": "| suite | n | answer | stale answer | abstained | attributed | basis match | epistemic violation | hit@5 | all@10 | MRR | stale-first | grounded | p50 ms | p95 ms |\n|---|---:|---|---|---|---|---|---|---|---|---:|---|---:|---:|---:|\n| Semantic | 7 | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | – | – | 0.571 [0.143–0.857] | 0.857 [0.571–1.000] | 0.505 | – | 1.000 | 14 | 24 |\n| Update | 1 | 1.000 [1.000–1.000] | 0.000 [0.000–0.000] | – | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | 1.000 [1.000–1.000] | 1.000 | 0.000 [0.000–0.000] | 1.000 | 18 | 18 |\n| Correction | 2 | 1.000 [1.000–1.000] | 0.000 [0.000–0.000] | – | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | 1.000 [1.000–1.000] | 1.000 | 0.000 [0.000–0.000] | 1.000 | 16 | 18 |\n| Temporal | 2 | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | – | – | 0.500 [0.000–1.000] | 1.000 [1.000–1.000] | 0.229 | – | 1.000 | 12 | 16 |\n| Exact | 2 | 1.000 [1.000–1.000] | – | – | – | – | – | 1.000 [1.000–1.000] | – | – | – | 1.000 | 16 | 18 |\n| Rationale | 4 | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | 1.000 [1.000–1.000] | 0.875 | – | 1.000 | 12 | 18 |\n| Lure | 12 | – | – | 1.000 [1.000–1.000] | – | – | – | – | – | – | – | 0.000 | 9 | 12 |\n",
+    "connected_ai": "| suite | n | answer | stale answer | abstained | attributed | basis match | epistemic violation | hit@5 | all@10 | MRR | stale-first | grounded | p50 ms | p95 ms |\n|---|---:|---|---|---|---|---|---|---|---|---:|---|---:|---:|---:|\n| Semantic | 7 | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | – | – | 0.571 [0.143–0.857] | 0.857 [0.571–1.000] | 0.505 | – | 1.000 | 16 | 24 |\n| Update | 1 | 1.000 [1.000–1.000] | 0.000 [0.000–0.000] | – | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | 1.000 [1.000–1.000] | 1.000 | 0.000 [0.000–0.000] | 1.000 | 13 | 13 |\n| Correction | 2 | 0.000 [0.000–0.000] | 0.000 [0.000–0.000] | – | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | 1.000 [1.000–1.000] | 1.000 | 0.000 [0.000–0.000] | 1.000 | 16 | 17 |\n| Temporal | 2 | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | – | – | 0.500 [0.000–1.000] | 1.000 [1.000–1.000] | 0.188 | – | 1.000 | 13 | 16 |\n| Exact | 2 | 1.000 [1.000–1.000] | – | – | – | – | – | 1.000 [1.000–1.000] | – | – | – | 1.000 | 19 | 32 |\n| Rationale | 4 | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | – | – | 1.000 [1.000–1.000] | 1.000 [1.000–1.000] | 0.875 | – | 1.000 | 14 | 21 |\n| Lure | 12 | – | – | 1.000 [1.000–1.000] | – | – | – | – | – | – | – | 0.000 | 10 | 16 |\n"
+  }
+}

@@ -177,13 +177,47 @@ impl Memory {
         })
     }
 
+    /// A correction relayed by an AI client: the user's words at `user_relayed`.
     pub async fn correct(&self, request: &CorrectRequest) -> Result<CorrectResult, MemoryError> {
-        let client = request.client.as_deref().unwrap_or("mcp-client");
+        self.correct_through(request, Integrity::UserRelayed).await
+    }
+
+    /// A correction the owner made in Orbit's own UI: their words at `user_direct`, so it
+    /// outranks what any client relayed, and a confirmation makes the belief `stated` and
+    /// `confirmed` ([07 §9](../../../docs/architecture/07-consolidation.md)). The owner's open
+    /// review items on the belief are settled by it.
+    pub async fn correct_as_owner(&self, request: &CorrectRequest) -> Result<CorrectResult, MemoryError> {
+        if !self.access.is_owner() {
+            return Err(MemoryError::Invalid(
+                "only the owner corrects through Orbit's UI".into(),
+            ));
+        }
+        let target = self.belief_ref(&request.memory_id).await?;
+        let result = self.correct_through(request, Integrity::UserDirect).await?;
+        if result.status == "applied" {
+            self.settle_reviews(target.id, &format!("owner: {:?}", request.action).to_lowercase())
+                .await?;
+        }
+        Ok(result)
+    }
+
+    async fn correct_through(
+        &self,
+        request: &CorrectRequest,
+        channel: Integrity,
+    ) -> Result<CorrectResult, MemoryError> {
+        let owner_ui = channel == Integrity::UserDirect;
+        let client = request
+            .client
+            .as_deref()
+            .unwrap_or(if owner_ui { "orbit-ui" } else { "mcp-client" });
         let target = self.belief_ref(&request.memory_id).await?;
         // The correction is about the belief, so it lands where the belief is.
         let project = match self.belief_compartments(target.id).await?.as_slice() {
             [] => None,
             [one] => Some(*one),
+            // The owner's own word belongs to no single project.
+            _ if owner_ui => None,
             _ => {
                 return Err(MemoryError::Invalid(
                     "this belief spans several projects; the owner must correct it".into(),
@@ -201,14 +235,7 @@ impl Memory {
                 .collect::<String>()
         );
         let (evidence, _) = self
-            .write_evidence(
-                client,
-                AuthorRole::User,
-                Integrity::UserRelayed,
-                &request.user_quote,
-                &key,
-                project,
-            )
+            .write_evidence(client, AuthorRole::User, channel, &request.user_quote, &key, project)
             .await?;
         let quote = QuoteRef {
             evidence_id: format!("ev_{}", evidence.simple()),

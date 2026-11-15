@@ -2,22 +2,17 @@
 //!
 //! Plain server-rendered HTML with no scripts, every value escaped, and headers that forbid
 //! framing (clickjacking) and caching. It shows the redirect URI's host, as the MCP
-//! specification requires. The minimal UI will replace it; the form fields it posts are the
-//! interface (see `oauth::decide`).
+//! specification requires. It shares its layout and headers with the owner's UI
+//! ([`crate::ui`]); the form fields it posts are the interface (see `oauth::decide`).
 
-use crate::oauth::Validated;
-use axum::{
-    http::{HeaderValue, StatusCode, header},
-    response::{Html, IntoResponse, Response},
+use crate::{
+    oauth::Validated,
+    ui::page::{esc, html},
 };
+use axum::{http::StatusCode, response::Response};
 use orbit_auth::{Client, Profile};
 use orbit_core::Sensitivity;
 use uuid::Uuid;
-
-const STYLE: &str = "body{font:15px/1.5 system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;\
-color:#1d1d1f;background:#fff}h1{font-size:1.4rem}fieldset{border:1px solid #ccc;border-radius:6px;margin:1rem 0}\
-.warn{color:#a40000}.muted{color:#666}code{background:#f3f3f3;padding:0 .25rem}button{padding:.4rem 1rem;margin-right:.5rem}\
-@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#eee}code{background:#333}.muted{color:#aaa}}";
 
 /// The page asking the owner to approve `v`.
 pub fn page(v: &Validated, projects: &[(Uuid, String)], error: Option<&str>) -> Response {
@@ -117,46 +112,9 @@ pub fn error_page(message: &str) -> Response {
     )
 }
 
-fn html(status: StatusCode, title: &str, body: &str) -> Response {
-    let page = format!(
-        "<!doctype html><html lang=en><head><meta charset=utf-8>\
-         <meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{}</title>\
-         <style>{STYLE}</style></head><body>{body}</body></html>",
-        esc(title)
-    );
-    let mut response = (status, Html(page)).into_response();
-    let h = response.headers_mut();
-    for (name, value) in [
-        (header::X_FRAME_OPTIONS, "DENY"),
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-        ),
-        (header::CACHE_CONTROL, "no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-    ] {
-        h.insert(name, HeaderValue::from_static(value));
-    }
-    response
-}
-
-/// HTML-escapes text for element content and quoted attributes.
-fn esc(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '&' => "&amp;".into(),
-            '<' => "&lt;".into(),
-            '>' => "&gt;".into(),
-            '"' => "&quot;".into(),
-            '\'' => "&#39;".into(),
-            c => c.to_string(),
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::esc;
+    use crate::ui::page::esc;
 
     #[test]
     fn escapes_markup() {

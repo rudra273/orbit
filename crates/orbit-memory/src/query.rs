@@ -206,7 +206,11 @@ impl Memory {
     }
 
     /// The statement in words, and the object's exact text (the last handle in the template).
-    async fn render(&self, tx: &mut Transaction<'_, Postgres>, tpl: &str) -> Result<(String, String), MemoryError> {
+    pub(crate) async fn render(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        tpl: &str,
+    ) -> Result<(String, String), MemoryError> {
         let handles = orbit_formation::parse_handles(tpl).map_err(|e| MemoryError::Invalid(e.to_string()))?;
         let mut values: HashMap<String, String> = HashMap::new();
         for h in &handles {

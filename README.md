@@ -105,6 +105,18 @@ Other files in a repository you control — a manifest, a lockfile, a config —
 orbit import artifact Cargo.toml docker-compose.yml
 ```
 
+## Your memory in the browser
+
+With the server running, open `/ui` (locally <http://127.0.0.1:8787/ui>) and sign in once with the owner key. From there you can:
+- see what Orbit holds about you and each project;
+- ask it a question and see what recall answers;
+- open any belief down to the claims behind it and the exact words they quote;
+- confirm, correct or retract a belief;
+- work the review queue, where inferences wait for you.
+- open **Brain** (`/ui/brain`): every current memory drawn as a graph (things as nodes, beliefs as links coloured by where they came from), with the high-level points about your memory beside it. Hover a link to read it, click it to open the belief, click a node to see everything around it, and filter by basis.
+
+What you write there is stored as your own words (`user_direct`), so it outranks anything an AI relayed, and confirming an inference makes it `stated`. The pages run no scripts. The session cookie lasts 12 hours and ends when the server restarts.
+
 ## Connect an AI client
 
 The MCP endpoint is `http://127.0.0.1:8787/mcp` (or `ORBIT_PUBLIC_URL` + `/mcp`). Every client connects under a **grant**: which tools it may call (scopes), which projects it may see, whether it sees memory that belongs to no project, a sensitivity ceiling, and an expiry. The owner key (`ORBIT_TOKEN`) is for REST, the CLI and hooks; MCP refuses it.

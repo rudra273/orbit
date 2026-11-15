@@ -241,6 +241,14 @@ coverage with no stale values. `make check` passes, including scorer mutation te
 The repeated templates test pipeline behavior at scale, not independent real-world examples
 or real extraction quality. The workspace's separate ignored database tests were not rerun.
 
+## Blind extraction trial (2026-11-15)
+
+40 conversations, extracted by a fresh Claude Sonnet 5.5 agent that saw only `tasks.json` and the
+wire format. Strict precision 0.46 and recall 0.48; every difference is a speech-act convention
+(12), a unit inside the rate-limit value (5) or a true fact missing from the gold (2). Paired
+recall: 28 of 30 eligible questions answered as after oracle extraction. Full write-up, files
+and the error breakdown: [results/extraction-blind-2026-11-15](results/extraction-blind-2026-11-15/README.md).
+
 ## Connected-AI extraction evaluation
 
 The trial hands every sampled conversation out whole, with no salience gate and no topic cuts, in both arms: it measures extraction, not what Orbit chooses to send. The recorded pilot below predates the filler change above, so the seed-42 sample drawn today is a different one.

@@ -7,6 +7,7 @@
 //! - [`auth`]: the middleware that authenticates each request and enforces scopes on MCP calls.
 //! - [`grants_api`]: the owner's REST interface to grants and clients.
 //! - [`mcp`]: the MCP tools, each run under the caller's grant.
+//! - [`ui`]: the owner's pages — browse, correct, review — signed in with the owner key.
 
 pub mod auth;
 pub mod config;
@@ -16,6 +17,7 @@ pub mod indexing;
 pub mod mcp;
 pub mod oauth;
 pub mod routes;
+pub mod ui;
 
 use orbit_auth::AuthStore;
 use orbit_embed::Embedder;
@@ -38,6 +40,8 @@ pub struct AppState {
     pub issuer: String,
     /// The MCP resource tokens are bound to (RFC 8707): `<issuer>/mcp`.
     pub resource: String,
+    /// The owner's signed-in UI sessions.
+    pub ui: ui::session::Sessions,
 }
 
 impl AppState {
@@ -57,6 +61,7 @@ impl AppState {
             owner_key,
             resource: format!("{issuer}/mcp"),
             issuer,
+            ui: Default::default(),
         }
     }
 }

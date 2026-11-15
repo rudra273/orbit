@@ -14,6 +14,8 @@
 //! - [`intention`]: prospective memory — what the user said they would do, and when to bring it up.
 //! - [`consolidate`]: association, entity and induction judgements by connected AIs, validated by Orbit.
 //! - [`induce`]: `inferred` beliefs from choices the user keeps making, served only once confirmed.
+//! - [`graph`]: the current beliefs as a graph, and the brain in numbers, for the owner's UI.
+//! - [`review`]: the owner's review queue, and one belief walked down to its claims and quotes.
 //! - [`catalog`] and [`entity`]: the predicate registry and entity resolution.
 //!
 //! Orbit itself runs no model here: extraction is done by whichever AI is connected, and every
@@ -27,6 +29,7 @@ pub mod consolidate;
 pub mod echo;
 pub mod entity;
 pub mod episode;
+pub mod graph;
 pub mod induce;
 pub mod intake;
 pub mod intention;
@@ -34,6 +37,7 @@ pub mod project;
 pub mod proposal;
 pub mod query;
 pub mod queue;
+pub mod review;
 pub mod revise;
 pub mod weave;
 pub mod write;
@@ -42,11 +46,13 @@ pub use checkpoint::{Checkpoint, CheckpointRequest};
 pub use consolidate::{ConsolidationTask, Judgment, JudgmentOutcome, Pattern};
 pub use entity::EntityRef;
 pub use episode::Formation;
+pub use graph::{BrainGraph, GraphEdge, GraphNode, Overview};
 pub use intention::{IntendRequest, IntentionItem, IntentionStatus};
 pub use project::{Brief, BriefLine, BriefSection, ProjectHints};
 pub use proposal::{Act, ClaimOutcome, ClaimProposal, Object, QuoteRef, Speaker};
 pub use query::{BeliefItem, Source, When};
 pub use queue::{ExtractionTask, TaskResult, TaskTurn};
+pub use review::{BeliefDetail, ClaimView, QuoteView, ReviewItem};
 pub use write::{ClaimFields, CorrectAction, CorrectRequest, CorrectResult, RememberRequest, RememberResult, SaidBy};
 
 use orbit_core::{Access, access::db};

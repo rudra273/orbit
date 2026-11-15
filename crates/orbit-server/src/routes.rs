@@ -2,6 +2,7 @@
 //!
 //! - `/healthz`, `/.well-known/*`, `/oauth/*`: no authentication (the consent page asks for the
 //!   owner key itself).
+//! - `/ui/*`: the owner's pages, behind a session started with the owner key (see `ui`).
 //! - `/v1/*`: the owner key. Memory routes run as the owner; grant routes are in `grants_api`.
 //! - `/mcp`: a client token under a grant (see `auth`).
 
@@ -64,6 +65,7 @@ pub fn router(state: Arc<AppState>, allowed_hosts: Vec<String>) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(oauth::router())
+        .merge(crate::ui::router())
         .merge(rest)
         .with_state(state)
         .merge(mcp)

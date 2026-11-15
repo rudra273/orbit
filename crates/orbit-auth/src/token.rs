@@ -18,6 +18,8 @@ pub enum Kind {
     Refresh,
     /// A long-lived access token for a client that cannot do OAuth, issued by the owner.
     Static,
+    /// The owner's session in Orbit's own UI, and the CSRF token that goes with it.
+    Session,
 }
 
 impl Kind {
@@ -27,6 +29,7 @@ impl Kind {
             Kind::Access => "access",
             Kind::Refresh => "refresh",
             Kind::Static => "static",
+            Kind::Session => "session",
         }
     }
 
@@ -36,6 +39,7 @@ impl Kind {
             Kind::Access => "orb_at_",
             Kind::Refresh => "orb_rt_",
             Kind::Static => "orb_st_",
+            Kind::Session => "orb_ui_",
         }
     }
 }

@@ -55,8 +55,7 @@ A live check with an AI doing the extraction through the tools found and fixed o
 
 Not built yet:
 - a Codex capture hook: its transcripts are imported instead. (`orbit_context` is built, in `crates/orbit-server/src/mcp.rs`, and so is the Claude Code hook, `orbit hook claude-code` in `crates/orbit-cli`; an earlier version of this note said otherwise.)
-- the minimal UI;
-- a larger blind measurement of real AI extraction quality (small non-blind pilot below).
+- (built 2026-11-15) the minimal UI and a blind extraction trial: see below.
 
 **OAuth and grants v1 (2026-11-13).** Orbit is its own OAuth 2.1 authorization server for the MCP endpoint, written against the 2026-07-28 authorization specification ([10 §6.1](../architecture/10-interop-mcp-apis.md#61-as-built-2026-11-13)): discovery, Client ID Metadata Documents and pre-registration (no Dynamic Client Registration), PKCE S256, audience-bound opaque tokens with rotating refresh tokens, `iss` on redirects, revocation, a consent page approved with the owner key, and static tokens for clients without OAuth (`orbit grant create`). A grant's scopes gate tools; its mask (projects, general memory, sensitivity ceiling) is enforced by PostgreSQL row-level security under a restricted role, so every read path — including the graph walk — sees only the granted brain; writes are kept inside the grant ([11 §4.4](../architecture/11-security-privacy.md#44-as-built-grants-v1-2026-11-13)). New crate `orbit-auth`; migration 0012. Verified: database tests for issuing, using, expiring and revoking grants and tokens; an end-to-end test through the real router (discovery, consent, exchange, MCP under the grant, scope challenge, revocation); and the grant-leak suite — 0 leaks in 138 probes, non-interference on 32. Not verified: a real OAuth client (Claude Code, Codex) completing the flow; whether those clients offer a Client ID Metadata Document or need Dynamic Client Registration. Known residual: revision is not per grant, so a hidden supersession shows that a visible version changed and when.
 
@@ -81,6 +80,34 @@ grounds an answer until confirmed ([07 §9](../architecture/07-consolidation.md#
 migration 0014. Seed 1 with oracle extraction and oracle consolidation: basis match 1.00 and zero
 violations on 49 cases at 100k and 241 at 1M. Still templated oracle tests: real
 extraction from files, and how a real AI judges patterns, are unmeasured.
+
+**Minimal UI (2026-11-15).** `/ui` in `orbit-server` (`ui`): server-rendered pages with no scripts.
+- **Brain page (2026-11-15, at the owner's request):** `/ui/brain` draws the current beliefs as a
+  graph laid out on the server, with the brain's numbers and high-level points beside it.
+- **Sign-in:** the owner key once, then an in-memory session cookie (`HttpOnly`,
+  `SameSite=Strict`, `Secure` over HTTPS, 12 h); a CSRF token on every form.
+- **Pages:** the owner and their projects; recall as a search page; a belief's labels,
+  history, claims and the quoted turns; the review queue.
+- **Actions:** confirm, correct and retract go through `Memory::correct_as_owner` as `user_direct`
+  evidence, and settle the belief's open reviews. Dismissing a review leaves memory unchanged.
+- **Consent page:** now shares the UI's layout and headers.
+- **Verified:** two router tests (sign-in, CSRF, escaping, the inference path to `stated` and
+  `confirmed`, correction, sign-out) and a manual check in a browser against the 100k benchmark
+  brain.
+- **Not built:** editing grants in the UI (`orbit grant` and the REST API do that), choosing a
+  side of a dispute directly, and a per-client disclosure view.
+
+**Blind extraction trial (2026-11-15).** 40 conversations (seed 20261115) were extracted by a fresh
+Claude Sonnet 5.5 agent that saw only the exported tasks and the wire format. All 35 proposals
+passed verification. Strict agreement with the oracle was precision 0.46 and recall 0.48 (16 of
+35, against 33 gold claims), but no subject, predicate, speaker or polarity was wrong and no
+fact was missed. The 19 differences: speech act only (12), a unit copied into the rate-limit
+value (5), and 2 true facts the gold lacks. Ignoring the act, 0.80 and 0.85. Recall after this
+extraction matched oracle extraction on 28 of 30 eligible questions; the two misses are the
+unit issue, now addressed in the predicate's description but not re-measured
+([details](../../evals/orbitbench/results/extraction-blind-2026-11-15/README.md)). Synthetic,
+templated conversations and one model: this measures the pipeline with a real extractor, not
+quality on the owner's own history.
 
 **Extraction evaluation progress (2026-11-13):** `orbitbench extract-prepare` exports actual
 queue tasks with gold kept separate; `extract-evaluate` scores AI-written proposals and

@@ -98,7 +98,7 @@ pub const PREDICATES: &[Predicate] = &[
     },
     Predicate {
         name: "rate_limit",
-        description: "A project's API rate limit, as the number stated.",
+        description: "A project's API rate limit in requests per minute: the number only, such as 750, without its unit.",
         phrase: "{s}'s API rate limit is {o} requests per minute",
         object: ObjectKind::Value,
         object_type: None,

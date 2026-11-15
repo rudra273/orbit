@@ -82,9 +82,9 @@ All of the above passed at handoff (2026-11-13).
 
 ## Where things stand
 - **Phase 0 (floor and yardstick):** built, with invariants INV-1 to INV-3 and the OrbitBench baselines. Still the owner's: the dogfood question set and daily use.
-- **Phase 1 (claims and beliefs):** built, including OAuth and grants v1. Not yet:
-  - the minimal UI;
-  - a larger blind real-extraction trial (a small non-blind pilot and evaluation harness now exist).
+- **Phase 1 (claims and beliefs):** built, including OAuth and grants v1, the minimal UI (`/ui`)
+  and a blind extraction trial (2026-11-15). Whether Phase 1 is closed is the owner's call; see
+  the last continuation for what the trial shows and what remains open.
 - **Phase 2 (association, consolidation, projects):** built:
   - spreading, and its ablation;
   - rationale (`chose_because`, `rejected_option`);
@@ -351,3 +351,95 @@ excluded-question count went from 156 to 169 (13 new Epistemic questions, all ex
 - `sources` for an inferred belief list every support's quote. Recall clients see three quotes,
   not one.
 
+## Continuation: minimal UI and blind extraction trial (2026-11-15)
+
+Owner-approved choices (asked this session): server-rendered UI with no JS; the owner key once,
+then a cookie; a fresh Sonnet subagent as the blind extractor; 40 conversations.
+
+**UI** (`crates/orbit-server/src/ui/`: `mod.rs` pages and router, `session.rs`, `page.rs` layout,
+escaping and headers; the consent page now uses `page`):
+- Routes: `/ui`, `/ui/login`, `/ui/logout`, `/ui/search?q=`, `/ui/about/{entity}`,
+  `/ui/belief/{bl_…}` (GET; POST confirm | correct | retract), `/ui/review`, and
+  `POST /ui/review/{id}` (dismiss).
+- Sessions live only in memory (`AppState.ui`), so a restart signs the owner out. Cookies are
+  `orb_ui_…` tokens, hashed; the CSRF token is per session. The CSP adds `form-action 'self'`.
+- `orbit-memory`:
+  - `Memory::correct_as_owner` (`user_direct`, owner only; settles the belief's open reviews);
+  - `review` module: `reviews`, `resolve_review`, `belief_detail` (claims, roles, quotes with
+    context, open reviews, history);
+  - `query::render` is now `pub(crate)`.
+- The home page lists unconfirmed inferences apart, under "Orbit's guesses about you".
+- To look at it: `.claude/launch.json` has `orbit-ui-demo`, which serves the
+  `orbitbench_bases_100k` benchmark brain on port 8799 with a demo owner key (not the owner's).
+  It needs that benchmark database to exist; rerun the 100k OrbitBench into it if not.
+
+**Blind trial** (`evals/orbitbench/results/extraction-blind-2026-11-15/`, with a README):
+- Strict precision 0.46 and recall 0.48. All 35 proposals were accepted.
+- Errors: speech act 12 (assert vs decide; report vs assert), rate-limit values with their
+  unit 5, true facts missing from the gold 2.
+- Paired recall: 28 of 30, against 30 of 30 for the oracle; the two Correction misses are the
+  unit issue.
+- Fixed after the trial: the `rate_limit` description now says "the number only … without its
+  unit". The trial ran on the old wording, so the fix is unmeasured.
+
+**Verified:**
+- `make check`.
+- Every workspace database test with `--ignored --no-fail-fast`, including
+  `crates/orbit-server/tests/ui.rs` (2 tests).
+- A manual browser check of sign-in, home, a belief page and search against the 100k
+  benchmark brain.
+- The owner's database was not used. No paid calls; the subagent's usage was only this
+  session's own.
+
+**Open, for the owner:**
+- Speech-act convention: the oracle says `decide` for "we run X on Y" and for pins, while the
+  AI said `assert`. Pick one, then align the oracle or the instructions. Until then, strict
+  numbers understate agreement.
+- Re-measuring with the new `rate_limit` wording needs another blind run, with a new extractor
+  that has not seen this one.
+- The UI has no grant management, no direct choice of a side in a dispute, and no rate limit on
+  sign-in. The owner key is long and random, so sign-in is not easy to guess.
+- The extractor's blindness rests on its instructions and its own report; its transcript was
+  not audited.
+
+
+## Continuation: brain graph page (2026-11-15)
+
+Asked for by the owner directly: "the brain graph … with all memories" plus "high-level points
+about my memory". It extends the Phase 1 minimal UI; a fuller Orbit UI is still Phase 3.
+
+- `GET /ui/brain?focus=<entity>&basis=<basis>`; a "Brain" link in the nav and on home.
+- `orbit-memory/src/graph.rs`, read under the reader's grant:
+  - `Memory::brain(limit, focus)`: current beliefs as edges, from subject to object entity, or to
+    a leaf holding the literal value. The user's own come first, then the best-connected
+    subjects; at most 400 are drawn, and `omitted` counts the rest. With a focus, the graph keeps
+    the beliefs touching that entity plus those about its neighbours; a hub's other links are
+    left out. Handles are resolved in batches.
+  - `Memory::overview()`: counts (beliefs, things, projects, sources, turns, span), counts by
+    basis, standing, kind and month, the hubs, changed versions and open reviews.
+- `orbit-server/src/ui/brain.rs`:
+  - Layout: a deterministic force-directed pass on the server (Fruchterman–Reingold: FNV-seeded
+    start, the user pinned at the centre, values pulled close to their owner), drawn as inline
+    SVG.
+  - Still no scripts. Hover text comes from SVG `<title>` elements and CSS effects; nodes link
+    to `?focus=`, links to `/ui/belief/…`.
+  - Labels are placed greedily, skipping any that collide, and the rest appear on hover.
+    Inferred links are dashed and move; disputed links are red and pulse. Motion is turned off
+    under `prefers-reduced-motion`.
+  - The page also shows plain-sentence "high-level points" and cards: where memories come from,
+    what they are about, the most connected things, how settled they are, and growth by month.
+- Tests:
+  - 3 unit tests in `brain.rs`: the layout is deterministic and stays on the canvas; names are
+    escaped and inferences marked; an empty brain says so.
+  - `the_brain_draws_every_belief_and_sums_it_up` in `crates/orbit-server/tests/ui.rs` covers
+    the graph, focus, overview numbers, a grant that admits nothing seeing an empty brain, the
+    page, the filter and focus.
+- Verified:
+  - `make check`, and the orbit-server and orbit-memory database tests.
+  - In the browser against the 100k benchmark brain (`orbit-ui-demo`) at desktop and phone
+    widths. The demo found a handle-format bug, now fixed and covered by the test.
+- Not done:
+  - no pan or zoom (that would need a script; the owner chose none);
+  - past 400 beliefs, the whole-brain view is a sample, and focus is the way in;
+  - the layout is O(n²) per pass, with passes scaled down as n grows. It was not timed on a
+    large real brain.
