@@ -374,7 +374,7 @@ pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
 }
 
 /// The page's own styles: a wide layout and the graph's look and motion.
-pub const STYLE: &str = "<style>body{max-width:86rem}\
+pub const STYLE: &str = "<style>\
 .brain-wrap{position:relative;border-radius:14px;overflow:hidden;box-shadow:0 10px 40px #0005;margin:1rem 0;background:#05060f}\
 .brain{display:block;width:100%;height:auto}.brain .stars circle{fill:#fff;opacity:.35}\
 .brain .e{fill:none;stroke-width:1.3;stroke-opacity:.5;transition:stroke-opacity .15s,stroke-width .15s}\
@@ -397,9 +397,9 @@ border:1px solid #ffffff22;backdrop-filter:blur(4px)}.chip.on{background:#ffffff
 .dot{width:.6rem;height:.6rem;border-radius:50%;display:inline-block}\
 .brain-note{position:absolute;left:.8rem;bottom:.6rem;font-size:.75rem;color:#8890b0}\
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.7rem;margin:1rem 0}\
-.stat{border:1px solid #8883;border-radius:12px;padding:.7rem .9rem}.stat b{display:block;font-size:1.6rem;line-height:1.2}\
-.stat span{font-size:.8rem;opacity:.7}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(19rem,1fr));gap:1rem}\
-.card{border:1px solid #8883;border-radius:12px;padding:.4rem 1rem 1rem}.card h2{margin-top:.6rem}\
+.stat{background:#fff;border:1px solid #e1e6dd;border-radius:12px;padding:.7rem .9rem}.stat b{display:block;font-size:1.6rem;line-height:1.2}\
+.stat span{font-size:.8rem;opacity:.7}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:1rem}\
+.card{background:#fff;border:1px solid #e1e6dd;border-radius:12px;padding:.4rem 1rem 1rem}.card h2{margin-top:.6rem}\
 .stack{display:flex;height:.9rem;border-radius:999px;overflow:hidden;margin:.5rem 0 .7rem;background:#8882}\
 .stack i{display:block;height:100%}.rows{list-style:none;padding:0;margin:0}.rows li{display:flex;gap:.5rem;align-items:center;\
 padding:.18rem 0}.rows li .grow{flex:1}.meter{flex:1;height:.45rem;border-radius:999px;background:#8882;overflow:hidden}\

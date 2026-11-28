@@ -5,7 +5,7 @@ use orbit_embed::{Embedder, OpenRouter, QueryCache};
 use orbit_index::{DenseIndexer, RawIndexer};
 use orbit_ledger::MIGRATOR;
 use orbit_server::{AppState, config, indexing, routes};
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 
 /// Distinct query vectors kept in memory (~16 KB each at 4096 dimensions).
 const QUERY_CACHE: usize = 2_048;
@@ -56,20 +56,21 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
-    let state = Arc::new(AppState::new(
+    let mut state = AppState::new(
         pool,
         config.tenant_id,
         config.owner_key.clone(),
         &config.public_url,
         embedder,
-    ));
-    let router = routes::router(state, config.allowed_hosts.clone());
+    );
 
     let listener = tokio::net::TcpListener::bind(&config.bind)
         .await
         .with_context(|| format!("cannot bind {}", config.bind))?;
+    state.ui_setup = orbit_server::ui::clients::LocalSetup::from_env(&state.issuer, listener.local_addr()?);
+    let router = routes::router(Arc::new(state), config.allowed_hosts);
     tracing::info!("orbit listening on {} as {}", config.bind, config.public_url);
-    axum::serve(listener, router)
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async {
             tokio::signal::ctrl_c().await.ok();
         })

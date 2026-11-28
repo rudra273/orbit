@@ -12,7 +12,7 @@ pub enum Profile {
 }
 
 impl Profile {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Profile::CodingAgent => "coding_agent",
             Profile::ReadOnly => "read_only",

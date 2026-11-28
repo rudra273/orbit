@@ -18,4 +18,8 @@ clap.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile = "3"
 tokio.workspace = true
+toml_edit = "0.25"
+jsonc-parser = { version = "0.29", features = ["serde"] }
+dialoguer = { version = "0.12", default-features = false }

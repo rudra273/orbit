@@ -18,6 +18,7 @@
 //! | `POST /ui/login`, `/ui/logout` | Sign in and out |
 
 pub mod brain;
+pub mod clients;
 pub mod page;
 pub mod session;
 
@@ -39,6 +40,8 @@ use uuid::Uuid;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
+        .merge(clients::router())
+        .route("/", get(|| async { Redirect::to("/ui") }))
         .route("/ui", get(home))
         .route("/ui/brain", get(brain_page))
         .route("/ui/login", get(login_page).post(login))
@@ -69,15 +72,42 @@ fn to_login() -> Response {
 
 /// A page inside the signed-in layout.
 fn layout(title: &str, s: &Session, body: &str) -> Response {
-    let nav = format!(
-        "<nav><a href=\"/ui\"><b>Orbit</b></a><a href=\"/ui/brain\">Brain</a><a href=\"/ui/review\">Review</a>\
-         <form method=get action=\"/ui/search\" style=\"margin:0;flex:1;min-width:12rem\">\
-         <input type=search name=q placeholder=\"Ask your memory\" aria-label=Search></form>\
-         <form method=post action=\"/ui/logout\" style=\"margin:0\"><input type=hidden name=csrf value=\"{}\">\
-         <button>Sign out</button></form></nav>",
-        esc(&s.csrf)
-    );
-    html(StatusCode::OK, title, &format!("{nav}{body}"))
+    workspace(StatusCode::OK, title, s, body)
+}
+
+fn workspace(status: StatusCode, title: &str, s: &Session, body: &str) -> Response {
+    let nav: String = [
+        ("/ui", "Overview", "◇", title == "Orbit"),
+        ("/ui/brain", "Brain", "◎", title.starts_with("Brain")),
+        ("/ui/review", "Review", "✓", title.starts_with("Review")),
+        (
+            "/ui/clients",
+            "Connected clients",
+            "↔",
+            title.starts_with("Connected clients"),
+        ),
+    ]
+    .into_iter()
+    .map(|(href, name, icon, active)| {
+        format!(
+            "<a href=\"{href}\"{}><span class=nav-mark aria-hidden=true>{icon}</span>{name}</a>",
+            if active { " aria-current=page" } else { "" },
+        )
+    })
+    .collect();
+    html(
+        status,
+        title,
+        &format!(
+            "<div class=shell><aside class=sidebar>{}<nav aria-label=\"Workspace\">{nav}</nav><footer>\
+         <form method=post action=\"/ui/logout\"><input type=hidden name=csrf value=\"{}\"><button>Sign out</button></form>\
+         </footer></aside><div class=workspace><header class=topbar><span class=workspace-label>Personal workspace</span>\
+         <form method=get action=\"/ui/search\"><input type=search name=q placeholder=\"Search memory…\" aria-label=\"Search memory\">\
+         <button class=secondary>Search</button></form></header><main class=content id=main>{body}</main></div></div>",
+            page::BRAND,
+            esc(&s.csrf),
+        ),
+    )
 }
 
 fn failure(status: StatusCode, message: &str) -> Response {
@@ -85,8 +115,10 @@ fn failure(status: StatusCode, message: &str) -> Response {
         status,
         "Orbit",
         &format!(
-            "<p class=warn>{}</p><p><a href=\"/ui\">Back to Orbit</a></p>",
-            esc(message)
+            "<main class=standalone>{}<div class=panel><h1>Request could not be completed</h1>\
+         <p class=warn>{}</p><a href=\"/ui\">Back to Orbit</a></div></main>",
+            page::BRAND,
+            esc(message),
         ),
     )
 }
@@ -110,16 +142,21 @@ async fn login_page(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
 
 fn login_form(status: StatusCode, error: Option<&str>) -> Response {
     let error = error
-        .map(|e| format!("<p class=warn>{}</p>", esc(e)))
+        .map(|e| format!("<p class=\"notice warn\" role=alert>{}</p>", esc(e)))
         .unwrap_or_default();
     html(
         status,
         "Sign in to Orbit",
         &format!(
-            "<h1>Orbit</h1>{error}<form method=post action=\"/ui/login\">\
-             <label>Owner key (<code>ORBIT_TOKEN</code>)<br><input type=password name=owner_key autocomplete=current-password \
-             required autofocus></label><p><button>Sign in</button></p></form>\
-             <p class=muted>The key is checked once; a session cookie keeps you signed in for 12 hours.</p>"
+            "<main class=auth-frame><div class=auth-art>{}{}<div><h2>Your second brain.</h2>\
+         <p>Keep track of what you learn, decide, and want to remember. Share context with the AI tools you choose.</p></div></div>\
+         <div class=auth-content><div class=auth-form><p class=eyebrow>Owner access</p><h1>Sign in to Orbit</h1>\
+         <p class=lede>Open your personal memory workspace.</p>{error}<form method=post action=\"/ui/login\">\
+         <label for=owner-key>Owner key</label><input id=owner-key type=password name=owner_key autocomplete=current-password \
+         aria-describedby=key-hint required autofocus><p class=\"muted hint\" id=key-hint>Use your <code>ORBIT_TOKEN</code> from Orbit’s configuration.</p>\
+         <button>Sign in</button></form></div></div></main>",
+            page::BRAND,
+            page::ORBIT_ART,
         ),
     )
 }
@@ -204,7 +241,7 @@ fn belief_row(b: &BeliefItem) -> String {
 
 fn belief_table(items: &[BeliefItem]) -> String {
     if items.is_empty() {
-        return "<p class=muted>Nothing recorded.</p>".into();
+        return "<p class=empty>Nothing recorded yet.</p>".into();
     }
     format!(
         "<table><tr><th>Belief</th><th>Labels</th><th>Since</th></tr>{}</table>",
@@ -233,38 +270,44 @@ async fn home(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respons
         (Err(e), _) | (_, Err(e)) => return internal(e),
     };
     let (facts, guesses): (Vec<BeliefItem>, Vec<BeliefItem>) = about_me.into_iter().partition(BeliefItem::servable);
+    let project_count = projects.len();
     let projects: String = if projects.is_empty() {
-        "<p class=muted>No projects yet.</p>".into()
+        "<p class=empty>No projects yet.</p>".into()
     } else {
         format!(
-            "<ul>{}</ul>",
+            "<ul class=project-list>{}</ul>",
             projects
                 .iter()
                 .map(|(id, name)| format!("<li><a href=\"/ui/about/{}\">{}</a></li>", id.simple(), esc(name)))
                 .collect::<String>()
         )
     };
-    let review = if reviews > 0 {
-        format!("<p><a href=\"/ui/review\"><b>{reviews}</b> waiting for your review</a></p>")
-    } else {
-        "<p class=muted>Nothing waiting for review.</p>".into()
-    };
     layout(
         "Orbit",
         &s,
         &format!(
-            "<h1>Your memory</h1><p><a href=\"/ui/brain\"><b>See your brain →</b></a> \
-             <span class=muted>every memory as a graph, with what it adds up to</span></p>{review}<h2>About you</h2>{}{}<h2>Projects</h2>{projects}",
+            "<header class=page-head><p class=eyebrow>Overview</p><h1>Your memory</h1>\
+         <p class=lede>Revisit what you’ve learned, the decisions you’ve made, and the projects you’re working on.</p></header>\
+         <section class=\"panel hero\">{}<h2>Explore your brain</h2>\
+         <p>Follow the connections between the people, projects, and decisions Orbit remembers.</p>\
+         <div class=actions><a class=button href=\"/ui/brain\">Open Brain <span aria-hidden=true>→</span></a>\
+         <a class=hero-link href=\"/ui/clients\">Connect a client</a></div></section>\
+         <div class=summary><a class=panel href=\"/ui/brain\"><b>{}</b> memories about you</a>\
+         <div class=panel><b>{project_count}</b> projects</div><a class=panel href=\"/ui/review\"><b>{reviews}</b> waiting for your review</a></div>\
+         <div class=columns><div><section class=panel><h2>About you</h2>{}</section>{}</div>\
+         <section class=panel><h2>Projects</h2>{projects}</section></div>",
+            page::ORBIT_ART,
+            facts.len() + guesses.len(),
             belief_table(&facts),
             if guesses.is_empty() {
                 String::new()
             } else {
                 format!(
-                    "<h2>Orbit's guesses about you</h2><p class=muted>Inferred from your repeated choices; \
-                     never given to an AI as fact until you confirm them.</p>{}",
+                    "<section class=panel><h2>Orbit's guesses about you</h2>\
+                     <p class=muted>Review inferences before they become part of what Orbit shares as fact.</p>{}</section>",
                     belief_table(&guesses)
                 )
-            }
+            },
         ),
     )
 }
@@ -332,10 +375,10 @@ async fn brain_page(State(state): State<Arc<AppState>>, headers: HeaderMap, Quer
         "Brain · Orbit",
         &s,
         &format!(
-            "{style}<h1>Your brain</h1><div class=stats>{stats}</div>\
+            "{style}<header class=page-head><h1>Your brain</h1><p class=lede>Explore connections between the things Orbit remembers.</p></header>\
+             <div class=stats>{stats}</div>\
              <div class=brain-wrap>{svg}{bar}</div>\
-             <div class=card><h2>The high-level points</h2><ul class=points>{points}</ul></div>\
-             <div style=\"height:1rem\"></div>{cards}",
+             <div class=panel><h2>Memory overview</h2><ul class=points>{points}</ul></div>{cards}",
             style = brain::STYLE,
             stats = brain::stats(&overview),
             svg = brain::svg(&graph, focus_name.as_ref().map(|(id, _)| id.as_str())),
@@ -402,7 +445,7 @@ async fn search(
         "Search · Orbit",
         &s,
         &format!(
-            "<h1>{}</h1><p>Status: <span class=tag>{}</span></p><h2>Beliefs</h2>{}{}{}<h2>Conversation</h2>{}",
+            "<header class=page-head><p class=eyebrow>Search memory</p><h1>{}</h1><span class=tag>{}</span></header><section class=panel><h2>Beliefs</h2>{}{}{}</section><section class=panel><h2>Conversation</h2>{}</section>",
             esc(&q),
             esc(&status),
             belief_table(&result.beliefs),
@@ -417,7 +460,7 @@ async fn search(
                 format!("<ul class=muted>{gaps}</ul>")
             },
             if hits.is_empty() {
-                "<p class=muted>No turns matched.</p>".into()
+                "<p class=empty>No turns matched.</p>".into()
             } else {
                 hits
             }
@@ -465,7 +508,11 @@ async fn about(
     layout(
         &format!("{name} · Orbit"),
         &s,
-        &format!("<h1>{}</h1>{notice}{}", esc(&name), belief_table(&beliefs)),
+        &format!(
+            "<header class=page-head><h1>{}</h1></header>{notice}<section class=panel>{}</section>",
+            esc(&name),
+            belief_table(&beliefs)
+        ),
     )
 }
 
@@ -586,7 +633,7 @@ async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id)
         &format!("{} · Orbit", b.text),
         &s,
         &format!(
-            "<h1>{}</h1>{facts}{}<h2>Why Orbit believes it</h2><ol>{claims}</ol><h2>History</h2>{}{forms}",
+            "<header class=page-head><p class=eyebrow>Belief details</p><h1>{}</h1></header><section class=panel>{facts}{}<h2>Why Orbit believes it</h2><ol>{claims}</ol></section><section class=panel><h2>History</h2>{}</section><section class=panel>{forms}</section>",
             esc(&b.text),
             if reviews.is_empty() {
                 String::new()
@@ -709,10 +756,10 @@ async fn review(State(state): State<Arc<AppState>>, headers: HeaderMap, Query(no
         "Review · Orbit",
         &s,
         &format!(
-            "<h1>Waiting for your review</h1>{notice}<p class=muted>Open an item to confirm, correct or retract it; \
-             doing so settles it. Dismiss leaves the memory as it is.</p>{}",
+            "<header class=page-head><h1>Waiting for your review</h1><p class=lede>Check inferences, disagreements, and corrections.</p></header>\
+             {notice}<section class=panel>{}</section>",
             if rows.is_empty() {
-                "<p class=muted>Nothing waiting.</p>".to_string()
+                "<p class=empty>Nothing waiting.</p>".to_string()
             } else {
                 format!("<table><tr><th>Why</th><th>What</th><th></th></tr>{rows}</table>")
             }

@@ -177,6 +177,37 @@ async fn the_owner_signs_in_reads_an_inference_and_confirms_it(pool: PgPool) {
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(csp.contains("default-src 'none'") && csp.contains("form-action 'self'"));
     assert!(!home.contains("<script"));
+    assert!(home.contains("Connect a client"));
+    let (status, _, clients) = send(&app, get("/ui/clients", c)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(clients.contains("No active client grants."));
+    let csrf = field(&clients, "csrf");
+    let (status, _, preview) = send(
+        &app,
+        post(
+            "/ui/clients/setup",
+            c,
+            &[
+                ("csrf", &csrf),
+                ("action", "preview"),
+                ("client", "claude-code"),
+                ("client", "codex"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(preview.contains("--client claude-code --client codex"));
+    let (status, _, _) = send(
+        &app,
+        post(
+            "/ui/clients/setup",
+            c,
+            &[("csrf", &csrf), ("action", "apply"), ("client", "codex")],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
     let guesses = home
         .find("Orbit's guesses about you")
         .expect("the inference is shown apart");

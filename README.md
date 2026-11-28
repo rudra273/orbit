@@ -1,7 +1,8 @@
 # Orbit
 
-A persistent memory that belongs to one person and is shared by every AI they use.
-One brain per deployment, running in its owner's cloud.
+Orbit is a personal second brain you own. Use it to revisit what you’ve learned and decided, and share that context with the AI tools you choose. Each deployment runs one brain for its owner.
+
+**Product Milestone 2** adds direct chat with Orbit. Orbit will act as an assistant that can draw on your memories, decisions, and project context.
 
 The design is in [docs/](docs/README.md).
 
@@ -120,6 +121,27 @@ What you write there is stored as your own words (`user_direct`), so it outranks
 ## Connect an AI client
 
 The MCP endpoint is `http://127.0.0.1:8787/mcp` (or `ORBIT_PUBLIC_URL` + `/mcp`). Every client connects under a **grant**: which tools it may call (scopes), which projects it may see, whether it sees memory that belongs to no project, a sensitivity ceiling, and an expiry. The owner key (`ORBIT_TOKEN`) is for REST, the CLI and hooks; MCP refuses it.
+
+If you started Orbit with `make run`, sign in at [Orbit](http://127.0.0.1:8787/ui) and open **Connected clients**. Choose your clients, review the configuration files, and apply setup. You can also see and revoke active grants from this screen.
+
+Browser setup writes configuration on the machine running Orbit. It is available when Orbit listens on loopback, the browser opens that same origin, and the server has an absolute `ORBIT_SETUP_BIN` path to the local Orbit CLI. `make run` supplies that path. On a remote deployment, the screen generates a command to run on the client machine.
+
+From a terminal, `make setup` opens the client selection. Restart the selected clients after setup. For a remote deployment, set `ORBIT_URL` to its configured `ORBIT_PUBLIC_URL` before running setup.
+
+Setup registers Claude Code and Codex as OAuth clients. Choose **Authenticate** for Orbit in the client's MCP settings when prompted, then approve the grant in your browser. On the command line, use `claude mcp login orbit` or `codex mcp login orbit`.
+
+Claude Desktop, Cursor, Gemini CLI, OpenCode, VS Code, and Copilot CLI each get their own static token. By default these grants have read-only access to general memory up to work sensitivity. Claude Desktop launches the Orbit CLI at the path used to run setup, so use an installed binary if you intend to remove the build directory.
+
+With `ORBIT_TOKEN` in the environment, you can also select clients explicitly. `--dry-run` previews changes without contacting the server. To apply without a prompt, replace it with `--yes`.
+
+```bash
+orbit setup --client claude-code --client codex --dry-run
+orbit setup --client cursor --profile coding-agent --project Orbit --yes
+```
+
+Static grants expire after 90 days by default. To replace one, revoke it with `orbit grant revoke`, remove the client's `orbit` entry, and rerun setup. Setup preserves other MCP entries and refuses to replace an existing Orbit entry with different settings.
+
+### Manual setup
 
 **Clients that can do OAuth** find Orbit's authorization server from the `401` challenge, and the owner approves them on Orbit's consent page with the owner key. Orbit accepts clients that publish a Client ID Metadata Document (an `https` `client_id`), and clients the owner registers by hand:
 

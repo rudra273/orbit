@@ -7,6 +7,8 @@ mod export;
 mod grant;
 mod hook;
 mod import;
+mod mcp_stdio;
+mod setup;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -26,6 +28,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Connect local AI clients to Orbit's MCP server.
+    Setup(setup::Options),
+    /// Bridge a local client's MCP stdio transport to Orbit's HTTP endpoint.
+    #[command(hide = true)]
+    McpStdio,
     /// Import an agent's session history.
     Import {
         #[command(subcommand)]
@@ -140,6 +147,8 @@ pub enum Source {
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Command::Setup(options) => setup::run(&cli.url, cli.token, options).await,
+        Command::McpStdio => mcp_stdio::run(&cli.url).await,
         Command::Import {
             from,
             dry_run,

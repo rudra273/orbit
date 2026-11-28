@@ -7,7 +7,7 @@
 
 use crate::{
     oauth::Validated,
-    ui::page::{esc, html},
+    ui::page::{BRAND, esc, html},
 };
 use axum::{http::StatusCode, response::Response};
 use orbit_auth::{Client, Profile};
@@ -78,10 +78,10 @@ pub fn page(v: &Validated, projects: &[(Uuid, String)], error: Option<&str>) -> 
         ""
     };
     let body = format!(
-        "<h1>Connect {name} to Orbit?</h1>\
-         {error}\
-         <p><b>{name}</b> <span class=muted>({id})</span> asks to use your memory.<br>\
-         It will be sent back to <code>{host}</code>.</p>{local_warning}\
+        "<main class=standalone>{BRAND}<header class=page-head><p class=eyebrow>Client authorization</p>\
+         <h1>Connect {name} to Orbit?</h1><p class=lede>Choose which tools and memories this client can access.</p></header>\
+         <section class=panel>{error}\
+         <p><b>{name}</b> <span class=muted>({id})</span><br>Callback <code>{host}</code></p>{local_warning}\
          <form method=post action=\"/oauth/authorize\">{hidden}\
          <fieldset><legend>What it may do</legend>{profiles}</fieldset>\
          <fieldset><legend>What it may see</legend>{project_boxes}\
@@ -91,8 +91,8 @@ pub fn page(v: &Validated, projects: &[(Uuid, String)], error: Option<&str>) -> 
          <label>Up to sensitivity <select name=ceiling>{ceilings}</select></label><br>\
          <label>For <input type=number name=days value=90 min=1 max=365> days</label></fieldset>\
          <p><label>Owner key <input type=password name=owner_key autocomplete=current-password required></label></p>\
-         <button name=decision value=approve>Allow</button><button name=decision value=deny formnovalidate>Deny</button>\
-         </form>",
+         <div class=actions><button name=decision value=approve>Allow access</button>\
+         <button name=decision value=deny formnovalidate>Deny</button></div></form></section></main>",
         name = esc(&v.client.client_name),
         id = esc(&v.client.client_id),
         host = esc(&localhost),
@@ -108,7 +108,10 @@ pub fn error_page(message: &str) -> Response {
     html(
         StatusCode::BAD_REQUEST,
         "Orbit: cannot connect",
-        &format!("<h1>This connection request is not valid</h1><p>{}</p>", esc(message)),
+        &format!(
+            "<main class=standalone>{BRAND}<div class=panel><h1>This connection request is not valid</h1><p>{}</p></div></main>",
+            esc(message)
+        ),
     )
 }
 

@@ -42,6 +42,7 @@ pub struct AppState {
     pub resource: String,
     /// The owner's signed-in UI sessions.
     pub ui: ui::session::Sessions,
+    pub ui_setup: Option<ui::clients::LocalSetup>,
 }
 
 impl AppState {
@@ -62,6 +63,7 @@ impl AppState {
             resource: format!("{issuer}/mcp"),
             issuer,
             ui: Default::default(),
+            ui_setup: None,
         }
     }
 }

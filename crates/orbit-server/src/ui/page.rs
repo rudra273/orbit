@@ -8,18 +8,9 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 
-const STYLE: &str = "body{font:15px/1.5 system-ui,sans-serif;max-width:52rem;margin:1.5rem auto;padding:0 1rem;\
-color:#1d1d1f;background:#fff}a{color:#0b57d0}h1{font-size:1.4rem}h2{font-size:1.1rem;margin-top:1.6rem}\
-fieldset{border:1px solid #ccc;border-radius:6px;margin:1rem 0}.warn{color:#a40000}.ok{color:#176b2c}\
-.muted{color:#666}code{background:#f3f3f3;padding:0 .25rem}button{padding:.35rem .9rem;margin-right:.5rem}\
-nav{display:flex;gap:1rem;align-items:center;border-bottom:1px solid #ddd;padding-bottom:.6rem;flex-wrap:wrap}\
-nav form{margin-left:auto}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.3rem .4rem;\
-border-bottom:1px solid #eee;vertical-align:top}.tag{display:inline-block;border:1px solid #bbb;border-radius:4px;\
-padding:0 .35rem;font-size:.8rem;margin-right:.25rem}.quote{border-left:3px solid #ccc;padding:.3rem .7rem;\
-margin:.4rem 0;white-space:pre-wrap;overflow-wrap:anywhere}mark{background:#fff1a8}input[type=text],\
-input[type=password],input[type=search],textarea{width:100%;box-sizing:border-box;padding:.35rem;font:inherit}\
-@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#eee}a{color:#8ab4f8}.warn{color:#ff8a80}code{background:#333}.muted{color:#aaa}\
-td,th{border-color:#333}nav{border-color:#444}mark{background:#6b5d00;color:#fff}.ok{color:#6fd08c}}";
+const STYLE: &str = include_str!("style.css");
+pub const BRAND: &str = "<a class=brand href=\"/ui\"><span class=brand-mark aria-hidden=true></span>Orbit</a>";
+pub const ORBIT_ART: &str = "<div class=orbit-art aria-hidden=true><i></i><i></i><i></i><i></i></div>";
 
 /// A complete page with Orbit's headers.
 pub fn html(status: StatusCode, title: &str, body: &str) -> Response {
