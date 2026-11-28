@@ -50,6 +50,14 @@ Fill in `ORBIT_TENANT_ID` (`uuidgen`) and `ORBIT_TOKEN` (`openssl rand -hex 32`,
 make run
 ```
 
+## Back up or move your brain
+
+Sign in and open **Backups → Download backup** to save a PostgreSQL archive. You can take a backup during normal use. The archive contains private memory. Store it securely and keep the displayed `ORBIT_TENANT_ID` alongside it. Store deployment secrets separately. `make run` uses the PostgreSQL tools in the local Compose service. Other deployments need `pg_dump` on the server and a database login that can dump all Orbit tables.
+
+For a move, select **Pause writes** before taking your final backup. Orbit lets in-flight memory changes finish, then pauses new changes and indexing while browsing and search remain available. The pause survives a restart on the source. **Resume writes** turns ingestion and indexing back on. Retry any imports or capture that failed during the pause.
+
+Restore the downloaded archive into an empty PostgreSQL 18 database with pgvector while the destination Orbit server is stopped. On a new PostgreSQL cluster, create the restricted role with `CREATE ROLE orbit_client NOLOGIN NOBYPASSRLS;`, then grant membership to the destination Orbit database login, for example `GRANT orbit_client TO orbit;`. Restore as the destination database owner to keep the archive’s table privileges, using `pg_restore --exit-on-error --single-transaction --no-owner --dbname=orbit orbit-backup.dump` with the destination connection settings. Start Orbit with the saved tenant ID. The restored instance starts with writes active. If the public URL changes, reconnect your MCP clients to the new address.
+
 ## Import your history
 
 With the server running, in another terminal:
@@ -130,7 +138,7 @@ From a terminal, `make setup` opens the client selection. Restart the selected c
 
 Setup registers Claude Code and Codex as OAuth clients. Choose **Authenticate** for Orbit in the client's MCP settings when prompted, then approve the grant in your browser. On the command line, use `claude mcp login orbit` or `codex mcp login orbit`.
 
-Claude Desktop, Cursor, Gemini CLI, OpenCode, VS Code, and Copilot CLI each get their own static token. By default these grants have read-only access to general memory up to work sensitivity. Claude Desktop launches the Orbit CLI at the path used to run setup, so use an installed binary if you intend to remove the build directory.
+Claude Desktop, Cursor, Gemini CLI, Antigravity, OpenCode, VS Code, and Copilot CLI each get their own static token. By default these grants have read-only access to general memory up to work sensitivity. Claude Desktop launches the Orbit CLI at the path used to run setup, so use an installed binary if you intend to remove the build directory.
 
 With `ORBIT_TOKEN` in the environment, you can also select clients explicitly. `--dry-run` previews changes without contacting the server. To apply without a prompt, replace it with `--yes`.
 

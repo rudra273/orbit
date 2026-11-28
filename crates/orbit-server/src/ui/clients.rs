@@ -21,12 +21,13 @@ use std::{
 };
 use tokio::{process::Command, sync::Mutex};
 
-const CLIENTS: [(&str, &str, bool); 8] = [
+const CLIENTS: [(&str, &str, bool); 9] = [
     ("claude-code", "Claude Code", true),
     ("codex", "Codex", true),
     ("claude-desktop", "Claude Desktop", false),
     ("cursor", "Cursor", false),
     ("gemini-cli", "Gemini CLI", false),
+    ("antigravity", "Antigravity", false),
     ("open-code", "OpenCode", false),
     ("vs-code", "VS Code", false),
     ("copilot-cli", "Copilot CLI", false),

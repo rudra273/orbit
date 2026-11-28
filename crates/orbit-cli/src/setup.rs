@@ -54,6 +54,7 @@ enum Target {
     ClaudeDesktop,
     Cursor,
     GeminiCli,
+    Antigravity,
     OpenCode,
     VsCode,
     CopilotCli,
@@ -71,6 +72,7 @@ impl Target {
             Self::ClaudeDesktop => "Claude Desktop",
             Self::Cursor => "Cursor",
             Self::GeminiCli => "Gemini CLI",
+            Self::Antigravity => "Antigravity",
             Self::OpenCode => "OpenCode",
             Self::VsCode => "VS Code",
             Self::CopilotCli => "Copilot CLI",
@@ -94,6 +96,7 @@ impl Target {
             Self::ClaudeDesktop => home.join("Library/Application Support/Claude/claude_desktop_config.json"),
             Self::Cursor => home.join(".cursor/mcp.json"),
             Self::GeminiCli => config_root("GEMINI_CLI_HOME", home.to_path_buf()).join(".gemini/settings.json"),
+            Self::Antigravity => home.join(".gemini/config/mcp_config.json"),
             Self::OpenCode => {
                 let dir = config_root("XDG_CONFIG_HOME", home.join(".config")).join("opencode");
                 let jsonc = dir.join("opencode.jsonc");
@@ -147,6 +150,7 @@ impl Target {
             }),
             Self::Cursor => json!({"url":endpoint, "headers":header}),
             Self::GeminiCli => json!({"httpUrl":endpoint, "headers":header}),
+            Self::Antigravity => json!({"serverUrl":endpoint, "headers":header}),
             Self::OpenCode => json!({"type":"remote", "url":endpoint, "headers":header, "oauth":false, "enabled":true}),
             Self::CopilotCli => json!({"type":"http", "url":endpoint, "headers":header, "tools":["*"]}),
             Self::Codex => unreachable!("Codex uses TOML"),
@@ -658,6 +662,11 @@ mod tests {
                 let parsed: Value = serde_json::from_str(&written).unwrap();
                 assert_eq!(parsed[target.json_section()]["rea"]["command"], "rea");
                 assert!(parsed[target.json_section()]["orbit"].is_object());
+                if target == Target::Antigravity {
+                    let orbit = &parsed["mcpServers"]["orbit"];
+                    assert_eq!(orbit["serverUrl"], ENDPOINT);
+                    assert_eq!(orbit["headers"]["Authorization"], format!("Bearer {TOKEN}"));
+                }
             }
             plan.before = Some(written);
             assert!(plan.update(ENDPOINT, token).unwrap().is_none());

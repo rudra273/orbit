@@ -9,13 +9,14 @@
 use crate::{
     AppState,
     auth::{require_client, require_owner},
-    grants_api, mcp, oauth,
+    grants_api, mcp, oauth, writes,
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Request, State},
     http::StatusCode,
-    middleware,
+    middleware::{self, Next},
+    response::Response,
     routing::{get, post},
 };
 use orbit_ledger::{IncomingEvent, SourceSpec, admit};
@@ -25,7 +26,8 @@ use orbit_memory::{
     api::{
         self as memory_api, ConsolidateNextRequest, ConsolidateNextResult, ConsolidateSubmitRequest,
         ConsolidateSubmitResult, ContextRequest, ContextResult, Done, ExtractNextRequest, ExtractNextResult,
-        ExtractSubmitRequest, IntentionCloseRequest, ProjectRequest, ProjectResult, TimelineRequest, TimelineResult,
+        ExtractSubmitRequest, IntentionCloseRequest, ProjectAction, ProjectRequest, ProjectResult, TimelineRequest,
+        TimelineResult,
     },
 };
 use orbit_recall::{ExactRequest, ExactResult, SearchRequest, SearchResult};
@@ -41,25 +43,28 @@ pub fn router(state: Arc<AppState>, allowed_hosts: Vec<String>) -> Router {
     let mcp = Router::new()
         .nest_service("/mcp", mcp::service(state.clone(), allowed_hosts))
         .layer(middleware::from_fn_with_state(state.clone(), require_client));
-    let rest = Router::new()
+    let memory_writes = Router::new()
         .route(
             "/v1/ingest/events",
             post(ingest).layer(DefaultBodyLimit::max(INGEST_BODY_LIMIT)),
         )
-        .route("/v1/recall", post(recall))
-        .route("/v1/recall/exact", post(exact))
-        .route("/v1/context", post(context))
-        .route("/v1/project", post(project))
         .route("/v1/checkpoint", post(checkpoint))
         .route("/v1/intend", post(intend))
         .route("/v1/intention/close", post(intention_close))
-        .route("/v1/timeline", post(timeline))
         .route("/v1/remember", post(remember))
         .route("/v1/correct", post(correct))
         .route("/v1/extract/next", post(extract_next))
         .route("/v1/consolidate/next", post(consolidate_next))
         .route("/v1/consolidate/submit", post(consolidate_submit))
         .route("/v1/extract/submit", post(extract_submit))
+        .route_layer(middleware::from_fn_with_state(state.clone(), memory_write));
+    let rest = Router::new()
+        .route("/v1/recall", post(recall))
+        .route("/v1/recall/exact", post(exact))
+        .route("/v1/context", post(context))
+        .route("/v1/project", post(project))
+        .route("/v1/timeline", post(timeline))
+        .merge(memory_writes)
         .merge(grants_api::router())
         .layer(middleware::from_fn_with_state(state.clone(), require_owner));
     Router::new()
@@ -69,6 +74,13 @@ pub fn router(state: Arc<AppState>, allowed_hosts: Vec<String>) -> Router {
         .merge(rest)
         .with_state(state)
         .merge(mcp)
+}
+
+async fn memory_write(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
+    let Some(_permit) = state.writes.enter().await else {
+        return writes::rejected();
+    };
+    next.run(request).await
 }
 
 #[derive(Deserialize)]
@@ -188,6 +200,17 @@ async fn project(
     State(state): State<Arc<AppState>>,
     Json(request): Json<ProjectRequest>,
 ) -> Result<Json<ProjectResult>, ApiError> {
+    let _permit = if matches!(request.action, ProjectAction::Bind) {
+        Some(
+            state
+                .writes
+                .enter()
+                .await
+                .ok_or_else(|| (StatusCode::SERVICE_UNAVAILABLE, writes::PAUSED_MESSAGE.into()))?,
+        )
+    } else {
+        None
+    };
     memory_api::project(&state.memory, &request)
         .await
         .map(Json)

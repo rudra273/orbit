@@ -20,17 +20,7 @@ async fn main() -> anyhow::Result<()> {
         .context("cannot connect to PostgreSQL")?;
     MIGRATOR.run(&pool).await.context("migrations failed")?;
 
-    tokio::spawn(indexing::raw(RawIndexer::new(pool.clone(), config.tenant_id)));
-    tokio::spawn(indexing::settle(orbit_memory::Memory::new(
-        pool.clone(),
-        config.tenant_id,
-    )));
-    tokio::spawn(indexing::episodes(orbit_memory::Memory::new(
-        pool.clone(),
-        config.tenant_id,
-    )));
-
-    let embedder: Option<Arc<dyn Embedder>> = match &config.embedding {
+    let (embedder, dense): (Option<Arc<dyn Embedder>>, _) = match &config.embedding {
         Some(embedding) => {
             let embedder: Arc<dyn Embedder> = Arc::new(OpenRouter::new(
                 embedding.openrouter_key.clone(),
@@ -42,22 +32,16 @@ async fn main() -> anyhow::Result<()> {
                 embedding.space.clone(),
                 embedder.clone(),
             );
-            let state = indexer
-                .register()
-                .await
-                .context("cannot register the embedding space")?;
-            tracing::info!(space = %embedding.space.id, ?state, "dense channel on");
-            tokio::spawn(indexing::dense(indexer));
-            Some(Arc::new(QueryCache::new(embedder, QUERY_CACHE)) as Arc<dyn Embedder>)
+            (Some(Arc::new(QueryCache::new(embedder, QUERY_CACHE))), Some(indexer))
         }
         None => {
             tracing::warn!("OPENROUTER_API_KEY is not set: dense channel off, search is by words only");
-            None
+            (None, None)
         }
     };
 
     let mut state = AppState::new(
-        pool,
+        pool.clone(),
         config.tenant_id,
         config.owner_key.clone(),
         &config.public_url,
@@ -68,6 +52,17 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot bind {}", config.bind))?;
     state.ui_setup = orbit_server::ui::clients::LocalSetup::from_env(&state.issuer, listener.local_addr()?);
+    state.backup = Some(orbit_server::backup::Backup::new(config.database_url, config.tenant_id));
+    state.writes.load().await.context("could not load write pause")?;
+    tokio::spawn(indexing::raw(
+        RawIndexer::new(pool, config.tenant_id),
+        state.writes.clone(),
+    ));
+    tokio::spawn(indexing::settle(state.memory.clone(), state.writes.clone()));
+    tokio::spawn(indexing::episodes(state.memory.clone(), state.writes.clone()));
+    if let Some(indexer) = dense {
+        tokio::spawn(indexing::dense(indexer, state.writes.clone()));
+    }
     let router = routes::router(Arc::new(state), config.allowed_hosts);
     tracing::info!("orbit listening on {} as {}", config.bind, config.public_url);
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())

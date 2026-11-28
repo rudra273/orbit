@@ -17,6 +17,7 @@
 //! | `GET /ui/review` | Open review items |
 //! | `POST /ui/login`, `/ui/logout` | Sign in and out |
 
+mod backups;
 pub mod brain;
 pub mod clients;
 pub mod page;
@@ -41,6 +42,7 @@ use uuid::Uuid;
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .merge(clients::router())
+        .merge(backups::router())
         .route("/", get(|| async { Redirect::to("/ui") }))
         .route("/ui", get(home))
         .route("/ui/brain", get(brain_page))
@@ -80,6 +82,7 @@ fn workspace(status: StatusCode, title: &str, s: &Session, body: &str) -> Respon
         ("/ui", "Overview", "◇", title == "Orbit"),
         ("/ui/brain", "Brain", "◎", title.starts_with("Brain")),
         ("/ui/review", "Review", "✓", title.starts_with("Review")),
+        ("/ui/backups", "Backups", "↓", title.starts_with("Backups")),
         (
             "/ui/clients",
             "Connected clients",
@@ -659,6 +662,9 @@ async fn act(
         Ok(ok) => ok,
         Err(page) => return *page,
     };
+    let Some(_permit) = state.writes.enter().await else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, crate::writes::PAUSED_MESSAGE);
+    };
     let detail = match state.memory.belief_detail(&id).await {
         Ok(Some(d)) => d,
         Ok(None) => return failure(StatusCode::NOT_FOUND, "That belief is not believed any more."),
@@ -776,6 +782,9 @@ async fn dismiss(
     if let Err(page) = checked(&state, &headers, &body) {
         return *page;
     }
+    let Some(_permit) = state.writes.enter().await else {
+        return failure(StatusCode::SERVICE_UNAVAILABLE, crate::writes::PAUSED_MESSAGE);
+    };
     let Ok(id) = Uuid::parse_str(&id) else {
         return failure(StatusCode::NOT_FOUND, "No such review item.");
     };

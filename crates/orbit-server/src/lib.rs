@@ -10,6 +10,7 @@
 //! - [`ui`]: the owner's pages — browse, correct, review — signed in with the owner key.
 
 pub mod auth;
+pub mod backup;
 pub mod config;
 pub mod consent;
 pub mod grants_api;
@@ -18,6 +19,7 @@ pub mod mcp;
 pub mod oauth;
 pub mod routes;
 pub mod ui;
+pub mod writes;
 
 use orbit_auth::AuthStore;
 use orbit_embed::Embedder;
@@ -43,6 +45,8 @@ pub struct AppState {
     /// The owner's signed-in UI sessions.
     pub ui: ui::session::Sessions,
     pub ui_setup: Option<ui::clients::LocalSetup>,
+    pub backup: Option<backup::Backup>,
+    pub writes: Arc<writes::WriteGate>,
 }
 
 impl AppState {
@@ -56,6 +60,8 @@ impl AppState {
         let issuer = public_url.trim_end_matches('/').to_string();
         Self {
             ledger: Ledger::new(pool.clone(), tenant),
+            writes: Arc::new(writes::WriteGate::new(pool.clone(), tenant)),
+            backup: None,
             memory: orbit_memory::Memory::new(pool.clone(), tenant),
             auth: AuthStore::new(pool.clone(), tenant),
             recall: Recall::new(pool, tenant, embedder),

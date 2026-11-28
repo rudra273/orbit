@@ -181,6 +181,7 @@ async fn the_owner_signs_in_reads_an_inference_and_confirms_it(pool: PgPool) {
     let (status, _, clients) = send(&app, get("/ui/clients", c)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(clients.contains("No active client grants."));
+    assert!(clients.contains("value=\"antigravity\""));
     let csrf = field(&clients, "csrf");
     let (status, _, preview) = send(
         &app,
@@ -479,4 +480,50 @@ async fn the_brain_draws_every_belief_and_sums_it_up(pool: PgPool) {
     let (status, _, focused) = send(&app, get(&format!("/ui/brain?focus={}", heron.simple()), c)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(focused.contains("Around <b>Heron</b>") && focused.contains("class=ring"));
+}
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn backups_control_memory_writes_without_disabling_reads(pool: PgPool) {
+    let state = Arc::new(AppState::new(
+        pool.clone(),
+        T,
+        OWNER_KEY.into(),
+        "http://localhost:8787",
+        None,
+    ));
+    let app = routes::router(state.clone(), vec!["localhost".into()]);
+    assert_eq!(send(&app, get("/ui/backups", None)).await.0, StatusCode::SEE_OTHER);
+
+    let (_, headers, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap();
+    let (_, _, page) = send(&app, get("/ui/backups", Some(cookie))).await;
+    let csrf = field(&page, "csrf");
+    let action = |value| post("/ui/backups", Some(cookie), &[("csrf", &csrf), ("action", value)]);
+    assert_eq!(
+        send(&app, post("/ui/backups", Some(cookie), &[("action", "pause")]))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(send(&app, action("pause")).await.0, StatusCode::SEE_OTHER);
+    assert!(state.writes.paused());
+    let reloaded = orbit_server::writes::WriteGate::new(pool.clone(), T);
+    reloaded.load().await.unwrap();
+    assert!(reloaded.paused());
+
+    let ingest = || {
+        Request::post("/v1/ingest/events")
+            .header(header::AUTHORIZATION, format!("Bearer {OWNER_KEY}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"source":{"kind":"conversation","external_ref":"pause-test"},"events":[]}"#,
+            ))
+            .unwrap()
+    };
+    assert_eq!(send(&app, ingest()).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(send(&app, get("/ui/brain", Some(cookie))).await.0, StatusCode::OK);
+    assert_eq!(send(&app, action("resume")).await.0, StatusCode::SEE_OTHER);
+    assert!(!state.writes.paused());
+    assert_eq!(send(&app, ingest()).await.0, StatusCode::OK);
 }

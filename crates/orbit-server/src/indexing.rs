@@ -1,16 +1,21 @@
 //! Background tasks that keep the indexes up to date with the ledger.
 
+use crate::writes::WriteGate;
 use orbit_index::{DenseIndexer, RawIndexer};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 const RAW_BATCH: i64 = 500;
 /// Feed entries per dense round; each round is one or a few provider requests.
 const DENSE_BATCH: i64 = 200;
 
 /// Full-text and literal indexing.
-pub async fn raw(indexer: RawIndexer) {
+pub async fn raw(indexer: RawIndexer, writes: Arc<WriteGate>) {
     loop {
-        match indexer.run_once(RAW_BATCH).await {
+        let result = {
+            let _permit = writes.wait().await;
+            indexer.run_once(RAW_BATCH).await
+        };
+        match result {
             Ok(n) if n > 0 => tracing::debug!(indexed = n, "raw index advanced"),
             Ok(_) => tokio::time::sleep(Duration::from_secs(1)).await,
             Err(error) => {
@@ -22,9 +27,13 @@ pub async fn raw(indexer: RawIndexer) {
 }
 
 /// Beliefs resting on claims that were retracted since (erased evidence) are recomputed.
-pub async fn settle(memory: orbit_memory::Memory) {
+pub async fn settle(memory: orbit_memory::Memory, writes: Arc<WriteGate>) {
     loop {
-        match memory.settle().await {
+        let result = {
+            let _permit = writes.wait().await;
+            memory.settle().await
+        };
+        match result {
             Ok(n) if n > 0 => tracing::info!(slots = n, "beliefs recomputed after retraction"),
             Ok(_) => {}
             Err(error) => tracing::error!(%error, "settling beliefs failed"),
@@ -34,9 +43,13 @@ pub async fn settle(memory: orbit_memory::Memory) {
 }
 
 /// Segmentation and salience: new turns are assigned to episodes, and episodes to tiers.
-pub async fn episodes(memory: orbit_memory::Memory) {
+pub async fn episodes(memory: orbit_memory::Memory, writes: Arc<WriteGate>) {
     loop {
-        match memory.segment_once().await {
+        let result = {
+            let _permit = writes.wait().await;
+            memory.segment_once().await
+        };
+        match result {
             Ok(n) if n > 0 => tracing::debug!(conversations = n, "episodes advanced"),
             Ok(_) => tokio::time::sleep(Duration::from_secs(2)).await,
             Err(error) => {
@@ -48,10 +61,28 @@ pub async fn episodes(memory: orbit_memory::Memory) {
 }
 
 /// Embedding. A failing provider only delays the dense channel; it backs off up to five minutes.
-pub async fn dense(indexer: DenseIndexer) {
+pub async fn dense(indexer: DenseIndexer, writes: Arc<WriteGate>) {
+    loop {
+        let result = {
+            let _permit = writes.wait().await;
+            indexer.register().await
+        };
+        match result {
+            Ok(state) => {
+                tracing::info!(?state, "dense channel on");
+                break;
+            }
+            Err(error) => tracing::error!(%error, "dense registration failed; retrying"),
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
     let mut backoff = Duration::from_secs(10);
     loop {
-        match indexer.run_once(DENSE_BATCH).await {
+        let result = {
+            let _permit = writes.wait().await;
+            indexer.run_once(DENSE_BATCH).await
+        };
+        match result {
             Ok(n) => {
                 backoff = Duration::from_secs(10);
                 if n > 0 {

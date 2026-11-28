@@ -9,7 +9,7 @@
 //!
 //! The authenticated [`Principal`] is put in the request's extensions for handlers.
 
-use crate::{AppState, mcp};
+use crate::{AppState, mcp, writes};
 use axum::{
     body::{Body, to_bytes},
     extract::{Request, State},
@@ -73,6 +73,17 @@ pub async fn require_client(State(state): State<Arc<AppState>>, request: Request
             &needed,
         );
     }
+    let _permit = if [Scope::Write, Scope::Correct, Scope::Learn]
+        .into_iter()
+        .any(|scope| needed.contains(scope))
+    {
+        let Some(permit) = state.writes.enter().await else {
+            return writes::rejected();
+        };
+        Some(permit)
+    } else {
+        None
+    };
     let mut request = Request::from_parts(parts, Body::from(bytes));
     request.extensions_mut().insert(principal);
     next.run(request).await

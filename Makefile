@@ -8,7 +8,7 @@ db-down:       ## stop it (data is kept in the orbit-pg volume)
 
 run:           ## run the engine; needs .env
 	cargo build -p orbit-cli
-	set -a && . ./.env && set +a && ORBIT_SETUP_BIN="$${ORBIT_SETUP_BIN:-$${CARGO_TARGET_DIR:-$(CURDIR)/target}/debug/orbit}" cargo run -p orbit-server
+	set -a && . ./.env && set +a && ORBIT_SETUP_BIN="$${ORBIT_SETUP_BIN:-$${CARGO_TARGET_DIR:-$(CURDIR)/target}/debug/orbit}" ORBIT_BACKUP_COMPOSE_FILE="$(CURDIR)/docker-compose.yml" cargo run -p orbit-server
 
 setup:         ## connect local AI clients; needs a running engine and .env
 	set -a && . ./.env && set +a && cargo run -q -p orbit-cli -- setup
