@@ -5,6 +5,8 @@
 //! put in front of queries and documents — and an [`Embedder`] turns text into vectors of a space.
 
 mod cache;
+#[cfg(feature = "gemma2")]
+pub mod gemma2;
 mod openrouter;
 mod space;
 #[cfg(any(test, feature = "testing"))]
@@ -26,6 +28,10 @@ pub enum Role {
 
 #[derive(Debug, thiserror::Error)]
 pub enum EmbedError {
+    #[error("embeddings are disabled")]
+    Disabled,
+    #[error("local embedding failed: {0}")]
+    Local(String),
     #[error("embedding request failed: {0}")]
     Transport(#[from] reqwest::Error),
     #[error("embedding provider answered {status}: {body}")]

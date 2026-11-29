@@ -771,13 +771,11 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
- "ndarray",
- "ort",
+ "orbit-embed",
  "reqwest",
  "serde",
  "serde_json",
  "sqlx",
- "tokenizers",
  "tokio",
  "uuid",
 ]
@@ -1988,10 +1986,14 @@ dependencies = [
 name = "orbit-embed"
 version = "0.0.1"
 dependencies = [
+ "anyhow",
+ "ndarray",
+ "ort",
  "reqwest",
  "serde",
  "serde_json",
  "thiserror",
+ "tokenizers",
  "tokio",
  "tracing",
 ]

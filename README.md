@@ -126,6 +126,10 @@ With the server running, open `/ui` (locally <http://127.0.0.1:8787/ui>) and sig
 
 What you write there is stored as your own words (`user_direct`), so it outranks anything an AI relayed, and confirming an inference makes it `stated`. The pages run no scripts. The session cookie lasts 12 hours and ends when the server restarts.
 
+Open **Settings → Embeddings** to pick a model and vector size, or choose **Off** for keyword and exact lookup. Orbit builds each model-and-size combination in its own pgvector space. Keyword and exact lookup stay available during indexing, and switching back can reuse an earlier index. Your selection survives a restart. OpenRouter requires an API key in the server configuration.
+
+For fully local embeddings, place `tokenizer.json` and `onnx/model_quantized.onnx` with its `onnx/model_quantized.onnx_data` weights from the [EmbeddingGemma 2 ONNX export](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/main) under `models/embeddinggemma-2`, or set `ORBIT_GEMMA_DIR` to an absolute model directory. Orbit loads the text encoder on demand. With the files installed, Gemma at 768 dimensions is the default for a brain with no saved embedding preference. The settings page also offers 512, 256, and 128 dimensions.
+
 ## Connect an AI client
 
 The MCP endpoint is `http://127.0.0.1:8787/mcp` (or `ORBIT_PUBLIC_URL` + `/mcp`). Every client connects under a **grant**: which tools it may call (scopes), which projects it may see, whether it sees memory that belongs to no project, a sensitivity ceiling, and an expiry. The owner key (`ORBIT_TOKEN`) is for REST, the CLI and hooks; MCP refuses it.

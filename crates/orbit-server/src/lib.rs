@@ -13,6 +13,7 @@ pub mod auth;
 pub mod backup;
 pub mod config;
 pub mod consent;
+pub mod embeddings;
 pub mod grants_api;
 pub mod indexing;
 pub mod mcp;
@@ -46,6 +47,7 @@ pub struct AppState {
     pub ui: ui::session::Sessions,
     pub ui_setup: Option<ui::clients::LocalSetup>,
     pub backup: Option<backup::Backup>,
+    pub embeddings: Option<Arc<embeddings::EmbeddingSettings>>,
     pub writes: Arc<writes::WriteGate>,
 }
 
@@ -62,6 +64,7 @@ impl AppState {
             ledger: Ledger::new(pool.clone(), tenant),
             writes: Arc::new(writes::WriteGate::new(pool.clone(), tenant)),
             backup: None,
+            embeddings: None,
             memory: orbit_memory::Memory::new(pool.clone(), tenant),
             auth: AuthStore::new(pool.clone(), tenant),
             recall: Recall::new(pool, tenant, embedder),

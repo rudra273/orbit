@@ -527,3 +527,116 @@ async fn backups_control_memory_writes_without_disabling_reads(pool: PgPool) {
     assert!(!state.writes.paused());
     assert_eq!(send(&app, ingest()).await.0, StatusCode::OK);
 }
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn embedding_settings_gate_both_roles_and_survive_restart(pool: PgPool) {
+    use orbit_embed::{EmbedError, EmbedFuture, Embedder, Role, Space};
+    use orbit_server::embeddings::{EmbeddingChoice, EmbeddingSettings};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Default)]
+    struct Provider(AtomicUsize);
+    impl Embedder for Provider {
+        fn embed<'a>(&'a self, space: &'a Space, _: Role, _: &'a [String]) -> EmbedFuture<'a> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Ok(vec![vec![1.0; space.dims]]) })
+        }
+    }
+
+    let provider = Arc::new(Provider::default());
+    let space = Space::hosted("test-hosted-embedding", 1);
+    let local = orbit_embed::gemma2::space(256);
+    let local_provider = Arc::new(Provider::default());
+    let choices = || {
+        vec![
+            EmbeddingChoice {
+                space: space.clone(),
+                provider: provider.clone(),
+            },
+            EmbeddingChoice {
+                space: local.clone(),
+                provider: local_provider.clone(),
+            },
+        ]
+    };
+    let settings = Arc::new(EmbeddingSettings::load(pool.clone(), T, choices()).await.unwrap());
+    let mut state = AppState::new(
+        pool.clone(),
+        T,
+        OWNER_KEY.into(),
+        "http://localhost:8787",
+        Some(settings.clone()),
+    );
+    state.embeddings = Some(settings.clone());
+    let app = routes::router(Arc::new(state), vec!["localhost".into()]);
+    let path = "/ui/settings/embeddings";
+    assert_eq!(send(&app, get(path, None)).await.0, StatusCode::SEE_OTHER);
+    let (_, headers, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap();
+    let (_, _, page) = send(&app, get(path, Some(cookie))).await;
+    let csrf = field(&page, "csrf");
+    assert!(page.contains("OpenRouter") && page.contains("test-hosted-embedding"));
+    assert_eq!(
+        send(&app, post(path, Some(cookie), &[("space", "")])).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let save = |mode| post(path, Some(cookie), &[("csrf", &csrf), ("space", mode)]);
+    assert_eq!(send(&app, save("local")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send(&app, save("")).await.0, StatusCode::SEE_OTHER);
+    assert!(
+        send(&app, get(path, Some(cookie)))
+            .await
+            .2
+            .contains("Embeddings are off")
+    );
+
+    let reloaded = EmbeddingSettings::load(pool.clone(), T, choices()).await.unwrap();
+    assert!(reloaded.selected().is_none());
+    let inputs = ["test text".into()];
+    for role in [Role::Query, Role::Document] {
+        assert!(matches!(
+            settings.embed(&space, role, &inputs).await,
+            Err(EmbedError::Disabled)
+        ));
+    }
+    assert_eq!(provider.0.load(Ordering::Relaxed), 0);
+    assert_eq!(send(&app, save(&space.id)).await.0, StatusCode::SEE_OTHER);
+    for role in [Role::Query, Role::Document] {
+        settings.embed(&space, role, &inputs).await.unwrap();
+    }
+    assert_eq!(provider.0.load(Ordering::Relaxed), 2);
+    assert_eq!(send(&app, save(&local.id)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(settings.selected(), Some(&local));
+    let page = send(&app, get(path, Some(cookie))).await.2;
+    assert!(page.contains("EmbeddingGemma 2 · 256d") && page.contains("Indexing in the background"));
+    for role in [Role::Query, Role::Document] {
+        assert!(matches!(
+            settings.embed(&space, role, &inputs).await,
+            Err(EmbedError::Disabled)
+        ));
+        assert_eq!(settings.embed(&local, role, &inputs).await.unwrap()[0].len(), 256);
+    }
+    assert_eq!(provider.0.load(Ordering::Relaxed), 2);
+    assert_eq!(local_provider.0.load(Ordering::Relaxed), 2);
+    let reloaded = EmbeddingSettings::load(pool.clone(), T, choices()).await.unwrap();
+    assert_eq!(reloaded.selected(), Some(&local));
+
+    seed(&pool).await;
+    let worker = tokio::spawn(orbit_server::indexing::dense(
+        pool.clone(),
+        T,
+        Arc::new(orbit_server::writes::WriteGate::new(pool.clone(), T)),
+        settings.clone(),
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !settings.caught_up(&local).await.unwrap() {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the selected model builds an active index");
+    worker.abort();
+    assert!(local_provider.0.load(Ordering::Relaxed) > 2);
+    assert_eq!(provider.0.load(Ordering::Relaxed), 2);
+}

@@ -20,6 +20,7 @@
 mod backups;
 pub mod brain;
 pub mod clients;
+mod embeddings;
 pub mod page;
 pub mod session;
 
@@ -43,6 +44,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .merge(clients::router())
         .merge(backups::router())
+        .merge(embeddings::router())
         .route("/", get(|| async { Redirect::to("/ui") }))
         .route("/ui", get(home))
         .route("/ui/brain", get(brain_page))
@@ -88,6 +90,12 @@ fn workspace(status: StatusCode, title: &str, s: &Session, body: &str) -> Respon
             "Connected clients",
             "↔",
             title.starts_with("Connected clients"),
+        ),
+        (
+            "/ui/settings/embeddings",
+            "Settings",
+            "⚙",
+            title.starts_with("Embeddings"),
         ),
     ]
     .into_iter()

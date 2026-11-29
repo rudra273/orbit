@@ -2,7 +2,7 @@
 
 use anyhow::Context;
 use orbit_embed::Space;
-use std::env;
+use std::{env, path::PathBuf};
 use uuid::Uuid;
 
 pub struct Config {
@@ -20,6 +20,7 @@ pub struct Config {
     pub allowed_hosts: Vec<String>,
     /// The dense channel; `None` without an embedding provider key.
     pub embedding: Option<Embedding>,
+    pub gemma_dir: Option<PathBuf>,
 }
 
 /// Which embedding space to build and search, and the key for its provider.
@@ -56,6 +57,10 @@ impl Config {
                 .filter(|h| !h.is_empty())
                 .collect(),
             embedding: embedding()?,
+            gemma_dir: env::var_os("ORBIT_GEMMA_DIR").map(PathBuf::from).or_else(|| {
+                let dir = PathBuf::from("models/embeddinggemma-2");
+                dir.is_dir().then_some(dir)
+            }),
         })
     }
 }

@@ -7,7 +7,7 @@ publish.workspace = true
 [dependencies]
 orbit-auth.workspace = true
 orbit-core.workspace = true
-orbit-embed.workspace = true
+orbit-embed = { workspace = true, features = ["gemma2"] }
 orbit-index.workspace = true
 orbit-ledger.workspace = true
 orbit-memory.workspace = true

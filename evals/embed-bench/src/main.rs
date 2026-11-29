@@ -10,7 +10,7 @@
 mod api;
 mod data;
 mod dense;
-mod gemma2;
+use orbit_embed::gemma2;
 mod lexical;
 mod metrics;
 mod validate;

@@ -1,8 +1,11 @@
 //! Background tasks that keep the indexes up to date with the ledger.
 
-use crate::writes::WriteGate;
-use orbit_index::{DenseIndexer, RawIndexer};
+use crate::{embeddings::EmbeddingSettings, writes::WriteGate};
+use orbit_embed::EmbedError;
+use orbit_index::{DenseIndexer, IndexError, RawIndexer};
+use sqlx::PgPool;
 use std::{sync::Arc, time::Duration};
+use uuid::Uuid;
 
 const RAW_BATCH: i64 = 500;
 /// Feed entries per dense round; each round is one or a few provider requests.
@@ -61,7 +64,26 @@ pub async fn episodes(memory: orbit_memory::Memory, writes: Arc<WriteGate>) {
 }
 
 /// Embedding. A failing provider only delays the dense channel; it backs off up to five minutes.
-pub async fn dense(indexer: DenseIndexer, writes: Arc<WriteGate>) {
+pub async fn dense(pool: PgPool, tenant: Uuid, writes: Arc<WriteGate>, settings: Arc<EmbeddingSettings>) {
+    let mut selection = settings.subscribe();
+    loop {
+        let selected = *selection.borrow_and_update();
+        if let Some(index) = selected {
+            let space = settings.space_at(index);
+            let batch = if space.hosted { DENSE_BATCH } else { 32 };
+            let indexer = DenseIndexer::new(pool.clone(), tenant, space.clone(), settings.clone());
+            tokio::select! {
+                biased;
+                _ = selection.changed() => {},
+                _ = index_space(indexer, &writes, batch) => {},
+            }
+        } else if selection.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn index_space(indexer: DenseIndexer, writes: &WriteGate, batch: i64) {
     loop {
         let result = {
             let _permit = writes.wait().await;
@@ -80,7 +102,7 @@ pub async fn dense(indexer: DenseIndexer, writes: Arc<WriteGate>) {
     loop {
         let result = {
             let _permit = writes.wait().await;
-            indexer.run_once(DENSE_BATCH).await
+            indexer.run_once(batch).await
         };
         match result {
             Ok(n) => {
@@ -91,6 +113,7 @@ pub async fn dense(indexer: DenseIndexer, writes: Arc<WriteGate>) {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
             }
+            Err(IndexError::Embed(EmbedError::Disabled)) => return,
             Err(error) => {
                 tracing::error!(%error, retry_in = ?backoff, "dense indexing failed");
                 tokio::time::sleep(backoff).await;

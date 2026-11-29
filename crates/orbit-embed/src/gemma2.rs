@@ -14,8 +14,69 @@ use ort::{
     },
     value::Tensor,
 };
+use std::sync::{Arc, Mutex};
 use std::{path::Path, sync::OnceLock};
 use tokenizers::{PaddingParams, Tokenizer, TruncationParams};
+
+const MODEL_FILE: &str = "model_quantized.onnx";
+pub const MODEL: &str = "google/embeddinggemma-2";
+pub const DIMENSIONS: &[usize] = &[768, 512, 256, 128];
+
+pub fn space(dims: usize) -> crate::Space {
+    crate::Space {
+        id: format!("local/{MODEL}-onnx-int8-v1@{dims}"),
+        model: MODEL.into(),
+        dims,
+        query_prefix: QUERY_PREFIX.into(),
+        doc_prefix: DOC_PREFIX.into(),
+        hosted: false,
+    }
+}
+
+/// Runs the tested text encoder in-process, loading only when the selected space needs it.
+pub struct LocalGemma {
+    directory: std::path::PathBuf,
+    model: Arc<Mutex<Option<Embedder>>>,
+}
+
+impl LocalGemma {
+    pub fn from_directory(directory: std::path::PathBuf) -> anyhow::Result<Self> {
+        for file in [
+            "tokenizer.json",
+            "onnx/model_quantized.onnx",
+            "onnx/model_quantized.onnx_data",
+        ] {
+            let path = directory.join(file);
+            anyhow::ensure!(path.is_file(), "missing Gemma model file {}", path.display());
+        }
+        Ok(Self {
+            directory,
+            model: Arc::default(),
+        })
+    }
+}
+
+impl crate::Embedder for LocalGemma {
+    fn embed<'a>(&'a self, space: &'a crate::Space, role: crate::Role, texts: &'a [String]) -> crate::EmbedFuture<'a> {
+        Box::pin(async move {
+            let model = self.model.clone();
+            let directory = self.directory.clone();
+            let inputs: Vec<_> = texts.iter().map(|text| space.prepare(role, text)).collect();
+            let dims = space.dims;
+            tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Vec<f32>>> {
+                let mut model = model.lock().map_err(|_| anyhow!("Gemma model lock is poisoned"))?;
+                if model.is_none() {
+                    *model = Some(Embedder::load(&directory, MODEL_FILE, 512)?);
+                }
+                let vectors = model.as_mut().expect("model is loaded").embed(&inputs, 16, |_| {})?;
+                Ok(vectors.iter().map(|v| crate::shorten(v, dims)).collect())
+            })
+            .await
+            .map_err(|error| crate::EmbedError::Local(error.to_string()))?
+            .map_err(|error| crate::EmbedError::Local(error.to_string()))
+        })
+    }
+}
 
 /// Retrieval prompts from the model card.
 pub const QUERY_PREFIX: &str = "task: search result | query: ";

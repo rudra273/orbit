@@ -7,8 +7,13 @@ publish.workspace = true
 [features]
 # A deterministic, offline embedder for tests in other crates.
 testing = []
+gemma2 = ["dep:anyhow", "dep:ndarray", "dep:ort", "dep:tokenizers"]
 
 [dependencies]
+anyhow = { workspace = true, optional = true }
+ndarray = { version = "0.17", optional = true }
+ort = { version = "=2.0.0-rc.15", optional = true }
+tokenizers = { version = "0.23", optional = true }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

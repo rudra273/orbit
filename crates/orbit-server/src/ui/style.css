@@ -120,6 +120,9 @@ legend { font-weight: 650; padding: 0 .3rem; }
 .client-choice input { flex: none; height: 1rem; width: 1rem; }
 .client-choice b, .client-choice small { display: block; }
 .client-choice small { color: var(--muted); }
+#embedding-space { display: block; max-width: 100%; margin-top: .35rem; }
+.table-scroll { overflow-x: auto; }
+.table-scroll th { min-width: 7rem; }
 .grant-row { padding: .85rem 0; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: .8rem; align-items: center; }
 .grant-row p { margin-bottom: .2rem; overflow-wrap: anywhere; }
 @media (max-width: 780px) {

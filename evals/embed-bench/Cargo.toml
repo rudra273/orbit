@@ -8,12 +8,10 @@ description = "Compares embedding models for Orbit's recall, on the owner's own 
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-ndarray = "0.17"
-ort = "=2.0.0-rc.15"
+orbit-embed = { workspace = true, features = ["gemma2"] }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
-tokenizers = "0.23"
 tokio.workspace = true
 uuid.workspace = true

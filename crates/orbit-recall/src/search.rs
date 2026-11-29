@@ -357,6 +357,7 @@ impl Recall {
         };
         let vector = match embedder.embed(&space, Role::Query, &[query.to_string()]).await {
             Ok(mut v) if v.len() == 1 && v[0].len() == space.dims => v.remove(0),
+            Err(orbit_embed::EmbedError::Disabled) => return Ok(None),
             Ok(_) => {
                 tracing::warn!(space = %space.id, "embedder returned the wrong shape; searching by words only");
                 return Ok(None);
