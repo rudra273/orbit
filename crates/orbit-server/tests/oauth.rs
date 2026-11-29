@@ -202,6 +202,12 @@ async fn a_client_connects_reads_its_grant_and_loses_it(pool: PgPool) {
     assert!(page.contains("Test &lt;Client&gt;"), "names are escaped");
     assert!(page.contains("<code>127.0.0.1</code>"), "the redirect host is shown");
     assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("form-action 'self' http://127.0.0.1:53682;")
+    );
 
     // An unregistered redirect URI is refused on the page, never redirected to.
     let bad = query.replace("127.0.0.1%3A53682", "evil.example");

@@ -7,7 +7,7 @@
 
 use crate::{
     oauth::Validated,
-    ui::page::{BRAND, esc, html},
+    ui::page::{BRAND, esc, html, html_with_callback},
 };
 use axum::{http::StatusCode, response::Response};
 use orbit_auth::{Client, Profile};
@@ -100,7 +100,9 @@ pub fn page(v: &Validated, projects: &[(Uuid, String)], error: Option<&str>) -> 
             .map(|e| format!("<p class=warn>{}</p>", esc(e)))
             .unwrap_or_default(),
     );
-    html(StatusCode::OK, "Connect to Orbit", &body)
+    // Chromium applies form-action to the redirect after the same-origin POST.
+    let callback = reqwest::Url::parse(&r.redirect_uri).ok();
+    html_with_callback(StatusCode::OK, "Connect to Orbit", &body, callback.as_ref())
 }
 
 /// A request that cannot go back to the client.

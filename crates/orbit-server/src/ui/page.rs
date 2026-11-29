@@ -1,7 +1,8 @@
 //! Server-rendered pages: one layout, escaping, and the headers every page carries.
 //!
 //! No scripts run on any page. The content security policy allows inline styles only, forms
-//! may post only to this origin, and pages cannot be framed or cached.
+//! may post to this origin, and pages cannot be framed or cached. OAuth consent also allows
+//! navigation to the client's validated callback origin after submitting the form.
 
 use axum::{
     http::{HeaderValue, StatusCode, header},
@@ -14,6 +15,15 @@ pub const ORBIT_ART: &str = "<div class=orbit-art aria-hidden=true><i></i><i></i
 
 /// A complete page with Orbit's headers.
 pub fn html(status: StatusCode, title: &str, body: &str) -> Response {
+    html_with_callback(status, title, body, None)
+}
+
+pub(crate) fn html_with_callback(
+    status: StatusCode,
+    title: &str,
+    body: &str,
+    callback: Option<&reqwest::Url>,
+) -> Response {
     let page = format!(
         "<!doctype html><html lang=en><head><meta charset=utf-8>\
          <meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{}</title>\
@@ -24,16 +34,25 @@ pub fn html(status: StatusCode, title: &str, body: &str) -> Response {
     let h = response.headers_mut();
     for (name, value) in [
         (header::X_FRAME_OPTIONS, "DENY"),
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-        ),
         (header::CACHE_CONTROL, "no-store"),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ] {
         h.insert(name, HeaderValue::from_static(value));
     }
+    let form_action = callback
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+        .map_or_else(
+            || "'self'".into(),
+            |url| format!("'self' {}", url.origin().ascii_serialization()),
+        );
+    let policy = format!(
+        "default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'"
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_str(&policy).expect("valid CSP"),
+    );
     response
 }
 
