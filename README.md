@@ -220,7 +220,7 @@ make test-db
 ## Chat with Orbit
 
 1. Choose a provider. For OpenRouter, set `OPENROUTER_API_KEY` in `.env` and optionally set `ORBIT_OPENROUTER_CHAT_MODEL` to add another model ID. For local chat, start Ollama on the machine running Orbit. Use `ollama list` to find an installed local chat model. Orbit defaults to `gemma4:12b-mlx`. To use a different installed model, set `ORBIT_CHAT_MODEL` in `.env` to its exact name.
-2. Start or restart Orbit with `make run`. Sign in as the owner and open **Chat** at [localhost:8787/ui/chat](http://localhost:8787/ui/chat). A paired My Mac session cannot open chats.
+2. Start or restart Orbit with `make run`. Sign in as the owner and open **Chat** at [localhost:8787/ui/chat](http://localhost:8787/ui/chat). Mobile workspace pairing also enables Chat.
 3. Select a project for the conversation or leave **Auto-detect** on to use the names in each question. Ask “Which database did we choose for Heron?” using your own project name. Open **Memory context** under a reply to see what Orbit retrieved and follow belief links to the underlying evidence. Project selection guides retrieval across your brain and does not restrict access to other projects.
 
 Choose **Model** beside Send. OpenRouter options include GPT-6 Luna, Claude Haiku 5.5, Meta Muse Ember 1.1 (free), Gemini 4 Hydrogen and GPT-4.1 Mini. New chats start on Ollama. Each conversation remembers the model of its last successful reply. You can switch before sending any message. A failed request leaves the draft editable and never switches providers automatically.
@@ -234,6 +234,10 @@ PostgreSQL stores completed chats and their retrieved excerpts separately from l
 ## My Mac on this computer
 
 On macOS, start Orbit with `make run`, sign in locally and open **My Mac → Check performance**. Each click takes a one-second CPU sample and shows the busiest processes, macOS thermal state and the hottest available die sensor in °C. Hardware sensor availability varies by Mac and OS version. Process CPU uses 100% per core. The timestamp identifies the last snapshot, which stays in memory until the next check or server restart. Opening the page and refreshing approvals leave the sensors idle.
+
+**Check performance** also reads the battery percentage, power source, charging status, lid and external display when available. **Keep awake** works on the Mac and paired phones. Choose plugged-in only, power or battery, or power or battery with the display on. Set a duration or leave it on until you turn it off. Orbit uses macOS `caffeinate` while enabled. The timer ends automatically and exiting Orbit releases the request. Reload My Mac to see the latest timer state. Battery and sensor readings only change when you click **Check performance**.
+
+For closed-lid operation, connect power, an external display, keyboard and mouse. The laptop can sleep on lid close with only the charger attached. [Apple’s closed-lid requirements](https://support.apple.com/en-ie/102501)
 
 On the Mac or a paired phone, select **Stop** beside an eligible process. Check its name, PID and last measured CPU usage, then choose **Cancel** or **Confirm stop** within one minute. Orbit checks the process owner, executable and start time before sending a termination request. Unsaved work may be lost. Protected processes have no Stop button. Click **Check performance** again to see a fresh snapshot.
 
@@ -250,8 +254,8 @@ make mobile
 On the first run Orbit creates a private `.env` with an owner key and tenant ID if the file is missing. It starts the local PostgreSQL container for the default database, builds the server and companion, and verifies the private HTTPS route. Existing installations keep their database and credentials. If `make run` already occupies port 8787, stop it before starting the mobile launcher.
 
 1. Connect Tailscale on the phone. Open the pairing URL printed on the Mac. If `qrencode` is installed, scan the terminal QR code.
-2. Enter the five-minute code shown on the Mac. The phone gets a 12-hour session for Mac health, process control and Codex decisions. **Disconnect phone** ends that session. Run `make mobile-pair` in another terminal for a new code.
-3. Save the printed **My Mac** URL to the phone’s home screen. Turn off Wi-Fi with Tailscale connected and tap **Check performance** to get a new snapshot over cellular.
+2. Enter the five-minute code shown on the Mac. The phone gets a 12-hour owner session for all of Orbit, including Chat, Brain, My Mac, backups and settings. **Sign out** ends that session. Run `make mobile-pair` in another terminal for a new code.
+3. Save the printed **Orbit** URL to the phone’s home screen. Turn off Wi-Fi with Tailscale connected and open **My Mac → Check performance** for a new snapshot over cellular.
 
 Keep the Mac awake and the launcher running. Ctrl-C stops its HTTPS route and server. The PostgreSQL volume retains your data. The launcher uses port 8787 for tailnet HTTPS, forwards to loopback HTTP, and sets the server’s HTTPS origin for this run. The Codex hook sends approval requests over loopback. If Tailscale reports a port conflict, inspect `tailscale serve status` for an existing handler.
 

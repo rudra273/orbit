@@ -1,5 +1,7 @@
 import Darwin
 import Foundation
+import IOKit.ps
+import CoreGraphics
 
 struct CompanionError: LocalizedError {
     let message: String
@@ -10,8 +12,55 @@ struct Sample: Encodable {
     let host: String
     let cpu: Double
     let thermal: String
+    let power: PowerSnapshot
     let hottestDie: Temperature?
     let processes: [ProcessUsage]?
+}
+
+struct PowerSnapshot: Encodable {
+    let percent: Int?
+    let charging: Bool?
+    let source: String?
+    let closed: Bool?
+    let externalDisplay: Bool?
+}
+
+func lidClosed() -> Bool? {
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    guard root != 0 else { return nil }
+    defer { IOObjectRelease(root) }
+    return IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString,
+                                            kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool
+}
+
+func externalDisplayConnected() -> Bool? {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    guard CGGetOnlineDisplayList(16, &ids, &count) == .success, count > 0 else { return nil }
+    return ids.prefix(Int(count)).contains { CGDisplayIsBuiltin($0) == 0 }
+}
+
+func powerSnapshot() -> PowerSnapshot {
+    var percent: Int?
+    var charging: Bool?
+    var source: String?
+    if let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() {
+        source = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() as String?
+        if let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() {
+            for item in sources as NSArray {
+                guard let info = IOPSGetPowerSourceDescription(snapshot, item as CFTypeRef)?
+                    .takeUnretainedValue() as? [String: Any], info["Type"] as? String == "InternalBattery" else { continue }
+                if let current = info["Current Capacity"] as? Int, let max = info["Max Capacity"] as? Int,
+                   max > 0, (0...max).contains(current) {
+                    percent = Int((Double(current) * 100 / Double(max)).rounded())
+                }
+                charging = info["Is Charging"] as? Bool
+                break
+            }
+        }
+    }
+    return PowerSnapshot(percent: percent, charging: charging, source: source,
+                         closed: lidClosed(), externalDisplay: externalDisplayConnected())
 }
 
 // Match the process start time as well as its PID, since macOS reuses PIDs.
@@ -37,7 +86,7 @@ func stopIdentity(_ pid: pid_t) -> String? {
     let name = (executable as NSString).lastPathComponent
     guard !executable.hasPrefix("/System/"), !executable.hasPrefix("/usr/libexec/"),
           !executable.hasPrefix("/usr/sbin/"), !executable.hasPrefix("/sbin/"),
-          !["orbit-server", "orbit-mac", "Tailscale", "tailscale", "tailscaled"].contains(name)
+          !["orbit-server", "orbit-mac", "caffeinate", "Tailscale", "tailscale", "tailscaled"].contains(name)
     else { return nil }
     return "\(info.pbi_start_tvsec).\(info.pbi_start_tvusec):\(executable)"
 }
@@ -140,7 +189,7 @@ func sample() async throws -> Sample {
     case .critical: heat = "Critical"
     @unknown default: heat = "Unknown"
     }
-    return Sample(host: ProcessInfo.processInfo.hostName, cpu: 100 * (1 - delta[Int(CPU_STATE_IDLE)] / total), thermal: heat,
+    return Sample(host: ProcessInfo.processInfo.hostName, cpu: 100 * (1 - delta[Int(CPU_STATE_IDLE)] / total), thermal: heat, power: powerSnapshot(),
                   hottestDie: temperatures().max { $0.celsius < $1.celsius }, processes: busiestProcesses())
 }
 

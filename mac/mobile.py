@@ -88,7 +88,7 @@ def pair(origin, key):
         response = conn.getresponse()
         if response.status != 200 or json.loads(response.read()).get("issuer") != origin:
             raise ValueError("Start 'make mobile' before requesting a phone code.")
-        conn.request("POST", "/v1/mac/pair", body=b"", headers={"Authorization": "Bearer " + key})
+        conn.request("POST", "/v1/ui/pair", body=b"", headers={"Authorization": "Bearer " + key})
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError(f"Pairing failed (HTTP {response.status}). Check the Orbit owner key in .env.")
@@ -100,7 +100,7 @@ def pair(origin, key):
     url = origin + "/ui/mac/pair"
     if shutil.which("qrencode"):
         subprocess.run(["qrencode", "-t", "ANSIUTF8", url], check=False)
-    print(f"On your phone, connect Tailscale and open {url}\nPairing code (5 minutes): {code[:4]}-{code[4:8]}-{code[8:]}\nSave {origin}/ui/mac to your home screen.", flush=True)
+    print(f"On your phone, connect Tailscale and open {url}\nFull Orbit owner access · single-use code (5 minutes): {code[:4]}-{code[4:8]}-{code[8:]}\nSave {origin}/ui to your home screen.", flush=True)
 
 
 @contextlib.contextmanager
@@ -146,7 +146,10 @@ def main():
     check_serve_port(read_status(cli, "serve", "status"))
     with socket.socket() as probe:
         try:
+            # Allow a restart while connections from the previous server drain.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", PORT))
+            probe.listen()
         except OSError as exc:
             raise ValueError(f"Local port {PORT} is busy. Stop the existing Orbit instance before using make mobile.") from exc
     for tool in ["cargo", "docker", "swiftc"]:

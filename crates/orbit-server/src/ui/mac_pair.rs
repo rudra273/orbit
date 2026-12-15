@@ -1,4 +1,5 @@
-//! Pair a phone to the My Mac page. Phone sessions live in a separate store from owner sessions.
+//! Pairing scope is set by the authenticated issuer. Existing My Mac codes
+//! and cookies never grant access to the workspace.
 use super::{
     failure, form, page,
     session::{LIFETIME, Session, Sessions},
@@ -16,18 +17,36 @@ use std::{
 };
 use uuid::Uuid;
 
+struct Code {
+    value: String,
+    expires: Instant,
+    workspace: bool,
+}
+
 #[derive(Default)]
 pub struct Pairing {
-    code: Mutex<Option<(String, Instant)>>,
+    code: Mutex<Option<Code>>,
     phones: Sessions,
 }
 
 pub(crate) async fn issue(State(s): State<Arc<AppState>>) -> Response {
+    create(&s, false)
+}
+
+pub(crate) async fn issue_workspace(State(s): State<Arc<AppState>>) -> Response {
+    create(&s, true)
+}
+
+fn create(s: &AppState, workspace: bool) -> Response {
     if !s.issuer.starts_with("https://") {
         return (StatusCode::CONFLICT, "Phone pairing requires an HTTPS origin.").into_response();
     }
     let code = Uuid::new_v4().simple().to_string()[..12].to_owned();
-    *s.mac.pairing.code.lock().unwrap() = Some((code.clone(), Instant::now() + Duration::from_secs(300)));
+    *s.mac.pairing.code.lock().unwrap() = Some(Code {
+        value: code.clone(),
+        expires: Instant::now() + Duration::from_secs(300),
+        workspace,
+    });
     ([(header::CACHE_CONTROL, "no-store")], code).into_response()
 }
 
@@ -35,27 +54,41 @@ pub(super) async fn prompt() -> Response {
     page::html(
         StatusCode::OK,
         "Pair phone",
-        "<main class=standalone><h1>Connect to My Mac</h1><form method=post><label>Pairing code from your Mac <input name=code required autocomplete=one-time-code autocapitalize=none maxlength=14></label><button>Connect phone</button></form><p>Run <code>make mobile-pair</code> on your Mac for a new code.</p><p><a href='/ui/login'>Owner sign-in</a></p></main>",
+        "<main class=standalone><h1>Connect to Orbit</h1>\
+         <p>A workspace code gives this browser full owner access for 12 hours, including chats, memory, backups and settings.</p>\
+         <form method=post><label>Pairing code from your Mac <input name=code required autocomplete=one-time-code autocapitalize=none maxlength=14></label>\
+         <button>Connect phone</button></form><p>Run <code>make mobile-pair</code> on your Mac for a new code.</p>\
+         <p><a href='/ui/login'>Owner sign-in</a></p></main>",
     )
 }
 
-pub(super) async fn redeem(State(s): State<Arc<AppState>>, RawForm(body): RawForm) -> Response {
+pub(super) async fn redeem(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
     let fields = form(&body);
     let submitted = fields
         .get("code")
         .map(|s| s.trim().replace('-', "").to_ascii_lowercase())
         .unwrap_or_default();
     let mut pending = s.mac.pairing.code.lock().unwrap();
-    if !pending
-        .as_ref()
-        .is_some_and(|(key, expiry)| Instant::now() < *expiry && constant_time_eq(key.as_bytes(), submitted.as_bytes()))
-    {
+    if !pending.as_ref().is_some_and(|code| {
+        Instant::now() < code.expires && constant_time_eq(code.value.as_bytes(), submitted.as_bytes())
+    }) {
         return failure(
             StatusCode::FORBIDDEN,
             "Invalid or expired pairing code. Open the pairing page and try again.",
         );
     }
-    pending.take();
+    let code = pending.take().unwrap();
+    drop(pending);
+    if code.workspace {
+        if let Some((value, _)) = phone(&s, &headers) {
+            s.mac.pairing.phones.end(&value);
+        }
+        let mut response = super::with_cookie(Redirect::to("/ui").into_response(), &s.ui.start(), &s);
+        response
+            .headers_mut()
+            .append(header::SET_COOKIE, axum::http::HeaderValue::from_static(CLEAR_PHONE));
+        return response;
+    }
     let value = s.mac.pairing.phones.start();
     let cookie = format!(
         "orbit_phone={value}; Path=/ui/mac; HttpOnly; Secure; SameSite=Strict; Max-Age={}",
@@ -74,6 +107,8 @@ pub(super) fn phone(s: &AppState, headers: &HeaderMap) -> Option<(String, Sessio
     Some((value.to_owned(), s.mac.pairing.phones.get(value)?))
 }
 
+const CLEAR_PHONE: &str = "orbit_phone=; Path=/ui/mac; HttpOnly; Secure; SameSite=Strict; Max-Age=0";
+
 pub(super) async fn disconnect(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
     if let Some((value, session)) = phone(&s, &headers) {
         if !form(&body).get("csrf").is_some_and(|v| session.csrf_ok(v)) {
@@ -81,12 +116,5 @@ pub(super) async fn disconnect(State(s): State<Arc<AppState>>, headers: HeaderMa
         }
         s.mac.pairing.phones.end(&value);
     }
-    (
-        [(
-            header::SET_COOKIE,
-            "orbit_phone=; Path=/ui/mac; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
-        )],
-        Redirect::to("/ui/mac/pair"),
-    )
-        .into_response()
+    ([(header::SET_COOKIE, CLEAR_PHONE)], Redirect::to("/ui/mac/pair")).into_response()
 }

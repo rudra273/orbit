@@ -213,3 +213,8 @@ legend { font-weight: 650; padding: 0 .3rem; }
 @media (prefers-reduced-motion:reduce) { .chat-progress::before { animation:none; } }
 .composer[aria-busy] { opacity:.7; }
 .composer button:disabled { cursor:wait; }
+.mac-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:1rem; margin:1rem 0; }
+.mac-settings select { display:block; width:100%; margin-top:.35rem; }
+.mac-awake .muted { margin:1rem 0 0; }
+.mac-awake [role=switch]::before { content:""; width:1.8rem; height:1rem; border-radius:1rem; background:radial-gradient(circle at .5rem center,white .34rem,transparent .38rem),#75887c; }
+.mac-awake [aria-checked=true]::before { background:radial-gradient(circle at 1.3rem center,white .34rem,transparent .38rem),#74ac58; }

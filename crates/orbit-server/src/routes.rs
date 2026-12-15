@@ -59,6 +59,7 @@ pub fn router(state: Arc<AppState>, allowed_hosts: Vec<String>) -> Router {
         .route("/v1/extract/submit", post(extract_submit))
         .route_layer(middleware::from_fn_with_state(state.clone(), memory_write));
     let rest = Router::new()
+        .route("/v1/ui/pair", post(crate::ui::mac_pair::issue_workspace))
         .route("/v1/mac/pair", post(crate::ui::mac_pair::issue))
         .route("/v1/recall", post(recall))
         .route("/v1/recall/exact", post(exact))

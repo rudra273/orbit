@@ -43,5 +43,5 @@ mac-companion: ## print one Mac performance snapshot
 mobile:        ## start Orbit, Mac telemetry and private Tailscale HTTPS
 	@python3 mac/mobile.py
 
-mobile-pair:   ## issue a fresh one-use My Mac code
+mobile-pair:   ## issue a single-use full Orbit owner code
 	@python3 mac/mobile.py pair

@@ -1,4 +1,5 @@
 //! On-demand Mac performance snapshots and one-shot Codex decisions.
+mod power;
 use super::{checked, esc, failure, form, layout, mac_pair, page, signed_in};
 use crate::AppState;
 use axum::{
@@ -23,6 +24,7 @@ const WAIT: Duration = Duration::from_secs(90);
 pub struct Mac {
     pub(super) pairing: mac_pair::Pairing,
     token: Option<String>,
+    awake: Mutex<Option<power::Awake>>,
     latest: Mutex<Option<(chrono::DateTime<chrono::Local>, Sample)>>,
     sampling: tokio::sync::Mutex<()>,
     pending: Mutex<BTreeMap<Uuid, Pending>>,
@@ -57,6 +59,7 @@ struct Sample {
     host: String,
     cpu: f64,
     thermal: String,
+    power: Option<power::Power>,
     #[serde(rename = "hottestDie")]
     hottest_die: Option<Temperature>,
     processes: Option<Vec<ProcessUsage>>,
@@ -105,6 +108,7 @@ struct Pending {
 
 pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
+        .route("/ui/mac/awake", post(power::change))
         .route("/ui/mac/check", post(check_performance))
         .route("/ui/mac/stop/{id}", post(stop))
         .route("/companion/permission", post(permission))
@@ -357,9 +361,11 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
         return Redirect::to("/ui/mac/pair").into_response();
     };
     let health = match &*s.mac.latest.lock().unwrap() {
-        None => "<p>Check CPU usage, temperature and the busiest processes in a one-second snapshot.</p>".to_owned(),
+        None => "<p>Check CPU usage, temperature, battery and the busiest processes in a one-second snapshot.</p>"
+            .to_owned(),
         Some((received, sample)) => {
             let timestamp = received.format("%d %b %Y · %H:%M:%S %Z");
+            let power = sample.power.as_ref().map(power::Power::render).unwrap_or_default();
             let temperature = match &sample.hottest_die {
                 Some(t) => format!("<b>{:.1} °C</b>Hottest die sensor · {}", t.celsius, esc(&t.sensor)),
                 None => "<b>Unavailable</b>Die temperature".to_owned(),
@@ -374,7 +380,7 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
                 _ => "<p class=muted>Per-process readings unavailable.</p>".into(),
             };
             format!(
-                "<h2>{}</h2><p>Checked {timestamp}</p><div class='summary mac-stats'><div><b>{:.1}%</b> CPU in use</div><div>{temperature}</div></div><p>Thermal state <strong>{}</strong></p>{processes}",
+                "<h2>{}</h2><p>Checked {timestamp}</p><div class='summary mac-stats'><div><b>{:.1}%</b> CPU in use</div><div>{temperature}</div>{power}</div><p>Thermal state <strong>{}</strong></p>{processes}",
                 esc(&sample.host),
                 sample.cpu,
                 esc(&sample.thermal)
@@ -402,10 +408,11 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
     if approvals.is_empty() {
         approvals.push_str("<p>No requests waiting.</p>");
     }
+    let awake = power::panel(&s, &session.csrf);
     let body = format!(
         "<h1>My Mac</h1><section class=panel><h2>Performance</h2>\
          <form method=post action='/ui/mac/check'><input type=hidden name=csrf value=\"{}\">\
-         <button>Check performance</button></form>{health}</section>\
+         <button>Check performance</button></form>{health}</section>{awake}\
          <section class=panel><h2>Codex approvals</h2>{approvals}<a href='/ui/mac'>Refresh approvals</a></section>",
         esc(&session.csrf)
     );
@@ -414,7 +421,7 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
             StatusCode::OK,
             "My Mac",
             &format!(
-                "<main class=standalone>{body}<form method=post action='/ui/mac/disconnect'><input type=hidden name=csrf value=\"{}\"><button class=secondary>Disconnect phone</button></form></main>",
+                "<main class=standalone><a href='/ui/mac/pair'>Pair for full Orbit access</a>{body}<form method=post action='/ui/mac/disconnect'><input type=hidden name=csrf value=\"{}\"><button class=secondary>Disconnect phone</button></form></main>",
                 esc(&session.csrf)
             ),
         )

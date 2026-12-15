@@ -677,6 +677,7 @@ async fn mac_health_and_one_shot_codex_decisions() {
         );
         let (_, headers, reading) = send(&app, get("/ui/mac", cookie)).await;
         assert!(!headers.contains_key("refresh"));
+        assert!(reading.contains("Battery") && reading.contains("Keep awake"));
         assert!(reading.contains("CPU in use") && reading.contains("Thermal state") && reading.contains("Checked "));
         assert_eq!(send(&app, get("/ui/mac", cookie)).await.2, reading);
     }
@@ -749,6 +750,52 @@ async fn phone_pairing_is_single_use_and_scoped_to_my_mac() {
         send(&app, post("/ui/mac/check", c, &[("csrf", &csrf)])).await.0,
         StatusCode::SEE_OTHER
     );
+    #[cfg(target_os = "macos")]
+    {
+        let change = |action, mode, minutes, token| {
+            post(
+                "/ui/mac/awake",
+                c,
+                &[
+                    ("csrf", token),
+                    ("action", action),
+                    ("mode", mode),
+                    ("minutes", minutes),
+                ],
+            )
+        };
+        let initial = send(&app, get("/ui/mac", c)).await.2;
+        assert!(initial.contains("aria-checked=false"));
+        assert_eq!(
+            send(&app, change("on", "ac", "15", "invalid")).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&app, change("on", "ac", "-1", &csrf)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            send(&app, change("on", "ac", "15", &csrf)).await.0,
+            StatusCode::SEE_OTHER
+        );
+        let enabled = send(&app, get("/ui/mac", c)).await.2;
+        assert!(enabled.contains("On · Plugged in only"));
+        assert_eq!(
+            send(&app, change("update", "any", "0", &csrf)).await.0,
+            StatusCode::SEE_OTHER
+        );
+        assert!(
+            send(&app, get("/ui/mac", c))
+                .await
+                .2
+                .contains("On · Power or battery · until turned off")
+        );
+        assert_eq!(
+            send(&app, change("off", "any", "0", &csrf)).await.0,
+            StatusCode::SEE_OTHER
+        );
+        assert_eq!(send(&app, get("/ui/mac", c)).await.2, initial);
+    }
     let stale = format!("/ui/mac/decision/{}", Uuid::nil());
     assert_eq!(
         send(&app, post(&stale, c, &[("csrf", "wrong"), ("decision", "allow")]))
@@ -1138,4 +1185,53 @@ async fn client_sessions_are_grouped_and_independently_revocable(pool: PgPool) {
     .await;
     let (_, _, page) = send(&app, get("/ui/clients", c)).await;
     assert!(!page.contains(&ids[0]) && page.contains(&ids[1]) && !page.contains("2 sessions"));
+}
+
+#[tokio::test]
+async fn workspace_pairing_opens_full_navigation_and_signs_out() {
+    let pool = PgPool::connect_lazy("postgres://localhost/orbit").unwrap();
+    let app = routes::router(
+        Arc::new(AppState::new(
+            pool,
+            T,
+            OWNER_KEY.into(),
+            "https://mac.test.ts.net:8787",
+            None,
+        )),
+        vec!["localhost".into()],
+    );
+    let issue = |key| {
+        Request::post("/v1/ui/pair")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(send(&app, issue("wrong")).await.0, StatusCode::UNAUTHORIZED);
+    let (_, _, code) = send(&app, issue(OWNER_KEY)).await;
+    let redeem = || post("/ui/mac/pair", None, &[("code", &code)]);
+    let (status, headers, _) = send(&app, redeem()).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/ui");
+    let set = headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(set.starts_with("orbit_ui=") && set.contains("Path=/ui;") && set.contains("Secure"));
+    assert_eq!(send(&app, redeem()).await.0, StatusCode::FORBIDDEN);
+    let cookie = Some(set.split(';').next().unwrap());
+    let (status, _, page) = send(&app, get("/ui/mac", cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    for path in [
+        "/ui/chat",
+        "/ui/brain",
+        "/ui/review",
+        "/ui/clients",
+        "/ui/backups",
+        "/ui/settings/embeddings",
+    ] {
+        assert!(page.contains(&format!("href=\"{path}\"")));
+    }
+    let csrf = field(&page, "csrf");
+    assert_eq!(
+        send(&app, post("/ui/logout", cookie, &[("csrf", &csrf)])).await.0,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(send(&app, get("/ui/mac", cookie)).await.0, StatusCode::SEE_OTHER);
 }

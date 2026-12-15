@@ -172,7 +172,7 @@ fn login_form(status: StatusCode, error: Option<&str>) -> Response {
          <p class=lede>Open your personal memory workspace.</p>{error}<form method=post action=\"/ui/login\">\
          <label for=owner-key>Owner key</label><input id=owner-key type=password name=owner_key autocomplete=current-password \
          aria-describedby=key-hint required autofocus><p class=\"muted hint\" id=key-hint>Use your <code>ORBIT_TOKEN</code> from Orbit’s configuration.</p>\
-         <button>Sign in</button></form></div></div></main>",
+         <button>Sign in</button></form><p><a href='/ui/mac/pair'>Use a phone pairing code</a></p></div></div></main>",
             page::BRAND,
             page::ORBIT_ART,
         ),
