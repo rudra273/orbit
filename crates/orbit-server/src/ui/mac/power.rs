@@ -59,7 +59,7 @@ pub(super) struct Awake {
     until: Option<chrono::DateTime<chrono::Local>>,
 }
 
-fn active(slot: &mut Option<Awake>) -> Option<&mut Awake> {
+pub(super) fn active(slot: &mut Option<Awake>) -> Option<&mut Awake> {
     if let Some(wake) = slot
         && matches!(wake.process.try_wait(), Ok(Some(_)))
     {
@@ -119,7 +119,7 @@ pub(super) fn panel(s: &AppState, csrf: &str) -> String {
 }
 
 pub(super) async fn change(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
-    let fields = match checked_mac(&s, &headers, &body) {
+    let fields = match checked_mac(&s, &headers, &body).await {
         Ok(fields) => fields,
         Err(response) => return *response,
     };
@@ -145,6 +145,14 @@ pub(super) async fn change(State(s): State<Arc<AppState>>, headers: HeaderMap, R
             StatusCode::CONFLICT,
             "Refresh My Mac",
             "The Keep awake setting has changed.",
+        );
+    }
+    #[cfg(target_os = "macos")]
+    if s.mac.lid.lock().unwrap().busy() {
+        return stop_page(
+            StatusCode::CONFLICT,
+            "Closed-lid mode active",
+            "Turn off closed-lid mode first.",
         );
     }
     let mode = fields.get("mode").map(String::as_str);

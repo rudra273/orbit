@@ -95,6 +95,7 @@ async fn list(State(state): State<Arc<AppState>>) -> Result<Json<Vec<GrantView>>
 
 async fn create(
     State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
     Json(r): Json<CreateGrant>,
 ) -> Result<Json<CreatedGrant>, ApiError> {
     if state.auth.client(&r.client_id).await.map_err(auth_error)?.is_none() {
@@ -135,16 +136,17 @@ async fn create(
         ceiling,
         expires_at: Utc::now() + Duration::days(days),
     };
+    let endpoint = state.endpoint(&headers);
     let grant = state.auth.create_grant(&r.client_id, &spec).await.map_err(auth_error)?;
     let token = state
         .auth
-        .issue_static_token(grant.grant_id, &state.resource)
+        .issue_static_token(grant.grant_id, &endpoint.resource)
         .await
         .map_err(auth_error)?;
     Ok(Json(CreatedGrant {
         grant: view(&state, grant).await?,
         token,
-        resource: state.resource.clone(),
+        resource: endpoint.resource,
     }))
 }
 

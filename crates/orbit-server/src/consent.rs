@@ -15,7 +15,13 @@ use orbit_core::Sensitivity;
 use uuid::Uuid;
 
 /// The page asking the owner to approve `v`.
-pub fn page(v: &Validated, projects: &[(Uuid, String)], csrf: Option<&str>, error: Option<&str>) -> Response {
+pub fn page(
+    v: &Validated,
+    projects: &[(Uuid, String)],
+    csrf: Option<&str>,
+    error: Option<&str>,
+    local: bool,
+) -> Response {
     let r = &v.request;
     let hidden: String = [
         ("response_type", Some(r.response_type.as_str())),
@@ -86,9 +92,18 @@ pub fn page(v: &Validated, projects: &[(Uuid, String)], csrf: Option<&str>, erro
         ""
     };
     let controls = match csrf {
-        None => "<p><label>Owner key <input type=password name=owner_key autocomplete=current-password required></label></p>\
-        <button name=decision value=login>Sign in to review permissions</button>".to_owned(),
-        Some(token) => format!("<fieldset><legend>What it may do</legend>{profiles}</fieldset>\
+        None => {
+            let recovery = if local {
+                "<details><summary>Use owner key</summary><label>Owner key <input type=password name=owner_key autocomplete=off required></label><button name=decision value=login>Sign in to review permissions</button></details>"
+            } else {
+                ""
+            };
+            format!(
+                "<p><a href='/ui/login?verify=1' target=_blank rel=noopener>Sign in to Orbit</a> in a new tab, then return here.</p><button form=resume>Continue to permissions</button>{recovery}"
+            )
+        }
+        Some(token) => format!(
+            "<fieldset><legend>What it may do</legend>{profiles}</fieldset>\
          <fieldset><legend>What it may see</legend>{project_boxes}\
          <label><input type=checkbox name=all_projects> All projects, including future ones</label><br>\
          <label><input type=checkbox name=include_general checked> Memory that belongs to no project \
@@ -97,7 +112,14 @@ pub fn page(v: &Validated, projects: &[(Uuid, String)], csrf: Option<&str>, erro
          <label>For <input type=number name=days value=90 min=1 max=365> days</label></fieldset>\
          <input type=hidden name=csrf value=\"{}\">\
          <div class=actions><button name=decision value=approve>Allow access</button>\
-         <button name=decision value=deny formnovalidate>Deny</button></div>",esc(token)),
+         <button name=decision value=deny formnovalidate>Deny</button></div>",
+            esc(token)
+        ),
+    };
+    let resume = if csrf.is_none() {
+        format!("<form id=resume method=get action='/ui/oauth/authorize'>{hidden}</form>")
+    } else {
+        String::new()
     };
     let body = format!(
         "<main class=standalone>{BRAND}<header class=page-head><p class=eyebrow>Client authorization</p>\
@@ -105,7 +127,7 @@ pub fn page(v: &Validated, projects: &[(Uuid, String)], csrf: Option<&str>, erro
          <section class=panel>{error}\
          <p><b>{name}</b> <span class=muted>({id})</span><br>Callback <code>{host}</code></p>{local_warning}{warning}\
          <form method=post action=\"/ui/oauth/authorize\">{hidden}\
-         {controls}</form></section></main>",
+         {controls}</form>{resume}</section></main>",
         name = esc(&v.client.client_name),
         id = esc(&v.client.client_id),
         host = esc(&localhost),

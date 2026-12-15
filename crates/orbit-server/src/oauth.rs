@@ -27,7 +27,6 @@ use orbit_auth::{
     AuthError, Client, CodeExchange, GrantSpec, Profile, Scopes,
     client::{METADATA_TTL, fetch_metadata, is_metadata_url},
     store::parse_sensitivity,
-    token::constant_time_eq,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -52,23 +51,56 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/oauth/revoke", post(revoke))
 }
 
-/// Where MCP clients find this resource's metadata.
-pub fn resource_metadata_url(state: &AppState) -> String {
-    format!("{}/.well-known/oauth-protected-resource/mcp", state.issuer)
+/// Mobile mode serves two distinct audiences. Only advertise the exact
+/// loopback listener on direct requests. Never construct URLs from Host.
+pub(crate) struct Endpoint {
+    pub issuer: String,
+    pub resource: String,
 }
 
-async fn resource_metadata(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+impl AppState {
+    pub fn enable_local_mcp(&mut self, listener: std::net::SocketAddr) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            listener.ip().is_loopback() && self.issuer.starts_with("https://"),
+            "Local MCP requires a loopback listener and HTTPS public URL"
+        );
+        let issuer = format!("http://{listener}");
+        self.local_mcp = Some(Endpoint {
+            resource: format!("{issuer}/mcp"),
+            issuer,
+        });
+        Ok(())
+    }
+    pub(crate) fn endpoint(&self, h: &HeaderMap) -> Endpoint {
+        if let Some(local) = &self.local_mcp
+            && crate::ui::security::local(h)
+            && h.get(header::HOST).and_then(|v| v.to_str().ok()) == local.issuer.strip_prefix("http://")
+        {
+            return Endpoint {
+                issuer: local.issuer.clone(),
+                resource: local.resource.clone(),
+            };
+        }
+        Endpoint {
+            issuer: self.issuer.clone(),
+            resource: self.resource.clone(),
+        }
+    }
+}
+
+async fn resource_metadata(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<serde_json::Value> {
+    let endpoint = state.endpoint(&headers);
     Json(json!({
-        "resource": state.resource,
-        "authorization_servers": [state.issuer],
+        "resource": endpoint.resource,
+        "authorization_servers": [endpoint.issuer],
         "scopes_supported": Scopes::all().to_strings(),
         "bearer_methods_supported": ["header"],
         "resource_name": "Orbit",
     }))
 }
 
-async fn server_metadata(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let i = &state.issuer;
+async fn server_metadata(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Json<serde_json::Value> {
+    let i = state.endpoint(&headers).issuer;
     Json(json!({
         "issuer": i,
         "authorization_endpoint": format!("{i}/ui/oauth/authorize"),
@@ -166,7 +198,11 @@ enum Refusal {
     Redirect(&'static str, String),
 }
 
-async fn validate(state: &AppState, request: &AuthorizeRequest) -> Result<(Client, Scopes), Refusal> {
+async fn validate(
+    state: &AppState,
+    endpoint: &Endpoint,
+    request: &AuthorizeRequest,
+) -> Result<(Client, Scopes), Refusal> {
     let client = find_client(state, &request.client_id).await.map_err(Refusal::Page)?;
     if request.redirect_uri.is_empty() || !client.accepts_redirect(&request.redirect_uri) {
         return Err(Refusal::Page(
@@ -188,11 +224,11 @@ async fn validate(state: &AppState, request: &AuthorizeRequest) -> Result<(Clien
     if request
         .resource
         .as_deref()
-        .is_some_and(|r| r.trim_end_matches('/') != state.resource)
+        .is_some_and(|r| r.trim_end_matches('/') != endpoint.resource)
     {
         return Err(Refusal::Redirect(
             "invalid_target",
-            format!("resource must be {}", state.resource),
+            format!("resource must be {}", endpoint.resource),
         ));
     }
     let scopes = match request.scope.as_deref() {
@@ -231,20 +267,21 @@ async fn authorize(
     headers: HeaderMap,
     Query(request): Query<AuthorizeRequest>,
 ) -> Response {
-    let (client, scopes) = match validate(&state, &request).await {
+    let endpoint = state.endpoint(&headers);
+    let (client, scopes) = match validate(&state, &endpoint, &request).await {
         Ok(ok) => ok,
-        Err(refusal) => return refuse(&state, &request, refusal),
+        Err(refusal) => return refuse(&endpoint, &request, refusal),
     };
     let v = Validated {
         request,
         client,
         scopes,
     };
-    let Some((_, session)) = crate::ui::signed_in(&state, &headers) else {
-        return consent::page(&v, &[], None, None);
+    let Some((_, session)) = crate::ui::signed_in(&state, &headers).await else {
+        return consent::page(&v, &[], None, None, crate::ui::security::local(&headers));
     };
     match state.memory.projects().await {
-        Ok(projects) => consent::page(&v, &projects, Some(&session.csrf), None),
+        Ok(projects) => consent::page(&v, &projects, Some(&session.csrf), None, false),
         Err(e) => internal_page(&e),
     }
 }
@@ -264,49 +301,72 @@ async fn decide(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(
         scope: one("scope"),
         resource: one("resource"),
     };
-    let v = match validate(&state, &request).await {
+    let endpoint = state.endpoint(&headers);
+    let v = match validate(&state, &endpoint, &request).await {
         Ok((client, scopes)) => Validated {
             request,
             client,
             scopes,
         },
-        Err(refusal) => return refuse(&state, &request, refusal),
+        Err(refusal) => return refuse(&endpoint, &request, refusal),
     };
     let key = one("owner_key").unwrap_or_default();
-    let session = crate::ui::signed_in(&state, &headers).map(|(_, s)| s);
+    let session = crate::ui::signed_in(&state, &headers).await.map(|(_, s)| s);
     let authorized = session
         .as_ref()
         .is_some_and(|s| s.csrf_ok(&one("csrf").unwrap_or_default()));
-    if !authorized && !constant_time_eq(key.as_bytes(), state.owner_key.as_bytes()) {
-        let mut page = consent::page(&v, &[], None, Some("Sign in with your owner key to continue."));
+    if !authorized && !crate::ui::security::recovery(&state, &headers, &key) {
+        let mut page = consent::page(
+            &v,
+            &[],
+            None,
+            Some("Sign in to continue."),
+            crate::ui::security::local(&headers),
+        );
         *page.status_mut() = StatusCode::FORBIDDEN;
         return page;
     }
     if one("decision").as_deref() == Some("login") {
+        if !crate::ui::security::recovery(&state, &headers, &key) {
+            return crate::ui::security::verify();
+        }
         // Only carry authorization parameters across sign-in. The key and
         // any permission choices must never appear in the redirect URL.
-        let mut query = form_urlencoded::Serializer::new(String::new());
-        for name in [
-            "response_type",
-            "client_id",
-            "redirect_uri",
-            "code_challenge",
-            "code_challenge_method",
-            "state",
-            "scope",
-            "resource",
-        ] {
-            if let Some(value) = one(name) {
-                query.append_pair(name, &value);
+        let next = {
+            let mut query = form_urlencoded::Serializer::new(String::new());
+            for name in [
+                "response_type",
+                "client_id",
+                "redirect_uri",
+                "code_challenge",
+                "code_challenge_method",
+                "state",
+                "scope",
+                "resource",
+            ] {
+                if let Some(value) = one(name) {
+                    query.append_pair(name, &value);
+                }
             }
-        }
-        let next = format!("/ui/oauth/authorize?{}", query.finish());
-        return crate::ui::with_cookie(Redirect::to(&next).into_response(), &state.ui.start(), &state);
+            format!("/ui/oauth/authorize?{}", query.finish())
+        };
+        return crate::ui::security::start(
+            &state,
+            &headers,
+            false,
+            "Owner key",
+            None,
+            Redirect::to(&next).into_response(),
+        )
+        .await;
     }
     if one("decision").as_deref() != Some("approve") {
-        return redirect(&state, &v.request, &[("error", "access_denied")]);
+        return redirect(&endpoint, &v.request, &[("error", "access_denied")]);
     }
 
+    if authorized && session.as_ref().is_some_and(|s| !s.fresh) {
+        return crate::ui::security::verify();
+    }
     let projects = match state.memory.projects().await {
         Ok(p) => p,
         Err(e) => return internal_page(&e),
@@ -327,6 +387,7 @@ async fn decide(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(
             &projects,
             session.as_ref().map(|s| s.csrf.as_str()),
             Some("Choose at least one project, all projects, or general memory."),
+            false,
         );
         *page.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
         return page;
@@ -346,7 +407,7 @@ async fn decide(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(
         expires_at: Utc::now() + Duration::days(days),
     };
     if spec.scopes.is_empty() {
-        return redirect(&state, &v.request, &[("error", "invalid_scope")]);
+        return redirect(&endpoint, &v.request, &[("error", "invalid_scope")]);
     }
     let issued = async {
         let grant = state
@@ -357,7 +418,7 @@ async fn decide(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(
             .auth
             .issue_code(
                 grant.grant_id,
-                &state.resource,
+                &endpoint.resource,
                 &v.request.redirect_uri,
                 &v.request.code_challenge,
             )
@@ -365,15 +426,15 @@ async fn decide(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(
     }
     .await;
     match issued {
-        Ok(code) => redirect(&state, &v.request, &[("code", &code)]),
+        Ok(code) => redirect(&endpoint, &v.request, &[("code", &code)]),
         Err(e) => {
             tracing::error!(error = %e, "issuing a grant failed");
-            redirect(&state, &v.request, &[("error", "server_error")])
+            redirect(&endpoint, &v.request, &[("error", "server_error")])
         }
     }
 }
 
-fn refuse(state: &AppState, request: &AuthorizeRequest, refusal: Refusal) -> Response {
+fn refuse(state: &Endpoint, request: &AuthorizeRequest, refusal: Refusal) -> Response {
     match refusal {
         Refusal::Page(message) => consent::error_page(&message),
         Refusal::Redirect(code, description) => {
@@ -383,7 +444,7 @@ fn refuse(state: &AppState, request: &AuthorizeRequest, refusal: Refusal) -> Res
 }
 
 /// Back to the client's redirect URI with `state` and `iss` (RFC 9207).
-fn redirect(state: &AppState, request: &AuthorizeRequest, params: &[(&str, &str)]) -> Response {
+fn redirect(state: &Endpoint, request: &AuthorizeRequest, params: &[(&str, &str)]) -> Response {
     let Ok(mut url) = reqwest::Url::parse(&request.redirect_uri) else {
         return consent::error_page("the redirect_uri is not a URL");
     };
@@ -404,9 +465,13 @@ fn redirect(state: &AppState, request: &AuthorizeRequest, params: &[(&str, &str)
     response
 }
 
-async fn token(State(state): State<Arc<AppState>>, RawForm(body): RawForm) -> Response {
+async fn token(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
     let form: HashMap<String, String> = form_urlencoded::parse(&body).into_owned().collect();
     let get = |k: &str| form.get(k).map(String::as_str);
+    let endpoint = state.endpoint(&headers);
+    if get("resource").is_some_and(|r| r.trim_end_matches('/') != endpoint.resource) {
+        return oauth_error(&AuthError::InvalidTarget("resource must match this endpoint".into()));
+    }
     let result = match get("grant_type") {
         Some("authorization_code") => {
             let (Some(code), Some(client_id), Some(redirect_uri), Some(verifier)) =
@@ -423,9 +488,7 @@ async fn token(State(state): State<Arc<AppState>>, RawForm(body): RawForm) -> Re
                     client_id,
                     redirect_uri,
                     code_verifier: verifier,
-                    resource: get("resource")
-                        .map(|r| r.trim_end_matches('/'))
-                        .unwrap_or(&state.resource),
+                    resource: &endpoint.resource,
                 })
                 .await
         }
@@ -435,10 +498,7 @@ async fn token(State(state): State<Arc<AppState>>, RawForm(body): RawForm) -> Re
                     "refresh_token and client_id are required".into(),
                 ));
             };
-            state
-                .auth
-                .refresh(refresh, client_id, get("resource").map(|r| r.trim_end_matches('/')))
-                .await
+            state.auth.refresh(refresh, client_id, Some(&endpoint.resource)).await
         }
         _ => {
             return (

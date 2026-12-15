@@ -33,6 +33,9 @@ pub struct Options {
     /// Use static grants for Claude Code and Codex as well.
     #[arg(long)]
     static_token: bool,
+    /// Install an existing Claude Code grant supplied over a private pipe by Orbit.
+    #[arg(long, hide=true,requires_all=["yes","static_token","replace_static"],conflicts_with="dry_run")]
+    claude_token_stdin: bool,
     /// Configure Antigravity for browser OAuth, replacing its managed Orbit header if present.
     #[arg(long, conflicts_with = "static_token")]
     antigravity_oauth: bool,
@@ -236,7 +239,9 @@ impl Plan {
             let saved = bearer.or(desktop);
             // Replace only an exact Orbit-managed entry at this endpoint. Keep
             // JSONC comments and other servers outside the entry byte-for-byte.
-            let switch_to_token = self.target == Target::Antigravity && self.static_auth() && self.replace_static;
+            let switch_to_token = matches!(self.target, Target::Antigravity | Target::ClaudeCode)
+                && self.static_auth()
+                && self.replace_static;
             if (switch_to_token || (saved.is_some() && (self.dynamic || (self.static_auth() && self.replace_static))))
                 && current == entry(saved)?
             {
@@ -561,6 +566,24 @@ pub async fn run(origin: &str, owner_key: Option<String>, options: Options) -> a
             .is_none();
         plans.push(plan);
     }
+    if options.claude_token_stdin {
+        ensure!(
+            plans.len() == 1 && plans[0].target == Target::ClaudeCode && !io::stdin().is_terminal(),
+            "expected Claude Code setup from Orbit"
+        );
+        let mut token = String::new();
+        io::stdin().read_line(&mut token)?;
+        let token = token.trim();
+        ensure!(
+            token
+                .strip_prefix("orb_st_")
+                .is_some_and(|v| v.len() == 64 && v.bytes().all(|c| c.is_ascii_hexdigit())),
+            "expected scoped token"
+        );
+        let plan = &plans[0];
+        let content = plan.update(&endpoint, Some(token))?.context("no managed entry")?;
+        return plan.save(&content);
+    }
     println!("Orbit MCP URL {endpoint}");
     for plan in &plans {
         let state = if plan.configured {
@@ -665,6 +688,25 @@ mod tests {
             replace_static: false,
             configured: false,
         }
+    }
+
+    #[test]
+    fn claude_direct_setup_only_replaces_exact_managed_oauth() {
+        let mut p = plan(Target::ClaudeCode, Some(r#"{"mcpServers":{"other":{"enabled":true}}}"#));
+        p.before = p.update(ENDPOINT, None).unwrap();
+        p.callbacks.clear();
+        assert!(p.update(ENDPOINT, Some(TOKEN)).is_err());
+        p.replace_static = true;
+        assert!(p.update("https://wrong.example/mcp", Some(TOKEN)).is_err());
+        let content = p.update(ENDPOINT, Some(TOKEN)).unwrap().unwrap();
+        let value: Value = serde_json::from_str(&content).unwrap();
+        assert_eq!(value["mcpServers"]["other"]["enabled"], true);
+        assert_eq!(
+            value["mcpServers"]["orbit"],
+            json!({"type":"http","url":ENDPOINT,"headers":{"Authorization":format!("Bearer {TOKEN}")}})
+        );
+        p.before = Some(p.before.unwrap().replace("orbit-setup-claude-code", "custom"));
+        assert!(p.update(ENDPOINT, Some(TOKEN)).is_err());
     }
 
     #[test]

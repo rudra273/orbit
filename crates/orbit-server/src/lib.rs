@@ -45,8 +45,9 @@ pub struct AppState {
     pub issuer: String,
     /// The MCP resource tokens are bound to (RFC 8707): `<issuer>/mcp`.
     pub resource: String,
+    local_mcp: Option<oauth::Endpoint>,
     /// The owner's signed-in UI sessions.
-    pub ui: ui::session::Sessions,
+    pub ui: ui::security::Owner,
     pub mac: ui::mac::Mac,
     pub ui_setup: Option<ui::clients::LocalSetup>,
     pub backup: Option<backup::Backup>,
@@ -71,11 +72,12 @@ impl AppState {
             embeddings: None,
             memory: orbit_memory::Memory::new(pool.clone(), tenant),
             auth: AuthStore::new(pool.clone(), tenant),
-            recall: Recall::new(pool, tenant, embedder),
+            recall: Recall::new(pool.clone(), tenant, embedder),
             owner_key,
+            local_mcp: None,
             resource: format!("{issuer}/mcp"),
             issuer,
-            ui: Default::default(),
+            ui: ui::security::Owner::new(pool, tenant),
             mac: Default::default(),
             ui_setup: None,
         }

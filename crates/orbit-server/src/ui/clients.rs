@@ -73,6 +73,7 @@ impl LocalSetup {
 
     fn is_local_request(&self, peer: Peer, headers: &HeaderMap) -> bool {
         peer.is_some_and(|Extension(ConnectInfo(addr))| addr.ip().is_loopback())
+            && super::security::local(headers)
             && headers.get(header::HOST).and_then(|host| host.to_str().ok()) == Some(&self.authority)
     }
 
@@ -85,7 +86,7 @@ impl LocalSetup {
     ) -> std::io::Result<std::process::Output> {
         let _lock = self.lock.lock().await;
         let mut command = Command::new(&self.bin);
-        command.args(["setup", "--url", &state.issuer]);
+        command.args(["setup", "--url", &format!("http://{}", self.authority)]);
         for id in selection {
             command.args(["--client", id]);
         }
@@ -103,6 +104,7 @@ pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route(PATH, get(index))
         .route("/ui/clients/setup", post(setup))
+        .route("/ui/clients/grants/{id}/direct", post(direct))
         .route("/ui/clients/grants/{id}/permissions", post(permissions))
         .route("/ui/clients/grants/{id}/revoke", post(revoke))
 }
@@ -112,7 +114,7 @@ fn supported(id: &str) -> bool {
 }
 
 async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMap) -> Response {
-    let Some((_, session)) = signed_in(&state, &headers) else {
+    let Some((_, session)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     let local = state
@@ -123,7 +125,7 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         .iter()
         .filter(|(id, _, _)| !local || supported(id))
         .map(|(id, label, oauth)| {
-            let auth = if *id == "antigravity" {
+            let auth = if matches!(*id, "antigravity" | "claude-code") {
                 "Browser or token"
             } else if *oauth {
                 "Browser authorization"
@@ -187,6 +189,19 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         }
         for (grant, connection) in sessions {
             active.push_str(&session_row(grant, connection, &label, &csrf));
+            if grant.client_id == "orbit-setup-claude-code"
+                && !connection.direct
+                && let Some(setup) = &state.ui_setup
+            {
+                if local {
+                    active.push_str(&format!("<form method=post action='/ui/clients/grants/{}/direct'><input type=hidden name=csrf value='{}'><p>Use these permissions directly in Claude Code on this Mac. Orbit saves a scoped credential in <code>~/.claude.json</code> in place of browser sign-in.</p><button>Connect Claude Code directly</button></form>",grant.public_id(),csrf));
+                } else {
+                    active.push_str(&format!(
+                        "<p><a class=button href='http://{}/ui/clients'>Connect Claude Code on this Mac</a></p>",
+                        esc(&setup.authority)
+                    ));
+                }
+            }
         }
         active.push_str(if count == 1 { "</section>" } else { "</details>" });
     }
@@ -195,7 +210,7 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
     } else {
         &active
     };
-    let endpoint = esc(&state.resource);
+    let endpoint = esc(&state.endpoint(&headers).resource);
     let instructions = if local {
         "Pick the AI clients you use on this computer. You’ll review their configuration paths before Orbit writes them."
     } else {
@@ -215,6 +230,7 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
          <section class=panel><h2>Connect AI clients</h2><p class=muted>{instructions}</p>\
          <form method=post action=\"/ui/clients/setup\"><input type=hidden name=csrf value=\"{csrf}\">\
          <div class=client-grid>{options}</div>\
+         <label>Claude Code sign-in <select name=claude><option value=browser>Browser OAuth</option><option value=direct>Direct access · select Claude Code alone</option></select></label>\
          <label>Antigravity sign-in <select name=antigravity><option value=browser>Browser OAuth</option><option value=token>Scoped token</option></select></label>\
          <fieldset><legend>Scoped tokens</legend><label>New token permissions <select name=profile><option value=read-only>Read-only</option><option value=coding-agent>Read and write</option></select></label>\
          <p class=muted>New tokens cover general memory up to work sensitivity. Use Active grants above to change existing permissions.</p>\
@@ -234,7 +250,9 @@ fn session_row(grant: &Grant, connection: &Connection, label: &str, csrf: &str) 
     let read = Profile::ReadOnly.scopes();
     let writes = grant.scopes != grant.scopes.intersect(&read);
     let mode = if writes { "Write enabled" } else { "Read-only" };
-    let auth = if grant.requested_scopes.is_some() {
+    let auth = if connection.direct && grant.client_id == "orbit-setup-claude-code" {
+        "Direct access"
+    } else if grant.requested_scopes.is_some() || (!connection.direct && grant.client_id == "orbit-setup-claude-code") {
         "Browser OAuth"
     } else {
         "Scoped token"
@@ -318,7 +336,7 @@ fn terminal_setup(issuer: &str, selection: &[&str], extra: &[&str]) -> String {
 }
 
 async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMap, RawForm(body): RawForm) -> Response {
-    let (session, fields) = match checked(&state, &headers, &body) {
+    let (session, fields) = match checked(&state, &headers, &body).await {
         Ok(checked) => checked,
         Err(response) => return *response,
     };
@@ -347,6 +365,28 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         return failure(StatusCode::BAD_REQUEST, "Invalid setup action.");
     };
     let mut flags = Vec::new();
+    let direct_claude = selection.contains(&"claude-code") && fields.get("claude").is_some_and(|v| v == "direct");
+    if direct_claude {
+        if selection.len() != 1 {
+            return failure(StatusCode::BAD_REQUEST, "Select only Claude Code for direct setup.");
+        }
+        let grants = match state.auth.grants().await {
+            Ok(v) => v,
+            Err(e) => return internal(e),
+        };
+        if grants
+            .iter()
+            .any(|g| g.client_id == "orbit-setup-claude-code" && g.is_active(chrono::Utc::now()))
+        {
+            return setup_result(
+                StatusCode::CONFLICT,
+                &session,
+                "Claude Code already has access",
+                "<p>Use the existing Claude Code grant in Active grants to connect directly or change permissions.</p>",
+            );
+        }
+        flags.push("--static-token");
+    }
     let browser = selection.contains(&"antigravity") && fields.get("antigravity").is_some_and(|v| v == "browser");
     if browser {
         flags.push("--antigravity-oauth");
@@ -359,7 +399,7 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
     if write {
         flags.extend(["--profile", "coding-agent"]);
     }
-    let replace = fields.get("replace").is_some_and(|v| v == "yes");
+    let replace = direct_claude || fields.get("replace").is_some_and(|v| v == "yes");
     if replace {
         flags.push("--replace-static");
     }
@@ -381,11 +421,14 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
             "Set up on your computer",
             &format!(
                 "<p>Run this command on the computer running your AI clients. Set <code>ORBIT_TOKEN</code> there before applying setup.</p><pre>{}</pre>",
-                esc(&terminal_setup(&state.issuer, &selection, &flags)),
+                esc(&terminal_setup(&state.endpoint(&headers).issuer, &selection, &flags)),
             ),
         );
     };
-    if !same_origin(&headers, &state.issuer) {
+    if !session.fresh {
+        return super::security::verify();
+    }
+    if !same_origin(&headers, &state.endpoint(&headers).issuer) {
         return failure(
             StatusCode::FORBIDDEN,
             "Open setup directly in the local Orbit workspace.",
@@ -413,7 +456,9 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         );
     }
     if apply {
-        let oauth = if browser || CLIENTS.iter().any(|(id, _, oauth)| *oauth && selection.contains(id)) {
+        let oauth = if !direct_claude
+            && (browser || CLIENTS.iter().any(|(id, _, oauth)| *oauth && selection.contains(id)))
+        {
             " Choose Authenticate in the app’s MCP settings and approve access in Orbit. If you switched from a token, revoke the old token grant in Active grants."
         } else {
             ""
@@ -432,6 +477,9 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         .iter()
         .map(|id| format!("<input type=hidden name=client value=\"{id}\">"))
         .collect::<String>();
+    if direct_claude {
+        hidden.push_str("<input type=hidden name=claude value=direct>");
+    }
     if browser {
         hidden.push_str("<input type=hidden name=antigravity value=browser>");
     }
@@ -454,13 +502,103 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
     )
 }
 
+// Keep the existing grant, scope ceiling and expiry. The CLI receives only
+// this grant's credential, never the owner key or a token in its arguments.
+async fn direct(
+    State(state): State<Arc<AppState>>,
+    peer: Peer,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+    RawForm(body): RawForm,
+) -> Response {
+    let (session, _) = match checked(&state, &headers, &body).await {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    if !session.fresh {
+        return super::security::verify();
+    }
+    let endpoint = state.endpoint(&headers);
+    let Some(setup) = state
+        .ui_setup
+        .as_ref()
+        .filter(|s| s.is_local_request(peer, &headers) && same_origin(&headers, &endpoint.issuer))
+    else {
+        return failure(
+            StatusCode::FORBIDDEN,
+            "Open Connected clients on the Mac running Orbit.",
+        );
+    };
+    let Some(id) = parse_grant_id(&raw) else {
+        return failure(StatusCode::NOT_FOUND, "No such grant.");
+    };
+    let _lock = setup.lock.lock().await;
+    match state.auth.grant(id).await {
+        Ok(Some(g)) if g.client_id == "orbit-setup-claude-code" && g.is_active(chrono::Utc::now()) => {}
+        Err(e) => return internal(e),
+        _ => return failure(StatusCode::FORBIDDEN, "Choose an active Claude Code grant."),
+    }
+    let rows = match state.auth.connections().await {
+        Ok(r) => r,
+        Err(e) => return internal(e),
+    };
+    if !rows.iter().any(|c| c.grant_id == id && !c.direct) {
+        return failure(StatusCode::CONFLICT, "Refresh Connected clients to check this grant.");
+    }
+    let token = match state.auth.issue_static_token(id, &endpoint.resource).await {
+        Ok(t) => t,
+        Err(e) => return internal(e),
+    };
+    let install = async {
+        use tokio::io::AsyncWriteExt;
+        let mut child = Command::new(&setup.bin)
+            .args([
+                "setup",
+                "--url",
+                &endpoint.issuer,
+                "--client",
+                "claude-code",
+                "--static-token",
+                "--replace-static",
+                "--claude-token-stdin",
+                "--yes",
+            ])
+            .env_remove("ORBIT_TOKEN")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let mut pipe = child.stdin.take().expect("piped input");
+        pipe.write_all(token.as_bytes()).await?;
+        drop(pipe);
+        child.wait().await
+    };
+    if !matches!(tokio::time::timeout(std::time::Duration::from_secs(15),install).await,Ok(Ok(status)) if status.success())
+    {
+        if let Err(e) = state.auth.revoke_token(&token).await {
+            return internal(e);
+        }
+        return failure(
+            StatusCode::CONFLICT,
+            "Claude Code setup failed. Check for custom Orbit settings or another process editing Claude’s configuration. The new credential was revoked.",
+        );
+    }
+    setup_result(
+        StatusCode::OK,
+        &session,
+        "Claude Code configured",
+        "<p>Open a new Claude Code session or reconnect Orbit in Claude. Your permissions and expiry are unchanged. You can change access or revoke it here.</p>",
+    )
+}
+
 async fn permissions(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
     RawForm(body): RawForm,
 ) -> Response {
-    let (_, fields) = match checked(&state, &headers, &body) {
+    let (session, fields) = match checked(&state, &headers, &body).await {
         Ok(data) => data,
         Err(response) => return *response,
     };
@@ -472,6 +610,9 @@ async fn permissions(
     else {
         return failure(StatusCode::BAD_REQUEST, "Choose read-only or read and write.");
     };
+    if profile == Profile::CodingAgent && !session.fresh {
+        return super::security::verify();
+    }
     match state.auth.change_permissions(id, profile).await {
         Ok(true) => Redirect::to(PATH).into_response(),
         Ok(false) => failure(
@@ -488,7 +629,7 @@ async fn revoke(
     Path(id): Path<String>,
     RawForm(body): RawForm,
 ) -> Response {
-    if let Err(response) = checked(&state, &headers, &body) {
+    if let Err(response) = checked(&state, &headers, &body).await {
         return *response;
     }
     let Some(id) = parse_grant_id(&id) else {

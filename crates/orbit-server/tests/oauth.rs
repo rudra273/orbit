@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 const T: Uuid = Uuid::from_u128(0x0a7);
 const OWNER_KEY: &str = "owner-key-for-tests-0123456789abcdef";
-const ORIGIN: &str = "http://localhost:8787";
+const ORIGIN: &str = "http://127.0.0.1:8787";
 const CLIENT: &str = "test-client";
 const REDIRECT: &str = "http://127.0.0.1/callback";
 const VERIFIER: &str = "a-verifier-that-is-long-enough-for-rfc-7636-0123456789";
@@ -35,7 +35,7 @@ async fn send(app: &Router, request: Request<Body>) -> (StatusCode, axum::http::
 
 fn get(uri: &str) -> Request<Body> {
     Request::get(uri)
-        .header(header::HOST, "localhost")
+        .header(header::HOST, "127.0.0.1:8787")
         .body(Body::empty())
         .unwrap()
 }
@@ -47,7 +47,7 @@ fn form(uri: &str, fields: &[(&str, &str)]) -> Request<Body> {
         .collect::<Vec<_>>()
         .join("&");
     Request::post(uri)
-        .header(header::HOST, "localhost")
+        .header(header::HOST, "127.0.0.1:8787")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(body))
         .unwrap()
@@ -57,7 +57,7 @@ fn owner_json(method: &str, uri: &str, body: Value) -> Request<Body> {
     Request::builder()
         .method(method)
         .uri(uri)
-        .header(header::HOST, "localhost")
+        .header(header::HOST, "127.0.0.1:8787")
         .header(header::AUTHORIZATION, format!("Bearer {OWNER_KEY}"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
@@ -79,7 +79,7 @@ fn tool(token: &str, name: &str, arguments: Value) -> Request<Body> {
         }
     });
     Request::post("/mcp")
-        .header(header::HOST, "localhost")
+        .header(header::HOST, "127.0.0.1:8787")
         .header(header::AUTHORIZATION, format!("Bearer {token}"))
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ACCEPT, "application/json, text/event-stream")
@@ -150,20 +150,53 @@ async fn brain(app: &Router, state: &AppState, pool: &PgPool) {
 #[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
 #[ignore = "needs PostgreSQL"]
 async fn a_client_connects_reads_its_grant_and_loses_it(pool: PgPool) {
-    let state = Arc::new(AppState::new(pool.clone(), T, OWNER_KEY.into(), ORIGIN, None));
-    let app = routes::router(state.clone(), vec!["localhost".into()]);
+    exercise(pool, false).await;
+}
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn mobile_keeps_local_oauth_and_separates_https_tokens(pool: PgPool) {
+    exercise(pool, true).await;
+}
+
+async fn exercise(pool: PgPool, mobile: bool) {
+    let public = "https://mac.example.ts.net:8787";
+    let mut state = AppState::new(
+        pool.clone(),
+        T,
+        OWNER_KEY.into(),
+        if mobile { public } else { ORIGIN },
+        None,
+    );
+    if mobile {
+        state.enable_local_mcp("127.0.0.1:8787".parse().unwrap()).unwrap();
+    }
+    let state = Arc::new(state);
+    let app = routes::router(state.clone(), vec!["127.0.0.1".into(), "mac.example.ts.net".into()]);
+    if mobile {
+        for host in ["mac.example.ts.net:8787", "untrusted.example", "127.0.0.1:8787"] {
+            let mut req = get("/.well-known/oauth-protected-resource/mcp");
+            req.headers_mut().insert(header::HOST, host.parse().unwrap());
+            if host.starts_with("127.") {
+                req.headers_mut().insert("x-forwarded-proto", "https".parse().unwrap());
+            }
+            let metadata: Value = serde_json::from_str(&send(&app, req).await.2).unwrap();
+            assert_eq!(metadata["resource"], format!("{public}/mcp"));
+        }
+    }
     brain(&app, &state, &pool).await;
 
     // Discovery: an unauthenticated MCP call points at the resource metadata.
     let (status, headers, _) = send(&app, tool("", "orbit_recall", json!({ "query": "x" }))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let challenge = headers[header::WWW_AUTHENTICATE].to_str().unwrap();
-    assert!(challenge.contains("resource_metadata=\"http://localhost:8787/.well-known/oauth-protected-resource/mcp\""));
+    assert!(challenge.contains("resource_metadata=\"http://127.0.0.1:8787/.well-known/oauth-protected-resource/mcp\""));
     let (_, _, prm) = send(&app, get("/.well-known/oauth-protected-resource/mcp")).await;
     let prm: Value = serde_json::from_str(&prm).unwrap();
-    assert_eq!(prm["resource"], "http://localhost:8787/mcp");
+    assert_eq!(prm["resource"], "http://127.0.0.1:8787/mcp");
     let (_, _, asm) = send(&app, get("/.well-known/oauth-authorization-server")).await;
     let asm: Value = serde_json::from_str(&asm).unwrap();
+    assert_eq!(asm["issuer"], ORIGIN);
     assert_eq!(asm["code_challenge_methods_supported"], json!(["S256"]));
     assert_eq!(asm["authorization_response_iss_parameter_supported"], true);
 
@@ -190,7 +223,7 @@ async fn a_client_connects_reads_its_grant_and_loses_it(pool: PgPool) {
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),
         ("state", "s-123"),
-        ("resource", "http://localhost:8787/mcp"),
+        ("resource", "http://127.0.0.1:8787/mcp"),
     ];
     let query = params
         .iter()
@@ -253,7 +286,7 @@ async fn a_client_connects_reads_its_grant_and_loses_it(pool: PgPool) {
         ("client_id", CLIENT),
         ("redirect_uri", "http://127.0.0.1:53682/callback"),
         ("code_verifier", VERIFIER),
-        ("resource", "http://localhost:8787/mcp"),
+        ("resource", "http://127.0.0.1:8787/mcp"),
     ];
     let (status, headers, body) = send(&app, form("/oauth/token", &exchange)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -289,6 +322,23 @@ async fn a_client_connects_reads_its_grant_and_loses_it(pool: PgPool) {
     let tokens: Value = serde_json::from_str(&body).unwrap();
     let access = tokens["access_token"].as_str().unwrap().to_string();
 
+    if mobile {
+        let mut req = tool(&access, "orbit_recall", json!({"query":"x"}));
+        req.headers_mut()
+            .insert(header::HOST, "mac.example.ts.net:8787".parse().unwrap());
+        assert_eq!(send(&app, req).await.0, StatusCode::UNAUTHORIZED);
+        let mut req = form(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", CLIENT),
+                ("refresh_token", tokens["refresh_token"].as_str().unwrap()),
+            ],
+        );
+        req.headers_mut()
+            .insert(header::HOST, "mac.example.ts.net:8787".parse().unwrap());
+        assert_eq!(send(&app, req).await.0, StatusCode::BAD_REQUEST);
+    }
     // MCP under the grant: Orbit is visible, Atlas is not.
     let (status, _, body) = send(&app, tool(&access, "orbit_recall", json!({ "query": "memory marker" }))).await;
     assert_eq!(status, StatusCode::OK, "{body}");

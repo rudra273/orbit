@@ -18,7 +18,7 @@ pub fn router() -> Router<Arc<AppState>> {
 }
 
 async fn page(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let Some((_, session)) = signed_in(&state, &headers) else {
+    let Some((_, session)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     let settings = state.embeddings.as_deref();
@@ -61,7 +61,7 @@ async fn page(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respons
         "Embeddings · Orbit",
         &session,
         &format!(
-            "<header class=page-head><p class=eyebrow>Settings</p><h1>Embeddings</h1>\
+            "<header class=page-head><p class=eyebrow>Settings</p><h1>Embeddings</h1><a href='/ui/settings/security'>Security · Passkeys and devices</a>\
              <p class=lede>Choose how Orbit searches your memories by meaning.</p></header>\
              <section class=panel><h2>Search model</h2><p class=notice role=status>{status}</p>\
              <form method=post action=\"{PATH}\"><input type=hidden name=csrf value=\"{}\">\
@@ -90,7 +90,7 @@ fn space_name(space: &orbit_embed::Space) -> String {
 }
 
 async fn save(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
-    let (_, form) = match checked(&state, &headers, &body) {
+    let (_, form) = match checked(&state, &headers, &body).await {
         Ok(values) => values,
         Err(response) => return *response,
     };

@@ -76,6 +76,7 @@ pub fn router(state: Arc<AppState>, allowed_hosts: Vec<String>) -> Router {
         .merge(rest)
         .with_state(state)
         .merge(mcp)
+        .layer(middleware::from_fn(browser_boundary))
 }
 
 async fn memory_write(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
@@ -299,4 +300,31 @@ fn memory_error(error: MemoryError) -> ApiError {
 fn internal(error: impl std::fmt::Display) -> ApiError {
     tracing::error!(%error, "request failed");
     (StatusCode::INTERNAL_SERVER_ERROR, "internal error".to_string())
+}
+
+// Only a direct loopback connection may use recovery. A proxy must also
+// preserve the public host or set forwarding headers (as Tailscale does).
+async fn browser_boundary(mut req: Request, next: Next) -> Response {
+    use axum::extract::ConnectInfo;
+    use axum::http::{HeaderValue, Method};
+    use axum::response::IntoResponse;
+    let path = req.uri().path();
+    if (path.starts_with("/ui") || path == "/oauth/authorize")
+        && req.method() == Method::POST
+        && req
+            .headers()
+            .get("sec-fetch-site")
+            .is_some_and(|v| v != "same-origin" && v != "none")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if req
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .is_some_and(|addr| !addr.0.ip().is_loopback())
+    {
+        req.headers_mut()
+            .insert("x-orbit-remote", HeaderValue::from_static("1"));
+    }
+    next.run(req).await
 }

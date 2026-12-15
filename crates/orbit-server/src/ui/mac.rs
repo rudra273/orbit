@@ -1,4 +1,6 @@
 //! On-demand Mac performance snapshots and one-shot Codex decisions.
+#[cfg(target_os = "macos")]
+mod lid;
 mod power;
 use super::{checked, esc, failure, form, layout, mac_pair, page, signed_in};
 use crate::AppState;
@@ -24,6 +26,8 @@ const WAIT: Duration = Duration::from_secs(90);
 pub struct Mac {
     pub(super) pairing: mac_pair::Pairing,
     token: Option<String>,
+    #[cfg(target_os = "macos")]
+    lid: Arc<Mutex<lid::Lid>>,
     awake: Mutex<Option<power::Awake>>,
     latest: Mutex<Option<(chrono::DateTime<chrono::Local>, Sample)>>,
     sampling: tokio::sync::Mutex<()>,
@@ -107,7 +111,10 @@ struct Pending {
 }
 
 pub(super) fn router() -> Router<Arc<AppState>> {
-    Router::new()
+    let router = Router::new();
+    #[cfg(target_os = "macos")]
+    let router = router.route("/ui/mac/lid", post(lid::change));
+    router
         .route("/ui/mac/awake", post(power::change))
         .route("/ui/mac/check", post(check_performance))
         .route("/ui/mac/stop/{id}", post(stop))
@@ -138,7 +145,7 @@ async fn snapshot() -> anyhow::Result<Sample> {
 }
 
 async fn check_performance(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
-    if let Err(response) = checked_mac(&s, &headers, &body) {
+    if let Err(response) = checked_mac(&s, &headers, &body).await {
         return *response;
     }
     let Ok(_guard) = s.mac.sampling.try_lock() else {
@@ -193,7 +200,7 @@ async fn permission(
     Ok(result.ok().and_then(Result::ok).unwrap_or("deny"))
 }
 
-fn checked_mac(s: &AppState, headers: &HeaderMap, body: &[u8]) -> Result<super::Form, Box<Response>> {
+async fn checked_mac(s: &AppState, headers: &HeaderMap, body: &[u8]) -> Result<super::Form, Box<Response>> {
     if let Some((_, session)) = mac_pair::phone(s, headers) {
         let fields = form(body);
         if !fields.get("csrf").is_some_and(|v| session.csrf_ok(v)) {
@@ -204,7 +211,7 @@ fn checked_mac(s: &AppState, headers: &HeaderMap, body: &[u8]) -> Result<super::
         }
         Ok(fields)
     } else {
-        checked(s, headers, body).map(|(_, fields)| fields)
+        checked(s, headers, body).await.map(|(_, fields)| fields)
     }
 }
 
@@ -214,7 +221,7 @@ async fn decide(
     Path(id): Path<Uuid>,
     RawForm(body): RawForm,
 ) -> Response {
-    let fields = match checked_mac(&s, &headers, &body) {
+    let fields = match checked_mac(&s, &headers, &body).await {
         Ok(fields) => fields,
         Err(response) => return *response,
     };
@@ -280,7 +287,7 @@ async fn stop(
     Path(id): Path<Uuid>,
     RawForm(body): RawForm,
 ) -> Response {
-    let fields = match checked_mac(&s, &headers, &body) {
+    let fields = match checked_mac(&s, &headers, &body).await {
         Ok(fields) => fields,
         Err(response) => return *response,
     };
@@ -357,8 +364,8 @@ async fn stop(
 async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let phone = mac_pair::phone(&s, &headers);
     let mobile = phone.is_some();
-    let Some((_, session)) = phone.or_else(|| signed_in(&s, &headers)) else {
-        return Redirect::to("/ui/mac/pair").into_response();
+    let Some((_, session)) = phone.or(signed_in(&s, &headers).await) else {
+        return Redirect::to("/ui/login").into_response();
     };
     let health = match &*s.mac.latest.lock().unwrap() {
         None => "<p>Check CPU usage, temperature, battery and the busiest processes in a one-second snapshot.</p>"
@@ -409,6 +416,8 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
         approvals.push_str("<p>No requests waiting.</p>");
     }
     let awake = power::panel(&s, &session.csrf);
+    #[cfg(target_os = "macos")]
+    let awake = awake + &lid::panel(&s, &session.csrf);
     let body = format!(
         "<h1>My Mac</h1><section class=panel><h2>Performance</h2>\
          <form method=post action='/ui/mac/check'><input type=hidden name=csrf value=\"{}\">\
@@ -435,9 +444,9 @@ mod tests {
     use super::*;
     use axum::body::to_bytes;
 
-    #[tokio::test]
-    async fn stop_requires_a_fresh_confirmation_from_the_same_session() {
-        let pool = sqlx::PgPool::connect_lazy("postgres://localhost/orbit").unwrap();
+    #[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+    #[ignore = "needs PostgreSQL"]
+    async fn stop_requires_a_fresh_confirmation_from_the_same_session(pool: sqlx::PgPool) {
         let state = Arc::new(AppState::new(
             pool,
             Uuid::nil(),
@@ -452,10 +461,17 @@ mod tests {
         .unwrap();
         let id = sample.processes.as_ref().unwrap()[0].id;
         *state.mac.latest.lock().unwrap() = Some((chrono::Local::now(), sample));
-        let user = state.ui.start();
-        let other = state.ui.start();
-        let submit = |session: &str, fields: &str| {
-            let csrf = state.ui.get(session).unwrap().csrf;
+        let login = || async {
+            let value = super::super::security::create(&state, &HeaderMap::new(), false, "Test", None)
+                .await
+                .unwrap()
+                .0;
+            let csrf = state.ui.get(&value, &state.owner_key).await.unwrap().csrf;
+            (value, csrf)
+        };
+        let user = login().await;
+        let other = login().await;
+        let submit = |(session, csrf): &(String, String), fields: &str| {
             let mut headers = HeaderMap::new();
             headers.insert(header::COOKIE, format!("orbit_ui={session}").parse().unwrap());
             stop(

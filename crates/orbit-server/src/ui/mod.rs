@@ -3,7 +3,7 @@
 //! and work the review queue.
 //!
 //! Server-rendered HTML with a nonce-bound streaming script on Chat and the headers of [`page`]. The
-//! owner signs in once with the owner key ([`session`]). What the owner does here is their own
+//! owner signs in through [`security`]. What the owner does here is their own
 //! word: corrections and confirmations are `user_direct` evidence
 //! ([`orbit_memory::Memory::correct_as_owner`]), so a confirmed inference becomes `stated`.
 //!
@@ -25,6 +25,7 @@ mod embeddings;
 pub mod mac;
 pub(crate) mod mac_pair;
 pub mod page;
+pub mod security;
 pub mod session;
 
 use crate::AppState;
@@ -45,6 +46,7 @@ use uuid::Uuid;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
+        .merge(security::router())
         .merge(mac::router())
         .merge(chat::router())
         .merge(clients::router())
@@ -53,7 +55,12 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/", get(|| async { Redirect::to("/ui") }))
         .route("/ui", get(home))
         .route("/ui/brain", get(brain_page))
-        .route("/ui/login", get(login_page).post(login))
+        .route(
+            "/ui/login",
+            get(security::login_page)
+                .post(security::login)
+                .layer(axum::extract::DefaultBodyLimit::max(8192)),
+        )
         .route("/ui/logout", post(logout))
         .route("/ui/search", get(search))
         .route("/ui/about/{id}", get(about))
@@ -69,10 +76,14 @@ fn form(body: &[u8]) -> Form {
 }
 
 /// The signed-in session, with its cookie value.
-pub(crate) fn signed_in(state: &AppState, headers: &HeaderMap) -> Option<(String, Session)> {
+pub(crate) async fn signed_in(state: &AppState, headers: &HeaderMap) -> Option<(String, Session)> {
     let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
     let value = session::from_header(cookie)?;
-    state.ui.get(value).map(|s| (value.to_string(), s))
+    state
+        .ui
+        .get(value, &state.owner_key)
+        .await
+        .map(|s| (value.to_string(), s))
 }
 
 fn to_login() -> Response {
@@ -104,6 +115,7 @@ fn workspace(status: StatusCode, title: &str, s: &Session, body: &str) -> Respon
             "⚙",
             title.starts_with("Embeddings"),
         ),
+        ("/ui/settings/security", "Security", "◈", title == "Security"),
     ]
     .into_iter()
     .map(|(href, name, icon, active)| {
@@ -151,68 +163,32 @@ fn internal(e: impl std::fmt::Display) -> Response {
 
 // --- sign-in ---------------------------------------------------------------------------------
 
-async fn login_page(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if signed_in(&state, &headers).is_some() {
-        return Redirect::to("/ui").into_response();
-    }
-    login_form(StatusCode::OK, None)
-}
-
-fn login_form(status: StatusCode, error: Option<&str>) -> Response {
-    let error = error
-        .map(|e| format!("<p class=\"notice warn\" role=alert>{}</p>", esc(e)))
-        .unwrap_or_default();
-    html(
-        status,
-        "Sign in to Orbit",
-        &format!(
-            "<main class=auth-frame><div class=auth-art>{}{}<div><h2>Your second brain.</h2>\
-         <p>Keep track of what you learn, decide, and want to remember. Share context with the AI tools you choose.</p></div></div>\
-         <div class=auth-content><div class=auth-form><p class=eyebrow>Owner access</p><h1>Sign in to Orbit</h1>\
-         <p class=lede>Open your personal memory workspace.</p>{error}<form method=post action=\"/ui/login\">\
-         <label for=owner-key>Owner key</label><input id=owner-key type=password name=owner_key autocomplete=current-password \
-         aria-describedby=key-hint required autofocus><p class=\"muted hint\" id=key-hint>Use your <code>ORBIT_TOKEN</code> from Orbit’s configuration.</p>\
-         <button>Sign in</button></form><p><a href='/ui/mac/pair'>Use a phone pairing code</a></p></div></div></main>",
-            page::BRAND,
-            page::ORBIT_ART,
-        ),
-    )
-}
-
-async fn login(State(state): State<Arc<AppState>>, RawForm(body): RawForm) -> Response {
-    let f = form(&body);
-    let key = f.get("owner_key").map(String::as_str).unwrap_or_default();
-    if !constant_time_eq(key.as_bytes(), state.owner_key.as_bytes()) {
-        return login_form(StatusCode::UNAUTHORIZED, Some("That is not the owner key."));
-    }
-    let value = state.ui.start();
-    with_cookie(Redirect::to("/ui").into_response(), &value, &state)
-}
-
 async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
-    if let Some((value, s)) = signed_in(&state, &headers) {
+    if let Some((_, s)) = signed_in(&state, &headers).await {
         if !s.csrf_ok(form(&body).get("csrf").map(String::as_str).unwrap_or_default()) {
             return failure(
                 StatusCode::FORBIDDEN,
                 "This form has expired; reload the page and try again.",
             );
         }
-        state.ui.end(&value);
+        if let Err(e) = state.ui.end(s.id).await {
+            return internal(e);
+        }
     }
-    with_cookie(to_login(), "", &state)
+    with_cookie(to_login(), "", &state, 0)
 }
 
-pub(crate) fn with_cookie(mut response: Response, value: &str, state: &AppState) -> Response {
+pub(crate) fn with_cookie(mut response: Response, value: &str, state: &AppState, age: i32) -> Response {
     let secure = state.issuer.starts_with("https://");
-    if let Ok(v) = HeaderValue::from_str(&session::set_cookie(value, secure)) {
+    if let Ok(v) = HeaderValue::from_str(&session::set_cookie(value, secure, age)) {
         response.headers_mut().insert(header::SET_COOKIE, v);
     }
     response
 }
 
 /// The posted form, once the session and its CSRF token check out.
-fn checked(state: &AppState, headers: &HeaderMap, body: &[u8]) -> Result<(Session, Form), Box<Response>> {
-    let Some((_, s)) = signed_in(state, headers) else {
+async fn checked(state: &AppState, headers: &HeaderMap, body: &[u8]) -> Result<(Session, Form), Box<Response>> {
+    let Some((_, s)) = signed_in(state, headers).await else {
         return Err(Box::new(to_login()));
     };
     let f = form(body);
@@ -268,7 +244,7 @@ fn belief_table(items: &[BeliefItem]) -> String {
 }
 
 async fn home(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let Some((_, s)) = signed_in(&state, &headers) else {
+    let Some((_, s)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     let memory = &state.memory;
@@ -342,7 +318,7 @@ struct BrainQuery {
 const BRAIN_LIMIT: i64 = 400;
 
 async fn brain_page(State(state): State<Arc<AppState>>, headers: HeaderMap, Query(q): Query<BrainQuery>) -> Response {
-    let Some((_, s)) = signed_in(&state, &headers) else {
+    let Some((_, s)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     let focus = q.focus.as_deref().and_then(|f| Uuid::parse_str(f).ok());
@@ -422,7 +398,7 @@ async fn search(
     headers: HeaderMap,
     Query(SearchQuery { q }): Query<SearchQuery>,
 ) -> Response {
-    let Some((_, s)) = signed_in(&state, &headers) else {
+    let Some((_, s)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     if q.trim().is_empty() {
@@ -498,7 +474,7 @@ async fn about(
     Path(id): Path<String>,
     Query(notice): Query<Notice>,
 ) -> Response {
-    let Some((_, s)) = signed_in(&state, &headers) else {
+    let Some((_, s)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     let Ok(entity) = Uuid::parse_str(&id) else {
@@ -535,7 +511,7 @@ async fn about(
 }
 
 async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    let Some((_, s)) = signed_in(&state, &headers) else {
+    let Some((_, s)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     let detail = match state.memory.belief_detail(&id).await {
@@ -673,7 +649,7 @@ async fn act(
     Path(id): Path<String>,
     RawForm(body): RawForm,
 ) -> Response {
-    let (_, f) = match checked(&state, &headers, &body) {
+    let (_, f) = match checked(&state, &headers, &body).await {
         Ok(ok) => ok,
         Err(page) => return *page,
     };
@@ -736,7 +712,7 @@ async fn act(
 }
 
 async fn review(State(state): State<Arc<AppState>>, headers: HeaderMap, Query(notice): Query<Notice>) -> Response {
-    let Some((_, s)) = signed_in(&state, &headers) else {
+    let Some((_, s)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     let items = match state.memory.reviews(200).await {
@@ -794,7 +770,7 @@ async fn dismiss(
     Path(id): Path<String>,
     RawForm(body): RawForm,
 ) -> Response {
-    if let Err(page) = checked(&state, &headers, &body) {
+    if let Err(page) = checked(&state, &headers, &body).await {
         return *page;
     }
     let Some(_permit) = state.writes.enter().await else {

@@ -1,6 +1,6 @@
 //! Server-rendered pages: one layout, escaping, and the headers every page carries.
 //!
-//! Chat alone allows one nonce-bound script and same-origin requests. The content security policy allows inline styles only, forms
+//! Chat and authentication allow one nonce-bound script and same-origin requests. The content security policy allows inline styles only, forms
 //! may post to this origin, and pages cannot be framed or cached. OAuth consent also allows
 //! navigation to the client's validated callback origin after submitting the form.
 
@@ -24,10 +24,20 @@ pub(crate) fn html_with_callback(
     body: &str,
     callback: Option<&reqwest::Url>,
 ) -> Response {
-    let (script, extra) = if title == "Chat" {
+    let (script, extra) = if matches!(
+        title,
+        "Chat" | "Security" | "Sign in to Orbit" | "Pair device" | "Set up Orbit"
+    ) {
         let nonce = orbit_auth::token::generate(orbit_auth::token::Kind::Session);
         (
-            format!("<script nonce=\"{nonce}\">{}</script>", include_str!("chat/live.js")),
+            format!(
+                "<script nonce=\"{nonce}\">{}</script>",
+                if title == "Chat" {
+                    include_str!("chat/live.js")
+                } else {
+                    include_str!("security/access.js")
+                }
+            ),
             format!("; script-src 'nonce-{nonce}'; connect-src 'self'"),
         )
     } else {

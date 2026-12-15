@@ -1,10 +1,4 @@
-//! The owner's sign-in to the UI: the owner key once, then a session cookie.
-//!
-//! The cookie holds a random token (`orb_ui_…`); only its SHA-256 is kept, in memory, so a
-//! restart signs the owner out. It is `HttpOnly`, `SameSite=Strict` and scoped to `/ui`, and
-//! `Secure` when Orbit is served over HTTPS. Every form carries the session's CSRF token, which
-//! is checked on every post.
-
+//! Short-lived, limited My Mac sessions and shared cookie utilities.
 use orbit_auth::token::{self, Kind, constant_time_eq};
 use std::{
     collections::HashMap,
@@ -31,6 +25,8 @@ pub struct Sessions {
 #[derive(Clone, Debug)]
 pub struct Session {
     pub csrf: String,
+    pub id: uuid::Uuid,
+    pub fresh: bool,
 }
 
 impl Sessions {
@@ -55,7 +51,11 @@ impl Sessions {
         let live = self.live.lock().expect("sessions lock");
         live.get(&token::hash(value))
             .filter(|e| e.expires > Instant::now())
-            .map(|e| Session { csrf: e.csrf.clone() })
+            .map(|e| Session {
+                id: uuid::Uuid::nil(),
+                fresh: false,
+                csrf: e.csrf.clone(),
+            })
     }
 
     pub fn end(&self, value: &str) {
@@ -70,8 +70,7 @@ impl Session {
 }
 
 /// The `Set-Cookie` value for a new session, or for clearing it (`value` empty).
-pub fn set_cookie(value: &str, secure: bool) -> String {
-    let age = if value.is_empty() { 0 } else { LIFETIME.as_secs() };
+pub fn set_cookie(value: &str, secure: bool, age: i32) -> String {
     format!(
         "{COOKIE}={value}; Path=/ui; HttpOnly; SameSite=Strict; Max-Age={age}{}",
         if secure { "; Secure" } else { "" }
@@ -104,9 +103,9 @@ mod tests {
 
     #[test]
     fn the_cookie_is_strict_and_read_back() {
-        let c = set_cookie("orb_ui_x", true);
+        let c = set_cookie("orb_ui_x", true, 43200);
         assert!(c.contains("HttpOnly") && c.contains("SameSite=Strict") && c.contains("Secure"));
-        assert!(set_cookie("", false).contains("Max-Age=0"));
+        assert!(set_cookie("", false, 0).contains("Max-Age=0"));
         assert_eq!(from_header("a=1; orbit_ui=orb_ui_x; b=2"), Some("orb_ui_x"));
         assert_eq!(from_header("a=1"), None);
     }

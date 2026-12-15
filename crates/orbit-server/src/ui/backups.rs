@@ -21,7 +21,7 @@ pub(super) fn router() -> Router<Arc<AppState>> {
 }
 
 async fn index(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let Some((_, session)) = signed_in(&state, &headers) else {
+    let Some((_, session)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     let csrf = esc(&session.csrf);
@@ -59,10 +59,13 @@ async fn index(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respon
 }
 
 async fn action(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
-    let (_, form) = match checked(&state, &headers, &body) {
+    let (session, form) = match checked(&state, &headers, &body).await {
         Ok(checked) => checked,
         Err(response) => return *response,
     };
+    if !session.fresh {
+        return super::security::verify();
+    }
     match form.get("action").map(String::as_str) {
         Some("download") => download(&state).await,
         Some(action @ ("pause" | "resume")) => match state.writes.set_paused(action == "pause").await {

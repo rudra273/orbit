@@ -83,6 +83,7 @@ impl Backup {
             "--format=custom",
             "--no-password",
             "--exclude-table-data=public.orbit_write_pause",
+            "--exclude-table-data=public.orbit_owner_*",
         ]);
         Ok(command)
     }

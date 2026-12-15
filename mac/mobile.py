@@ -24,8 +24,15 @@ INSTALL = "Install Tailscale on the Mac and phone from https://tailscale.com/dow
 
 def tailscale():
     cli = shutil.which("tailscale")
+    app = Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+    # The macOS shell wrapper forks the app CLI. Manage its foreground
+    # process directly so stopping mobile releases the Serve handler.
+    if cli and app.is_file():
+        with open(cli, "rb") as f:
+            wrapper = f.read(512).strip()
+        if wrapper == f'#!/bin/sh\n{app} "$@"'.encode():
+            return str(app)
     if not cli:
-        app = Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale")
         if not app.is_file():
             raise ValueError(INSTALL)
         cli = str(app)
@@ -86,8 +93,17 @@ def pair(origin, key):
     try:
         conn.request("GET", "/.well-known/oauth-authorization-server")
         response = conn.getresponse()
-        if response.status != 200 or json.loads(response.read()).get("issuer") != origin:
+        if response.status != 200 or json.loads(response.read()).get("issuer") != LOCAL:
             raise ValueError("Start 'make mobile' before requesting a phone code.")
+        # Check the phone origin separately. Never send the owner key there.
+        remote = http.client.HTTPSConnection(origin.split("://", 1)[1], timeout=5)
+        try:
+            remote.request("GET", "/.well-known/oauth-authorization-server")
+            metadata = remote.getresponse()
+            if metadata.status != 200 or json.loads(metadata.read()).get("issuer") != origin:
+                raise ValueError("Orbit mobile HTTPS is unavailable.")
+        finally:
+            remote.close()
         conn.request("POST", "/v1/ui/pair", body=b"", headers={"Authorization": "Bearer " + key})
         response = conn.getresponse()
         if response.status != 200:
@@ -169,7 +185,7 @@ def main():
     metadata = subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], env=env)
     binaries = Path(json.loads(metadata)["target_directory"]) / "debug"
     host = origin.split("/")[2].split(":")[0]
-    env.update(ORBIT_BIND=f"127.0.0.1:{PORT}", ORBIT_PUBLIC_URL=origin,
+    env.update(ORBIT_BIND=f"127.0.0.1:{PORT}", ORBIT_PUBLIC_URL=origin, ORBIT_LOCAL_MCP="1",
                ORBIT_ALLOWED_HOSTS=env.get("ORBIT_ALLOWED_HOSTS", "localhost,127.0.0.1,::1") + "," + host,
                ORBIT_MAC_TOKEN_FILE=str(CONFIG / "mac-token"), ORBIT_SETUP_BIN=str(binaries / "orbit"),
                ORBIT_BACKUP_COMPOSE_FILE=str(ROOT / "docker-compose.yml"))
@@ -179,7 +195,7 @@ def main():
         serve = stack.enter_context(child([cli, "serve", f"--https={PORT}", LOCAL]))
         workers = [server, serve]
         wait_for(workers, lambda: healthy(origin), "private HTTPS (follow Tailscale's enable-HTTPS prompt if shown)", 180)
-        pair(origin, env["ORBIT_TOKEN"])
+        print(f"Orbit: {origin}/ui · Pair devices from Security on your Mac.", flush=True)
         print("Keep this terminal open. Ctrl-C stops mobile access.", flush=True)
         while all(p.poll() is None for p in workers):
             time.sleep(1)

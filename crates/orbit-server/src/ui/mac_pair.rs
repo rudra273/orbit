@@ -55,7 +55,7 @@ pub(super) async fn prompt() -> Response {
         StatusCode::OK,
         "Pair phone",
         "<main class=standalone><h1>Connect to Orbit</h1>\
-         <p>A workspace code gives this browser full owner access for 12 hours, including chats, memory, backups and settings.</p>\
+         <p>In Security on your Mac, choose Pair device and scan the QR with your camera. Alternatively, use a temporary code from Terminal.</p><p>A workspace code gives this browser full owner access for 12 hours, including chats, memory, backups and settings.</p>\
          <form method=post><label>Pairing code from your Mac <input name=code required autocomplete=one-time-code autocapitalize=none maxlength=14></label>\
          <button>Connect phone</button></form><p>Run <code>make mobile-pair</code> on your Mac for a new code.</p>\
          <p><a href='/ui/login'>Owner sign-in</a></p></main>",
@@ -68,22 +68,31 @@ pub(super) async fn redeem(State(s): State<Arc<AppState>>, headers: HeaderMap, R
         .get("code")
         .map(|s| s.trim().replace('-', "").to_ascii_lowercase())
         .unwrap_or_default();
-    let mut pending = s.mac.pairing.code.lock().unwrap();
-    if !pending.as_ref().is_some_and(|code| {
-        Instant::now() < code.expires && constant_time_eq(code.value.as_bytes(), submitted.as_bytes())
-    }) {
-        return failure(
-            StatusCode::FORBIDDEN,
-            "Invalid or expired pairing code. Open the pairing page and try again.",
-        );
-    }
-    let code = pending.take().unwrap();
-    drop(pending);
+    let code = {
+        let mut pending = s.mac.pairing.code.lock().unwrap();
+        if !pending.as_ref().is_some_and(|code| {
+            Instant::now() < code.expires && constant_time_eq(code.value.as_bytes(), submitted.as_bytes())
+        }) {
+            return failure(
+                StatusCode::FORBIDDEN,
+                "Invalid or expired pairing code. Open the pairing page and try again.",
+            );
+        }
+        pending.take().unwrap()
+    };
     if code.workspace {
         if let Some((value, _)) = phone(&s, &headers) {
             s.mac.pairing.phones.end(&value);
         }
-        let mut response = super::with_cookie(Redirect::to("/ui").into_response(), &s.ui.start(), &s);
+        let mut response = super::security::start(
+            &s,
+            &headers,
+            false,
+            "Pairing code",
+            None,
+            Redirect::to("/ui").into_response(),
+        )
+        .await;
         response
             .headers_mut()
             .append(header::SET_COOKIE, axum::http::HeaderValue::from_static(CLEAR_PHONE));

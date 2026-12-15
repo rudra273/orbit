@@ -67,6 +67,7 @@ pub struct CodeExchange<'a> {
 pub struct Connection {
     pub grant_id: Uuid,
     pub connected: bool,
+    pub direct: bool,
     pub last_activity: DateTime<Utc>,
     pub last_request: Option<DateTime<Utc>>,
 }
@@ -369,6 +370,7 @@ impl AuthStore {
         let rows = sqlx::query_as(
             "select g.grant_id, g.last_activity_at as last_request,
                     greatest(g.last_activity_at,max(t.created_at)) as last_activity,
+                    bool_or(t.kind='static' and t.revoked_at is null and t.expires_at>now()) as direct,
                     bool_or(t.revoked_at is null and t.expires_at > now()
                             and (t.kind <> 'refresh' or t.used_at is null)) as connected
              from access_grant g join oauth_token t using (tenant_id,grant_id)

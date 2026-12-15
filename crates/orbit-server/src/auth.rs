@@ -35,11 +35,12 @@ pub async fn require_owner(State(state): State<Arc<AppState>>, mut request: Requ
 
 /// MCP: a client token under an active grant, with the scopes the call needs.
 pub async fn require_client(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
+    let endpoint = state.endpoint(request.headers());
     let presented = bearer(&request).to_string();
     if presented.is_empty() {
-        return challenge(&state, StatusCode::UNAUTHORIZED, None, &Scopes::all());
+        return challenge(&endpoint, StatusCode::UNAUTHORIZED, None, &Scopes::all());
     }
-    let principal = match state.auth.authenticate(&presented, &state.resource).await {
+    let principal = match state.auth.authenticate(&presented, &endpoint.resource).await {
         Ok(p) => p,
         Err(AuthError::Database(e)) => {
             tracing::error!(error = %e, "token lookup failed");
@@ -47,7 +48,7 @@ pub async fn require_client(State(state): State<Arc<AppState>>, request: Request
         }
         Err(e) => {
             return challenge(
-                &state,
+                &endpoint,
                 StatusCode::UNAUTHORIZED,
                 Some(("invalid_token", e.to_string())),
                 &Scopes::all(),
@@ -64,7 +65,7 @@ pub async fn require_client(State(state): State<Arc<AppState>>, request: Request
     if needed.iter().any(|s| !principal.allows(s)) {
         let missing = Scopes::new(needed.iter().filter(|s| !principal.allows(*s)));
         return challenge(
-            &state,
+            &endpoint,
             StatusCode::FORBIDDEN,
             Some((
                 "insufficient_scope",
@@ -90,11 +91,15 @@ pub async fn require_client(State(state): State<Arc<AppState>>, request: Request
 }
 
 /// A `WWW-Authenticate: Bearer` challenge pointing at the resource metadata.
-fn challenge(state: &AppState, status: StatusCode, error: Option<(&str, String)>, scopes: &Scopes) -> Response {
+fn challenge(
+    endpoint: &crate::oauth::Endpoint,
+    status: StatusCode,
+    error: Option<(&str, String)>,
+    scopes: &Scopes,
+) -> Response {
     let mut value = format!(
-        "Bearer resource_metadata=\"{}\", scope=\"{}\"",
-        crate::oauth::resource_metadata_url(state),
-        scopes
+        "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{}\"",
+        endpoint.issuer, scopes
     );
     if let Some((code, description)) = &error {
         value.push_str(&format!(

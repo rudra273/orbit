@@ -641,9 +641,9 @@ async fn embedding_settings_gate_both_roles_and_survive_restart(pool: PgPool) {
     assert_eq!(provider.0.load(Ordering::Relaxed), 2);
 }
 
-#[tokio::test]
-async fn mac_health_and_one_shot_codex_decisions() {
-    let pool = PgPool::connect_lazy("postgres://localhost/orbit").unwrap();
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn mac_health_and_one_shot_codex_decisions(pool: PgPool) {
     let mut state = AppState::new(pool, T, OWNER_KEY.into(), "https://localhost", None);
     let token = "ab".repeat(32);
     state.mac.configure(&token).unwrap();
@@ -766,6 +766,53 @@ async fn phone_pairing_is_single_use_and_scoped_to_my_mac() {
         };
         let initial = send(&app, get("/ui/mac", c)).await.2;
         assert!(initial.contains("aria-checked=false"));
+        assert!(
+            initial.contains("Closed-lid mode")
+                && initial.contains("value=battery selected")
+                && initial.contains("value=180>3 hours")
+                && initial.contains("value=240>4 hours (plugged in only)")
+                && initial.contains("min=10 max=95 value=20")
+                && initial.contains("min=60 max=70 value=65")
+        );
+        let lid = |token, minutes, floor, ceiling| {
+            post(
+                "/ui/mac/lid",
+                c,
+                &[
+                    ("csrf", token),
+                    ("action", "on"),
+                    ("mode", "ac"),
+                    ("ready", "yes"),
+                    ("floor", floor),
+                    ("ceiling", ceiling),
+                    ("minutes", minutes),
+                ],
+            )
+        };
+        for (floor, ceiling) in [("9", "65"), ("96", "65"), ("20", "59"), ("20", "71"), ("", "65")] {
+            assert_eq!(
+                send(&app, lid(&csrf, "15", floor, ceiling)).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        assert_eq!(
+            send(&app, lid("wrong", "15", "20", "65")).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(send(&app, lid(&csrf, "0", "20", "65")).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            send(
+                &app,
+                post(
+                    "/ui/mac/lid",
+                    c,
+                    &[("csrf", &csrf), ("action", "on"), ("mode", "ac"), ("minutes", "15")]
+                )
+            )
+            .await
+            .0,
+            StatusCode::BAD_REQUEST
+        );
         assert_eq!(
             send(&app, change("on", "ac", "15", "invalid")).await.0,
             StatusCode::FORBIDDEN
@@ -780,6 +827,7 @@ async fn phone_pairing_is_single_use_and_scoped_to_my_mac() {
         );
         let enabled = send(&app, get("/ui/mac", c)).await.2;
         assert!(enabled.contains("On · Plugged in only"));
+        assert_eq!(send(&app, lid(&csrf, "15", "20", "65")).await.0, StatusCode::CONFLICT);
         assert_eq!(
             send(&app, change("update", "any", "0", &csrf)).await.0,
             StatusCode::SEE_OTHER
@@ -1187,9 +1235,9 @@ async fn client_sessions_are_grouped_and_independently_revocable(pool: PgPool) {
     assert!(!page.contains(&ids[0]) && page.contains(&ids[1]) && !page.contains("2 sessions"));
 }
 
-#[tokio::test]
-async fn workspace_pairing_opens_full_navigation_and_signs_out() {
-    let pool = PgPool::connect_lazy("postgres://localhost/orbit").unwrap();
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
     let app = routes::router(
         Arc::new(AppState::new(
             pool,
@@ -1234,4 +1282,193 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out() {
         StatusCode::SEE_OTHER
     );
     assert_eq!(send(&app, get("/ui/mac", cookie)).await.0, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn owner_password_persistence_expiration_and_recovery_boundary(pool: PgPool) {
+    const SECURITY: &str = "/ui/settings/security";
+    const PASSWORD: &str = "an isolated test password";
+    let restart = || {
+        routes::router(
+            Arc::new(AppState::new(
+                pool.clone(),
+                T,
+                OWNER_KEY.into(),
+                "https://mac.test.ts.net:8787",
+                None,
+            )),
+            vec!["localhost".into()],
+        )
+    };
+    let app = restart();
+    let login = || post("/ui/login", None, &[("owner_key", OWNER_KEY), ("remember", "on")]);
+    let mut remote = login();
+    remote
+        .headers_mut()
+        .insert("x-forwarded-for", "100.64.0.2".parse().unwrap());
+    assert_eq!(send(&app, remote).await.0, StatusCode::UNAUTHORIZED);
+    let mut cross = login();
+    cross
+        .headers_mut()
+        .insert("sec-fetch-site", "cross-site".parse().unwrap());
+    assert_eq!(send(&app, cross).await.0, StatusCode::FORBIDDEN);
+    let (_, h, _) = send(&app, login()).await;
+    let set = h[header::SET_COOKIE].to_str().unwrap();
+    assert!(set.contains("Max-Age=2592000"));
+    let owner = Some(set.split(';').next().unwrap());
+    let page = send(&app, get(SECURITY, owner)).await.2;
+    assert!(page.contains("Optional password · Off"));
+    let csrf = field(&page, "csrf");
+    let save = |token| {
+        post(
+            SECURITY,
+            owner,
+            &[
+                ("csrf", token),
+                ("action", "password"),
+                ("password", PASSWORD),
+                ("confirm", PASSWORD),
+            ],
+        )
+    };
+    assert_eq!(send(&app, save("bad")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(send(&app, save(&csrf)).await.0, StatusCode::SEE_OTHER);
+    let app = restart();
+    assert_eq!(send(&app, get(SECURITY, owner)).await.0, StatusCode::OK);
+    assert_eq!(
+        send(
+            &app,
+            post(SECURITY, owner, &[("csrf", &csrf), ("action", "days"), ("days", "7")])
+        )
+        .await
+        .0,
+        StatusCode::SEE_OTHER
+    );
+    let password = |p| post("/ui/login", None, &[("password", p), ("remember", "on")]);
+    assert_eq!(send(&app, password("invalid")).await.0, StatusCode::UNAUTHORIZED);
+    let (_, h, _) = send(&app, password(PASSWORD)).await;
+    let set = h[header::SET_COOKIE].to_str().unwrap();
+    assert!(set.contains("Max-Age=604800"));
+    let second = Some(set.split(';').next().unwrap());
+    assert_eq!(send(&app, get(SECURITY, second)).await.0, StatusCode::OK);
+    assert_eq!(
+        send(&app, post(SECURITY, owner, &[("csrf", &csrf), ("action", "disable")]))
+            .await
+            .0,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(send(&app, get(SECURITY, second)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(send(&app, password(PASSWORD)).await.0, StatusCode::UNAUTHORIZED);
+    let mut tx = orbit_core::access::db::system(&pool, T, &orbit_core::Access::Owner)
+        .await
+        .unwrap();
+    sqlx::query("update orbit_owner_sessions set verified_at=now()-interval '6 minutes'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(send(&app, save(&csrf)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        send(&app, post("/ui/invite", owner, &[("csrf", &csrf), ("action", "new")]))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let mut tx = orbit_core::access::db::system(&pool, T, &orbit_core::Access::Owner)
+        .await
+        .unwrap();
+    sqlx::query("update orbit_owner_sessions set expires_at=now()")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(send(&app, get(SECURITY, owner)).await.0, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn qr_requires_matching_approval_and_redeems_once(pool: PgPool) {
+    const ORIGIN: &str = "https://mac.test.ts.net:8787";
+    let app = routes::router(
+        Arc::new(AppState::new(pool, T, OWNER_KEY.into(), ORIGIN, None)),
+        vec!["localhost".into()],
+    );
+    let (_, h, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
+    let owner = Some(h[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap());
+    let csrf = field(&send(&app, get("/ui/settings/security", owner)).await.2, "csrf");
+    let invite = send(&app, post("/ui/invite", owner, &[("csrf", &csrf), ("action", "new")]))
+        .await
+        .2;
+    let secret = invite.split("/ui/connect#").nth(1).unwrap().split('\'').next().unwrap();
+    let id = field(&invite, "id");
+    let exchange = |key: &str, value: &str| {
+        Request::post("/ui/connect")
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::json!({(key):value}).to_string()))
+            .unwrap()
+    };
+    let claim: serde_json::Value = serde_json::from_str(&send(&app, exchange("secret", secret)).await.2).unwrap();
+    assert_eq!(send(&app, exchange("secret", secret)).await.0, StatusCode::FORBIDDEN);
+    let poll = || exchange("receipt", claim["receipt"].as_str().unwrap());
+    assert_eq!(send(&app, poll()).await.0, StatusCode::ACCEPTED);
+    let approve = |code| {
+        post(
+            "/ui/invite",
+            owner,
+            &[("csrf", &csrf), ("action", "approve"), ("id", &id), ("code", code)],
+        )
+    };
+    assert_eq!(send(&app, approve("wrong")).await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        send(&app, approve(claim["code"].as_str().unwrap())).await.0,
+        StatusCode::SEE_OTHER
+    );
+    let (status, h, _) = send(&app, poll()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(h.contains_key(header::SET_COOKIE));
+    assert_eq!(send(&app, poll()).await.0, StatusCode::GONE);
+}
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn first_passkey_requires_local_owner_and_single_use_proof(pool: PgPool) {
+    const ORIGIN: &str = "https://mac.test.ts.net:8787";
+    let app = routes::router(
+        Arc::new(AppState::new(pool, T, OWNER_KEY.into(), ORIGIN, None)),
+        vec!["localhost".into()],
+    );
+    let mut remote = get("/ui/login", None);
+    remote
+        .headers_mut()
+        .insert(header::HOST, "mac.test.ts.net:8787".parse().unwrap());
+    let page = send(&app, remote).await.2;
+    assert!(page.contains("Set up this Mac") && !page.contains("data-key=login") && !page.contains("name=owner_key"));
+    let authorize = |key| post("/ui/setup", None, &[("owner_key", key)]);
+    let mut forwarded = authorize(OWNER_KEY);
+    forwarded
+        .headers_mut()
+        .insert("x-forwarded-proto", "https".parse().unwrap());
+    assert_eq!(send(&app, forwarded).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(send(&app, authorize("incorrect")).await.0, StatusCode::FORBIDDEN);
+    let page = send(&app, authorize(OWNER_KEY)).await.2;
+    assert!(!page.contains(OWNER_KEY));
+    let proof = page.split("/ui/enroll#").nth(1).unwrap().split('\'').next().unwrap();
+    let begin = |origin: &str, value: &str| {
+        Request::post("/ui/passkey/setup")
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::json!({"proof":value}).to_string()))
+            .unwrap()
+    };
+    assert_eq!(send(&app, begin(ORIGIN, "wrong")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        send(&app, begin("https://wrong.example", proof)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, h, _) = send(&app, begin(ORIGIN, proof)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!h.contains_key(header::SET_COOKIE));
+    assert_eq!(send(&app, begin(ORIGIN, proof)).await.0, StatusCode::FORBIDDEN);
 }

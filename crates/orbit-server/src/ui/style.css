@@ -218,3 +218,11 @@ legend { font-weight: 650; padding: 0 .3rem; }
 .mac-awake .muted { margin:1rem 0 0; }
 .mac-awake [role=switch]::before { content:""; width:1.8rem; height:1rem; border-radius:1rem; background:radial-gradient(circle at .5rem center,white .34rem,transparent .38rem),#75887c; }
 .mac-awake [aria-checked=true]::before { background:radial-gradient(circle at 1.3rem center,white .34rem,transparent .38rem),#74ac58; }
+
+.owner-login details, .security-row { border-top: 1px solid var(--line); padding: 1rem 0; }
+.security-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .8rem; }
+.owner-login summary { cursor: pointer; font-weight: 650; }
+.pair-qr svg { width: min(100%, 21rem); height: auto; }
+#invite [hidden] { display: none; }
+
+.owner-login > .button { width: 100%; margin: .5rem 0 1rem; }

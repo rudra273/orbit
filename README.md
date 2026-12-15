@@ -126,7 +126,16 @@ With the server running, open `/ui` (locally <http://127.0.0.1:8787/ui>) and sig
 - work the review queue, where inferences wait for you.
 - open **Brain** (`/ui/brain`): every current memory drawn as a graph (things as nodes, beliefs as links coloured by where they came from), with the high-level points about your memory beside it. Hover a link to read it, click it to open the belief, click a node to see everything around it, and filter by basis.
 
-What you write there is stored as your own words (`user_direct`), so it outranks anything an AI relayed, and confirming an inference makes it `stated`. Only Chat runs a script, limited to the built-in streaming interface. The session cookie lasts 12 hours and ends when the server restarts.
+What you write there is stored as your own words (`user_direct`), so it outranks anything an AI relayed, and confirming an inference makes it `stated`. Chat and sign-in pages use nonce-protected scripts.
+
+### Owner sign-in
+
+Open **Security** at `/ui/settings/security`. Keep `ORBIT_TOKEN` in your private `.env` for local recovery and existing CLI integrations. Recovery requires a direct loopback connection. On the Mac use <http://127.0.0.1:8787/ui/login> for initial setup. Only use the private HTTPS address for remote access. If deploying behind a proxy, preserve the original public Host and set forwarding headers.
+
+- Start with `make mobile`. On the Mac choose **Set up this Mac** on the sign-in page. Use your owner key once if prompted, choose **Continue to passkey**, then **Create passkey** and confirm with your device lock. Orbit signs you in on its private HTTPS address. Bookmark that HTTPS address on both devices. Use a current browser with WebAuthn JSON support.
+- You can also set a password of 15–256 characters. Orbit stores an Argon2id hash. No username is required. Changing or removing the password revokes other password sessions.
+- Remembered browser sessions last 30 days by default. Set 1–90 days for future sign-ins. Unchecked sessions last 12 hours. Session hashes live in PostgreSQL and survive restarts. Sign out or revoke browsers in Security. Lost a device? Also remove its passkey and change any password saved there. Synced passkeys can be shared across devices.
+- Credential changes, pairing, backups, client setup and write grants require a sign-in within five minutes. Verify again and retry the action. UI backups omit owner authentication data. After restoring to a new database, set up access again with the local owner key.
 
 Open **Settings → Embeddings** to pick a model and vector size, or choose **Off** for keyword and exact lookup. Orbit builds each model-and-size combination in its own pgvector space. Keyword and exact lookup stay available during indexing, and switching back can reuse an earlier index. Your selection survives a restart. OpenRouter requires an API key in the server configuration.
 
@@ -137,6 +146,8 @@ For fully local embeddings, place `tokenizer.json` and `onnx/model_quantized.onn
 The MCP endpoint is `http://127.0.0.1:8787/mcp` (or `ORBIT_PUBLIC_URL` + `/mcp`). Every client connects under a **grant**: which tools it may call (scopes), which projects it may see, whether it sees memory that belongs to no project, a sensitivity ceiling, and an expiry. The owner key (`ORBIT_TOKEN`) is for REST, the CLI and hooks; MCP refuses it.
 
 If you started Orbit with `make run`, sign in at [Orbit](http://127.0.0.1:8787/ui) and open **Connected clients**. Choose your clients, review the configuration files, and apply setup. Under **Active grants**, choose **Enable writes**, **Make read-only**, or **Revoke**. Changes apply on the next request with the same credential. Project selection, general memory, sensitivity and expiry stay unchanged. Write access includes correction and learning when the client requested those scopes.
+
+On the Mac, open [Connected clients](http://127.0.0.1:8787/ui/clients). For an existing Claude Code grant, **Connect Claude Code directly** installs a scoped token in the managed Orbit entry in `~/.claude.json`. This keeps the same permissions and expiry. Revoking the grant invalidates both the direct token and any remaining OAuth credentials. For a new connection, select Claude Code alone, choose **Direct access**, review the permissions and apply. Reconnect Orbit in Claude Code or open a new session. Keep the configuration file private.
 
 The client list groups completed sign-ins by client ID, with a shared entry for Antigravity’s built-in token and browser configurations. Expand an app to manage each session by its grant ID. **Connected** means a credential is valid or renewable. Last activity shows the latest token issuance or authenticated MCP request, recorded at most once a minute for requests. Incomplete OAuth approvals stay hidden. Orbit checks every minute and revokes abandoned approvals at least two minutes old once their codes expire.
 
@@ -237,9 +248,21 @@ On macOS, start Orbit with `make run`, sign in locally and open **My Mac → Che
 
 **Check performance** also reads the battery percentage, power source, charging status, lid and external display when available. **Keep awake** works on the Mac and paired phones. Choose plugged-in only, power or battery, or power or battery with the display on. Set a duration or leave it on until you turn it off. Orbit uses macOS `caffeinate` while enabled. The timer ends automatically and exiting Orbit releases the request. Reload My Mac to see the latest timer state. Battery and sensor readings only change when you click **Check performance**.
 
-For closed-lid operation, connect power, an external display, keyboard and mouse. The laptop can sleep on lid close with only the charger attached. [Apple’s closed-lid requirements](https://support.apple.com/en-ie/102501)
+For Apple’s supported closed-display setup, connect power, an external display, keyboard and mouse. The laptop can sleep on lid close with only the charger attached. [Apple’s closed-lid requirements](https://support.apple.com/en-ie/102501)
 
 On the Mac or a paired phone, select **Stop** beside an eligible process. Check its name, PID and last measured CPU usage, then choose **Cancel** or **Confirm stop** within one minute. Orbit checks the process owner, executable and start time before sending a termination request. Unsaved work may be lost. Protected processes have no Stop button. Click **Check performance** again to see a fresh snapshot.
+
+### Optional closed-lid mode
+
+On a MacBook, run `make lid-install` from this checkout in Terminal on the Mac. This builds and tests a separate helper, then requests administrator authorization to install `/Library/PrivilegedHelperTools/local.orbit.lid` and its system LaunchDaemon. Only install from a checkout you trust. The service starts at boot with sleep unchanged. Local processes running as the installing user can request timed sessions over `/var/run/orbit-lid.sock`. Orbit itself runs without administrator privileges. Use `make lid-test` to exercise the simulated power setting without installing anything. Use `make lid-uninstall` after turning the mode off to remove the service.
+
+1. On **My Mac**, turn off **Keep awake**. Place the Mac on a hard, ventilated surface. Never leave it running in a bag or enclosed space. Confirm the phone can reach Orbit before closing the lid.
+2. Choose **Closed-lid mode**, a power source and a timer. Select 15 or 30 minutes, or 1, 2 or 3 hours. A 4-hour timer is available only in plugged-in mode and ends on unplugging. Run `make lid-install` again to update an older helper before using timers longer than an hour. Power or battery is the default. Choose a battery cutoff from 10% to 95% (default 20%) and a die temperature cutoff from 60 °C to 70 °C (default 65 °C) for each session. Plugged-in only also stops on unplugging. Confirm the safety check, start, wait for **On**, and lock the Mac before closing it. The switch does not lock the screen.
+3. Refresh My Mac to see status. **Turn off and restore sleep** ends the session. A closed Mac can go to sleep immediately, disconnecting the phone before the confirmation arrives. Open the lid to reconnect.
+
+The helper temporarily sets the system-wide macOS `SleepDisabled` flag via `pmset`. It refuses to take over a pre-existing override. This is a best-effort workaround and may vary with macOS and hardware. It checks power and temperature separately from the performance snapshot, normally every two seconds. It releases the override at the deadline, at or below the selected battery cutoff, on loss of required AC power, at or above the selected temperature on any monitored die sensor, on serious or critical macOS thermal pressure, or when required telemetry is missing. Sensor coverage varies by Mac. Keep the lid open if a start fails.
+
+The helper also restores sleep on server disconnect or a missed heartbeat (6.5 seconds). Losing the phone connection alone does not end a session. A recovery marker in `/var/db/orbit-lid.active` tells the helper to restore sleep after a crash or restart. If restoration is uncertain, open the lid and check `pmset -g` for `SleepDisabled 0`. If Orbit left it at 1, stop the session and run `sudo pmset -a disablesleep 0` on the Mac, then verify again. Avoid changing this flag from other utilities during a session.
 
 ## My Mac over Tailscale
 
@@ -253,11 +276,11 @@ make mobile
 
 On the first run Orbit creates a private `.env` with an owner key and tenant ID if the file is missing. It starts the local PostgreSQL container for the default database, builds the server and companion, and verifies the private HTTPS route. Existing installations keep their database and credentials. If `make run` already occupies port 8787, stop it before starting the mobile launcher.
 
-1. Connect Tailscale on the phone. Open the pairing URL printed on the Mac. If `qrencode` is installed, scan the terminal QR code.
-2. Enter the five-minute code shown on the Mac. The phone gets a 12-hour owner session for all of Orbit, including Chat, Brain, My Mac, backups and settings. **Sign out** ends that session. Run `make mobile-pair` in another terminal for a new code.
+1. Connect Tailscale on the phone. On the Mac open **Security → Pair device** and scan the QR with the phone camera. Compare the codes and approve full owner access on the Mac within two minutes.
+2. Choose **Add passkey** on Android or use an existing synced passkey. For manual recovery, `make mobile-pair` still issues a five-minute single-use code for a 12-hour owner session at `/ui/mac/pair`.
 3. Save the printed **Orbit** URL to the phone’s home screen. Turn off Wi-Fi with Tailscale connected and open **My Mac → Check performance** for a new snapshot over cellular.
 
-Keep the Mac awake and the launcher running. Ctrl-C stops its HTTPS route and server. The PostgreSQL volume retains your data. The launcher uses port 8787 for tailnet HTTPS, forwards to loopback HTTP, and sets the server’s HTTPS origin for this run. The Codex hook sends approval requests over loopback. If Tailscale reports a port conflict, inspect `tailscale serve status` for an existing handler.
+Keep the Mac awake and the launcher running. Ctrl-C stops its HTTPS route and server. The PostgreSQL volume retains your data. The launcher uses port 8787 for tailnet HTTPS, forwards to loopback HTTP, and sets the server’s HTTPS origin for this run. Local MCP clients keep using `http://127.0.0.1:8787/mcp` in mobile mode. Orbit advertises a separate HTTPS issuer for Tailscale. Tokens stay bound to the address used during authorization. The Codex hook sends approval requests over loopback. If Tailscale reports a port conflict, inspect `tailscale serve status` for an existing handler.
 
 **Codex approvals.** Merge the `PermissionRequest` entry from [mac/hooks.json](mac/hooks.json) into your user `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`), or copy the example if the file does not exist. Start a new Codex session and review and trust the hook in `/hooks`. Select **Refresh approvals** on **My Mac** to review the tool arguments, working directory and session. A tap answers that invocation once. An unanswered request expires after 90 seconds. [Codex hook reference](https://developers.openai.com/codex/hooks)
 

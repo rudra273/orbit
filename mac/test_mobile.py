@@ -24,6 +24,16 @@ class MobileSetup(unittest.TestCase):
             self.assertEqual(Path(".env").read_text(), created)
             os.chdir(previous)
 
+    def test_mac_shell_wrapper_is_replaced_by_its_foreground_process(self):
+        app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        with tempfile.TemporaryDirectory() as directory:
+            cli = Path(directory) / "tailscale"
+            with patch.object(mobile.shutil, "which", return_value=str(cli)), patch.object(Path, "is_file", return_value=True):
+                cli.write_text(f'#!/bin/sh\n{app} "$@"\n')
+                self.assertEqual(mobile.tailscale(), app)
+                cli.write_text('#!/bin/sh\nexec other "$@"\n')
+                self.assertEqual(mobile.tailscale(), str(cli))
+
     def test_occupied_routes_are_preserved(self):
         for config in [
             {"TCP": {"8787": {"HTTPS": True}}},

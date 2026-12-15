@@ -54,7 +54,16 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&config.bind)
         .await
         .with_context(|| format!("cannot bind {}", config.bind))?;
-    state.ui_setup = orbit_server::ui::clients::LocalSetup::from_env(&state.issuer, listener.local_addr()?);
+    state.ui.local_port = listener.local_addr()?.port();
+    if std::env::var("ORBIT_LOCAL_MCP").as_deref() == Ok("1") {
+        state.enable_local_mcp(listener.local_addr()?)?;
+    }
+    let setup_origin = if std::env::var("ORBIT_LOCAL_MCP").as_deref() == Ok("1") {
+        format!("http://{}", listener.local_addr()?)
+    } else {
+        state.issuer.clone()
+    };
+    state.ui_setup = orbit_server::ui::clients::LocalSetup::from_env(&setup_origin, listener.local_addr()?);
     state.backup = Some(orbit_server::backup::Backup::new(config.database_url, config.tenant_id));
     state.writes.load().await.context("could not load write pause")?;
     let auth = state.auth.clone();

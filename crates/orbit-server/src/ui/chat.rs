@@ -10,7 +10,7 @@ pub(super) fn router() -> Router<Arc<AppState>> {
 }
 
 async fn open(State(state): State<Arc<AppState>>, headers: HeaderMap, Query(params): Query<Form>) -> Response {
-    let Some((_, session)) = signed_in(&state, &headers) else {
+    let Some((_, session)) = signed_in(&state, &headers).await else {
         return to_login();
     };
     let (id, thread) = match params.get("id") {
@@ -41,7 +41,7 @@ fn stale() -> Response {
 }
 
 async fn submit(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
-    let (session, f) = match checked(&state, &headers, &body) {
+    let (session, f) = match checked(&state, &headers, &body).await {
         Ok(v) => v,
         Err(e) => return *e,
     };
