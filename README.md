@@ -2,7 +2,9 @@
 
 Orbit is a personal second brain you own. Use it to revisit what you’ve learned and decided, and share that context with the AI tools you choose. Each deployment runs one brain for its owner.
 
-**Product Milestone 2** adds direct chat with Orbit. Orbit will act as an assistant that can draw on your memories, decisions, and project context.
+**Product Milestone 2** adds [direct chat with Orbit](#chat-with-orbit). Ask about a project, revisit a decision or plan your next step with Ollama or OpenRouter.
+
+Use [My Mac over Tailscale](#my-mac-over-tailscale) to check Mac health and answer Codex approvals from your phone.
 
 The design is in [docs/](docs/README.md).
 
@@ -124,7 +126,7 @@ With the server running, open `/ui` (locally <http://127.0.0.1:8787/ui>) and sig
 - work the review queue, where inferences wait for you.
 - open **Brain** (`/ui/brain`): every current memory drawn as a graph (things as nodes, beliefs as links coloured by where they came from), with the high-level points about your memory beside it. Hover a link to read it, click it to open the belief, click a node to see everything around it, and filter by basis.
 
-What you write there is stored as your own words (`user_direct`), so it outranks anything an AI relayed, and confirming an inference makes it `stated`. The pages run no scripts. The session cookie lasts 12 hours and ends when the server restarts.
+What you write there is stored as your own words (`user_direct`), so it outranks anything an AI relayed, and confirming an inference makes it `stated`. Only Chat runs a script, limited to the built-in streaming interface. The session cookie lasts 12 hours and ends when the server restarts.
 
 Open **Settings → Embeddings** to pick a model and vector size, or choose **Off** for keyword and exact lookup. Orbit builds each model-and-size combination in its own pgvector space. Keyword and exact lookup stay available during indexing, and switching back can reuse an earlier index. Your selection survives a restart. OpenRouter requires an API key in the server configuration.
 
@@ -134,7 +136,13 @@ For fully local embeddings, place `tokenizer.json` and `onnx/model_quantized.onn
 
 The MCP endpoint is `http://127.0.0.1:8787/mcp` (or `ORBIT_PUBLIC_URL` + `/mcp`). Every client connects under a **grant**: which tools it may call (scopes), which projects it may see, whether it sees memory that belongs to no project, a sensitivity ceiling, and an expiry. The owner key (`ORBIT_TOKEN`) is for REST, the CLI and hooks; MCP refuses it.
 
-If you started Orbit with `make run`, sign in at [Orbit](http://127.0.0.1:8787/ui) and open **Connected clients**. Choose your clients, review the configuration files, and apply setup. You can also see and revoke active grants from this screen.
+If you started Orbit with `make run`, sign in at [Orbit](http://127.0.0.1:8787/ui) and open **Connected clients**. Choose your clients, review the configuration files, and apply setup. Under **Active grants**, choose **Enable writes**, **Make read-only**, or **Revoke**. Changes apply on the next request with the same credential. Project selection, general memory, sensitivity and expiry stay unchanged. Write access includes correction and learning when the client requested those scopes.
+
+The client list groups completed sign-ins by client ID, with a shared entry for Antigravity’s built-in token and browser configurations. Expand an app to manage each session by its grant ID. **Connected** means a credential is valid or renewable. Last activity shows the latest token issuance or authenticated MCP request, recorded at most once a minute for requests. Incomplete OAuth approvals stay hidden. Orbit checks every minute and revokes abandoned approvals at least two minutes old once their codes expire.
+
+For **Antigravity**, keep your existing token and edit its grant above, or select **Antigravity → Browser OAuth → Review setup → Apply setup**. This replaces a matching local Orbit header with the server URL alone. Restart Antigravity, choose **Authenticate**, and review permissions in Orbit. Revoke the previous scoped token in **Active grants** once the new connection works. The CLI equivalent is `orbit setup --client antigravity --antigravity-oauth`.
+
+Other OAuth apps can start with just the MCP URL if they support public dynamic registration and PKCE S256. Orbit shows the callback host and asks for approval before granting access. Check the host because dynamically registered names are supplied by the app. Orbit reuses your signed-in session when available. If a scope was never requested, reconnect from the app with the necessary scopes. For older OAuth grants, Orbit uses the original granted scopes as the limit.
 
 Browser setup writes configuration on the machine running Orbit. It is available when Orbit listens on loopback, the browser opens that same origin, and the server has an absolute `ORBIT_SETUP_BIN` path to the local Orbit CLI. `make run` supplies that path. On a remote deployment, the screen generates a command to run on the client machine.
 
@@ -142,7 +150,7 @@ From a terminal, `make setup` opens the client selection. Restart the selected c
 
 Setup registers Claude Code and Codex as OAuth clients. Choose **Authenticate** for Orbit in the client's MCP settings when prompted, then approve the grant in your browser. On the command line, use `claude mcp login orbit` or `codex mcp login orbit`.
 
-Claude Desktop, Cursor, Gemini CLI, Antigravity, OpenCode, VS Code, and Copilot CLI each get their own static token. By default these grants have read-only access to general memory up to work sensitivity. Claude Desktop launches the Orbit CLI at the path used to run setup, so use an installed binary if you intend to remove the build directory.
+Claude Desktop, Cursor, Gemini CLI, OpenCode, VS Code, Copilot CLI and Antigravity in token mode each get their own static token. By default these grants have read-only access to general memory up to work sensitivity. Claude Desktop launches the Orbit CLI at the path used to run setup, so use an installed binary if you intend to remove the build directory.
 
 With `ORBIT_TOKEN` in the environment, you can also select clients explicitly. `--dry-run` previews changes without contacting the server. To apply without a prompt, replace it with `--yes`.
 
@@ -151,11 +159,11 @@ orbit setup --client claude-code --client codex --dry-run
 orbit setup --client cursor --profile coding-agent --project Orbit --yes
 ```
 
-Static grants expire after 90 days by default. To replace one, revoke it with `orbit grant revoke`, remove the client's `orbit` entry, and rerun setup. Setup preserves other MCP entries and refuses to replace an existing Orbit entry with different settings.
+Static grants expire after 90 days by default. To reconnect after revocation or expiry, select the token client, check **Replace saved tokens**, and review setup (CLI flag `--replace-static`). Orbit preserves other servers and refuses to replace custom settings or a different URL.
 
 ### Manual setup
 
-**Clients that can do OAuth** find Orbit's authorization server from the `401` challenge, and the owner approves them on Orbit's consent page with the owner key. Orbit accepts clients that publish a Client ID Metadata Document (an `https` `client_id`), and clients the owner registers by hand:
+**Clients that can do OAuth** find Orbit's authorization server from the `401` challenge, and the owner approves them on Orbit's consent page after signing in. Orbit accepts clients that publish a Client ID Metadata Document (an `https` `client_id`), and clients the owner registers by hand:
 
 ```bash
 curl -H "Authorization: Bearer $ORBIT_TOKEN" -H "Content-Type: application/json" \
@@ -208,3 +216,45 @@ make test-db
 ```
 
 `make check` runs formatting, lints and unit tests, as CI does.
+
+## Chat with Orbit
+
+1. Choose a provider. For OpenRouter, set `OPENROUTER_API_KEY` in `.env` and optionally set `ORBIT_OPENROUTER_CHAT_MODEL` to add another model ID. For local chat, start Ollama on the machine running Orbit. Use `ollama list` to find an installed local chat model. Orbit defaults to `gemma4:12b-mlx`. To use a different installed model, set `ORBIT_CHAT_MODEL` in `.env` to its exact name.
+2. Start or restart Orbit with `make run`. Sign in as the owner and open **Chat** at [localhost:8787/ui/chat](http://localhost:8787/ui/chat). A paired My Mac session cannot open chats.
+3. Select a project for the conversation or leave **Auto-detect** on to use the names in each question. Ask “Which database did we choose for Heron?” using your own project name. Open **Memory context** under a reply to see what Orbit retrieved and follow belief links to the underlying evidence. Project selection guides retrieval across your brain and does not restrict access to other projects.
+
+Choose **Model** beside Send. OpenRouter options include GPT-6 Luna, Claude Haiku 5.5, Meta Muse Ember 1.1 (free), Gemini 4 Hydrogen and GPT-4.1 Mini. New chats start on Ollama. Each conversation remembers the model of its last successful reply. You can switch before sending any message. A failed request leaves the draft editable and never switches providers automatically.
+
+Chat retrieves memories locally without hosted embeddings. Ollama runs on `127.0.0.1:11434`. Choosing OpenRouter sends the question, project context, retrieved memories and excerpts from up to five previous exchanges (including local ones) to OpenRouter and its model provider. Charges may apply. Start a new chat to exclude previous exchanges.
+
+Send shows **Thinking** while Orbit fetches context and waits for the model. Both providers stream Markdown into the reply as it arrives. A failed stream restores your draft. Without JavaScript, Send waits for the complete reply.
+
+PostgreSQL stores completed chats and their retrieved excerpts separately from long-term memory. They are included in backups. Chat cannot run commands or add beliefs. Each message accepts up to 4,000 characters and each chat holds up to 60 replies. Use **New chat** to start fresh or **Delete chat** to remove a conversation from the live database. Earlier backups retain their copies.
+
+## My Mac on this computer
+
+On macOS, start Orbit with `make run`, sign in locally and open **My Mac → Check performance**. Each click takes a one-second CPU sample and shows the busiest processes, macOS thermal state and the hottest available die sensor in °C. Hardware sensor availability varies by Mac and OS version. Process CPU uses 100% per core. The timestamp identifies the last snapshot, which stays in memory until the next check or server restart. Opening the page and refreshing approvals leave the sensors idle.
+
+On the Mac or a paired phone, select **Stop** beside an eligible process. Check its name, PID and last measured CPU usage, then choose **Cancel** or **Confirm stop** within one minute. Orbit checks the process owner, executable and start time before sending a termination request. Unsaved work may be lost. Protected processes have no Stop button. Click **Check performance** again to see a fresh snapshot.
+
+## My Mac over Tailscale
+
+On the Mac, install Rust, Xcode Command Line Tools (including Python 3), and Docker with Compose. Start Docker. Install Tailscale on both the Mac and phone and sign in to the same tailnet. Enable MagicDNS and allow HTTPS certificates when Tailscale prompts you. The phone needs access to this Mac on TCP port 8787 under your tailnet’s access rules. [Install Tailscale](https://tailscale.com/download) · [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+
+From the cloned repository on the Mac:
+
+```bash
+make mobile
+```
+
+On the first run Orbit creates a private `.env` with an owner key and tenant ID if the file is missing. It starts the local PostgreSQL container for the default database, builds the server and companion, and verifies the private HTTPS route. Existing installations keep their database and credentials. If `make run` already occupies port 8787, stop it before starting the mobile launcher.
+
+1. Connect Tailscale on the phone. Open the pairing URL printed on the Mac. If `qrencode` is installed, scan the terminal QR code.
+2. Enter the five-minute code shown on the Mac. The phone gets a 12-hour session for Mac health, process control and Codex decisions. **Disconnect phone** ends that session. Run `make mobile-pair` in another terminal for a new code.
+3. Save the printed **My Mac** URL to the phone’s home screen. Turn off Wi-Fi with Tailscale connected and tap **Check performance** to get a new snapshot over cellular.
+
+Keep the Mac awake and the launcher running. Ctrl-C stops its HTTPS route and server. The PostgreSQL volume retains your data. The launcher uses port 8787 for tailnet HTTPS, forwards to loopback HTTP, and sets the server’s HTTPS origin for this run. The Codex hook sends approval requests over loopback. If Tailscale reports a port conflict, inspect `tailscale serve status` for an existing handler.
+
+**Codex approvals.** Merge the `PermissionRequest` entry from [mac/hooks.json](mac/hooks.json) into your user `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`), or copy the example if the file does not exist. Start a new Codex session and review and trust the hook in `/hooks`. Select **Refresh approvals** on **My Mac** to review the tool arguments, working directory and session. A tap answers that invocation once. An unanswered request expires after 90 seconds. [Codex hook reference](https://developers.openai.com/codex/hooks)
+
+For local Codex approvals, run `make mac-setup` before `make run`. The companion runs once per permission request. Run `make mac-companion` for a single terminal snapshot after setup.

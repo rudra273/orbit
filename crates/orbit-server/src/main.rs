@@ -36,6 +36,19 @@ async fn main() -> anyhow::Result<()> {
         &config.public_url,
         Some(embeddings.clone()),
     );
+    if let Some(path) = std::env::var_os("ORBIT_MAC_TOKEN_FILE") {
+        let key = std::fs::read_to_string(path).context("reading ORBIT_MAC_TOKEN_FILE")?;
+        state.mac.configure(key.trim())?;
+    }
+    if let Ok(model) = std::env::var("ORBIT_CHAT_MODEL") {
+        state.chat.set_model(&model)?;
+    }
+    if let Some(hosted) = &config.embedding {
+        state.chat.configure_openrouter(
+            &hosted.openrouter_key,
+            &std::env::var("ORBIT_OPENROUTER_CHAT_MODEL").unwrap_or_default(),
+        );
+    }
     state.embeddings = Some(embeddings.clone());
 
     let listener = tokio::net::TcpListener::bind(&config.bind)
@@ -44,6 +57,16 @@ async fn main() -> anyhow::Result<()> {
     state.ui_setup = orbit_server::ui::clients::LocalSetup::from_env(&state.issuer, listener.local_addr()?);
     state.backup = Some(orbit_server::backup::Backup::new(config.database_url, config.tenant_id));
     state.writes.load().await.context("could not load write pause")?;
+    let auth = state.auth.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            if let Err(error) = auth.cleanup_incomplete().await {
+                tracing::warn!(%error, "could not clean up incomplete OAuth approvals");
+            }
+        }
+    });
     tokio::spawn(indexing::raw(
         RawIndexer::new(pool.clone(), config.tenant_id),
         state.writes.clone(),

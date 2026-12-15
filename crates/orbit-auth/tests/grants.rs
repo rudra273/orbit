@@ -308,3 +308,57 @@ async fn revocation_takes_effect_on_the_next_request(pool: PgPool) {
         assert!(kinds.iter().any(|x| x == k), "{k}");
     }
 }
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn cleanup_skips_pending_and_completed_connections(pool: PgPool) {
+    let (store, _) = setup(&pool).await;
+    let mut grants = Vec::new();
+    let mut codes = Vec::new();
+    for _ in 0..3 {
+        let grant = store.create_grant(CLIENT, &coding(vec![])).await.unwrap();
+        codes.push(
+            store
+                .issue_code(
+                    grant.grant_id,
+                    RESOURCE,
+                    "http://127.0.0.1:53682/callback",
+                    &challenge(),
+                )
+                .await
+                .unwrap(),
+        );
+        grants.push(grant.grant_id);
+    }
+    let pair = store.exchange_code(&exchange(&codes[2])).await.unwrap();
+    let mut tx = orbit_core::access::db::system(&pool, T, &Access::Owner).await.unwrap();
+    sqlx::query("update access_grant set created_at=now()-interval '1 hour' where tenant_id=$1")
+        .bind(T)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("update oauth_token set expires_at=now()-interval '1 minute' where tenant_id=$1 and kind='code' and grant_id<>$2")
+        .bind(T).bind(grants[1]).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(store.connections().await.unwrap().len(), 1);
+    assert_eq!(store.cleanup_incomplete().await.unwrap(), 1);
+    assert_eq!(store.cleanup_incomplete().await.unwrap(), 0);
+    assert!(store.grant(grants[0]).await.unwrap().unwrap().revoked_at.is_some());
+    store.exchange_code(&exchange(&codes[1])).await.unwrap();
+    store.authenticate(&pair.access_token, RESOURCE).await.unwrap();
+    let rows = store.connections().await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .any(|r| r.grant_id == grants[2] && r.connected && r.last_request.is_some())
+    );
+    store.revoke_token(&pair.refresh_token).await.unwrap();
+    assert!(
+        store
+            .connections()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.grant_id == grants[2] && !r.connected)
+    );
+}

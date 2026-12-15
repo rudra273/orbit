@@ -8,7 +8,7 @@ db-down:       ## stop it (data is kept in the orbit-pg volume)
 
 run:           ## run the engine; needs .env
 	cargo build -p orbit-cli
-	set -a && . ./.env && set +a && ORBIT_SETUP_BIN="$${ORBIT_SETUP_BIN:-$${CARGO_TARGET_DIR:-$(CURDIR)/target}/debug/orbit}" ORBIT_BACKUP_COMPOSE_FILE="$(CURDIR)/docker-compose.yml" cargo run -p orbit-server
+	set -a && . ./.env && set +a && if test -z "$${ORBIT_MAC_TOKEN_FILE:-}" && test -f "$$HOME/.config/orbit/mac-token"; then export ORBIT_MAC_TOKEN_FILE="$$HOME/.config/orbit/mac-token"; fi && ORBIT_SETUP_BIN="$${ORBIT_SETUP_BIN:-$${CARGO_TARGET_DIR:-$(CURDIR)/target}/debug/orbit}" ORBIT_BACKUP_COMPOSE_FILE="$(CURDIR)/docker-compose.yml" cargo run -p orbit-server
 
 setup:         ## connect local AI clients; needs a running engine and .env
 	set -a && . ./.env && set +a && cargo run -q -p orbit-cli -- setup
@@ -26,3 +26,22 @@ check:         ## what CI runs, minus the database
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo test --workspace
+
+.PHONY: mac-setup mac-companion
+mac-setup:     ## build the native companion and prepare its private configuration
+	mkdir -p target
+	swiftc -O -parse-as-library mac/companion.swift -o target/orbit-mac
+	install -d -m 700 "$$HOME/.config/orbit"
+	install -m 755 target/orbit-mac "$$HOME/.config/orbit/orbit-mac"
+	@umask 077; set -C; test -e "$$HOME/.config/orbit/mac-token" || openssl rand -hex 32 > "$$HOME/.config/orbit/mac-token"
+	@umask 077; set -C; test -e "$$HOME/.config/orbit/mac-url" || echo http://127.0.0.1:8787 > "$$HOME/.config/orbit/mac-url"
+
+mac-companion: ## print one Mac performance snapshot
+	"$$HOME/.config/orbit/orbit-mac" sample
+
+.PHONY: mobile mobile-pair
+mobile:        ## start Orbit, Mac telemetry and private Tailscale HTTPS
+	@python3 mac/mobile.py
+
+mobile-pair:   ## issue a fresh one-use My Mac code
+	@python3 mac/mobile.py pair

@@ -10,8 +10,8 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
-use chrono::Utc;
-use orbit_auth::grant::parse_grant_id;
+use orbit_auth::{Grant, store::Connection};
+use orbit_auth::{Profile, grant::parse_grant_id};
 use std::{
     env,
     net::SocketAddr,
@@ -76,13 +76,20 @@ impl LocalSetup {
             && headers.get(header::HOST).and_then(|host| host.to_str().ok()) == Some(&self.authority)
     }
 
-    async fn run(&self, state: &AppState, selection: &[&str], apply: bool) -> std::io::Result<std::process::Output> {
+    async fn run(
+        &self,
+        state: &AppState,
+        selection: &[&str],
+        flags: &[&str],
+        apply: bool,
+    ) -> std::io::Result<std::process::Output> {
         let _lock = self.lock.lock().await;
         let mut command = Command::new(&self.bin);
         command.args(["setup", "--url", &state.issuer]);
         for id in selection {
             command.args(["--client", id]);
         }
+        command.args(flags);
         if apply {
             command.arg("--yes").env("ORBIT_TOKEN", &state.owner_key);
         } else {
@@ -96,6 +103,7 @@ pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route(PATH, get(index))
         .route("/ui/clients/setup", post(setup))
+        .route("/ui/clients/grants/{id}/permissions", post(permissions))
         .route("/ui/clients/grants/{id}/revoke", post(revoke))
 }
 
@@ -115,7 +123,9 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         .iter()
         .filter(|(id, _, _)| !local || supported(id))
         .map(|(id, label, oauth)| {
-            let auth = if *oauth {
+            let auth = if *id == "antigravity" {
+                "Browser or token"
+            } else if *oauth {
                 "Browser authorization"
             } else {
                 "Scoped token"
@@ -135,43 +145,57 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         Err(error) => return internal(error),
     };
     let csrf = esc(&session.csrf);
-    let now = Utc::now();
-    let active: String = grants
-        .iter()
-        .filter(|grant| grant.is_active(now))
-        .map(|grant| {
-            let label = clients
+    let connections = match state.auth.connections().await {
+        Ok(rows) => rows,
+        Err(error) => return internal(error),
+    };
+    // Do not merge untrusted apps just because their display names match.
+    let mut groups = std::collections::BTreeMap::<&str, Vec<_>>::new();
+    for connection in &connections {
+        let Some(grant) = grants.iter().find(|g| g.grant_id == connection.grant_id) else {
+            continue;
+        };
+        let key = match grant.client_id.as_str() {
+            "https://antigravity.google/oauth/client-metadata.json" => "orbit-setup-antigravity",
+            id => id,
+        };
+        groups.entry(key).or_default().push((grant, connection));
+    }
+    let mut active = String::new();
+    for sessions in groups.into_values() {
+        let (first, _) = sessions[0];
+        let label = clients
+            .iter()
+            .find(|c| c.client_id == first.client_id)
+            .map_or(first.client_id.as_str(), |c| c.client_name.as_str());
+        let label = esc(label);
+        let count = sessions.len();
+        if count == 1 {
+            active.push_str(&format!("<section class=client-group><h3>{label}</h3>"));
+        } else {
+            let connected = sessions.iter().filter(|(_, c)| c.connected).count();
+            let latest = sessions
                 .iter()
-                .find(|client| client.client_id == grant.client_id)
-                .map_or(grant.client_id.as_str(), |client| client.client_name.as_str());
-            let access = match &grant.projects {
-                None => "All projects".into(),
-                Some(ids) if ids.is_empty() => "No projects".into(),
-                Some(ids) => format!("{} selected projects", ids.len()),
-            };
-            format!(
-                "<div class=grant-row><div><h3>{}</h3><p class=muted>{} · {access} · {} · max sensitivity {} · through {}</p></div>\
-             <form method=post action=\"/ui/clients/grants/{}/revoke\"><input type=hidden name=csrf value=\"{csrf}\">\
-             <button class=secondary aria-label=\"Revoke {} grant\">Revoke</button></form></div>",
-                esc(label),
-                grant.profile.title(),
-                if grant.include_general {
-                    "General memory included"
-                } else {
-                    "General memory excluded"
-                },
-                grant.ceiling.as_str(),
-                grant.expires_at.date_naive(),
-                grant.public_id(),
-                esc(label),
-            )
-        })
-        .collect();
+                .map(|(_, c)| c.last_activity)
+                .max()
+                .expect("nonempty group");
+            active.push_str(&format!(
+                "<details class=client-group><summary><b>{label}</b> · {count} sessions · {connected} connected \
+                 · Last activity {}</summary>",
+                latest.format("%d %b %Y, %H:%M UTC")
+            ));
+        }
+        for (grant, connection) in sessions {
+            active.push_str(&session_row(grant, connection, &label, &csrf));
+        }
+        active.push_str(if count == 1 { "</section>" } else { "</details>" });
+    }
     let grants = if active.is_empty() {
         "<p class=empty>No active client grants.</p>"
     } else {
         &active
     };
+    let endpoint = esc(&state.resource);
     let instructions = if local {
         "Pick the AI clients you use on this computer. You’ll review their configuration paths before Orbit writes them."
     } else {
@@ -183,11 +207,85 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         &format!(
             "<header class=page-head><p class=eyebrow>Integrations</p><h1>Connected clients</h1>\
          <p class=lede>Set up access for your AI tools and manage their permissions.</p></header>\
+         <section class=panel><h2>Active grants</h2>\
+         <p class=muted>Connected means the session has a valid token or can refresh it. Changes apply on the next request. Write access can include saving, correcting and learning from memory. Project access and sensitivity stay the same.</p>{grants}</section>\
+         <section class=panel><h2>Browser authorization</h2>\
+         <p>Add <code>{endpoint}</code> as an MCP server in an OAuth app, then select Authenticate. Review the app and permissions in Orbit before allowing access.</p>\
+         <p class=muted>For Antigravity, select browser sign-in below to configure it automatically on this computer.</p></section>\
          <section class=panel><h2>Connect AI clients</h2><p class=muted>{instructions}</p>\
          <form method=post action=\"/ui/clients/setup\"><input type=hidden name=csrf value=\"{csrf}\">\
-         <div class=client-grid>{options}</div><button name=action value=preview>Review setup</button></form></section>\
-         <section class=panel><h2>Active grants</h2>{grants}</section>"
+         <div class=client-grid>{options}</div>\
+         <label>Antigravity sign-in <select name=antigravity><option value=browser>Browser OAuth</option><option value=token>Scoped token</option></select></label>\
+         <fieldset><legend>Scoped tokens</legend><label>New token permissions <select name=profile><option value=read-only>Read-only</option><option value=coding-agent>Read and write</option></select></label>\
+         <p class=muted>New tokens cover general memory up to work sensitivity. Use Active grants above to change existing permissions.</p>\
+         <label><input type=checkbox name=replace value=yes> Replace saved tokens for selected token clients after revocation</label></fieldset>\
+         <button name=action value=preview>Review setup</button></form></section>"
         ),
+    )
+}
+
+fn session_row(grant: &Grant, connection: &Connection, label: &str, csrf: &str) -> String {
+    let access = match &grant.projects {
+        None => "All projects".into(),
+        Some(ids) if ids.is_empty() => "No projects".into(),
+        Some(ids) => format!("{} selected projects", ids.len()),
+    };
+    let id = grant.public_id();
+    let read = Profile::ReadOnly.scopes();
+    let writes = grant.scopes != grant.scopes.intersect(&read);
+    let mode = if writes { "Write enabled" } else { "Read-only" };
+    let auth = if grant.requested_scopes.is_some() {
+        "Browser OAuth"
+    } else {
+        "Scoped token"
+    };
+    let (target, action) = if writes {
+        ("read_only", "Make read-only")
+    } else {
+        ("coding_agent", "Enable writes")
+    };
+    let change = if !connection.connected {
+        String::new()
+    } else if grant.requested_scopes.as_ref().is_some_and(|limit| {
+        let reads = limit.intersect(&read);
+        if writes { reads.is_empty() } else { reads == *limit }
+    }) {
+        "<span class=muted>Reconnect in the app to request different scopes.</span>".to_owned()
+    } else {
+        format!(
+            "<form method=post action=\"/ui/clients/grants/{id}/permissions\">\
+                    <input type=hidden name=csrf value=\"{csrf}\">\
+                    <button name=profile value=\"{target}\">{action}</button></form>"
+        )
+    };
+    let status = if connection.connected {
+        "Connected"
+    } else {
+        "Reconnect required"
+    };
+    let suffix = &id[id.len() - 6..];
+    let activity = connection.last_activity.format("%d %b %Y, %H:%M UTC");
+    let source = if connection.last_request == Some(connection.last_activity) {
+        "MCP request"
+    } else {
+        "token issued"
+    };
+    format!(
+        "<div class=grant-row><div><b>{status} · {mode}</b> · {auth} · <code>…{suffix}</code>\
+                <p>Last activity {activity} ({source})</p><p class=muted>{access} · {} · max sensitivity {} · through {}</p>\
+                <details><summary>Grant details</summary><p>{} · {id}</p><p>{}</p></details></div>\
+                <div class=actions>{change}\
+                <form method=post action=\"/ui/clients/grants/{id}/revoke\"><input type=hidden name=csrf value=\"{csrf}\">\
+                <button class=secondary aria-label=\"Revoke {label} session {suffix}\">Revoke</button></form></div></div>",
+        if grant.include_general {
+            "General memory included"
+        } else {
+            "General memory excluded"
+        },
+        grant.ceiling.as_str(),
+        grant.expires_at.date_naive(),
+        esc(&grant.client_id),
+        grant.scopes,
     )
 }
 
@@ -212,9 +310,10 @@ fn setup_result(status: StatusCode, session: &super::Session, heading: &str, con
     )
 }
 
-fn terminal_setup(issuer: &str, selection: &[&str]) -> String {
+fn terminal_setup(issuer: &str, selection: &[&str], extra: &[&str]) -> String {
     // The options are fixed client names and an origin validated at server startup.
     let flags = selection.iter().map(|id| format!(" --client {id}")).collect::<String>();
+    let flags = extra.iter().fold(flags, |s, arg| format!("{s} {arg}"));
     format!("orbit setup --url '{}'{flags}", issuer.replace('\'', "'\\''"))
 }
 
@@ -247,6 +346,23 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
     let Some(action @ ("preview" | "apply")) = fields.get("action").map(String::as_str) else {
         return failure(StatusCode::BAD_REQUEST, "Invalid setup action.");
     };
+    let mut flags = Vec::new();
+    let browser = selection.contains(&"antigravity") && fields.get("antigravity").is_some_and(|v| v == "browser");
+    if browser {
+        flags.push("--antigravity-oauth");
+    }
+    let write = match fields.get("profile").map(String::as_str) {
+        Some("coding-agent") => true,
+        None | Some("read-only") => false,
+        _ => return failure(StatusCode::BAD_REQUEST, "Unknown permission profile."),
+    };
+    if write {
+        flags.extend(["--profile", "coding-agent"]);
+    }
+    let replace = fields.get("replace").is_some_and(|v| v == "yes");
+    if replace {
+        flags.push("--replace-static");
+    }
     let apply = action == "apply";
     let local = state
         .ui_setup
@@ -265,7 +381,7 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
             "Set up on your computer",
             &format!(
                 "<p>Run this command on the computer running your AI clients. Set <code>ORBIT_TOKEN</code> there before applying setup.</p><pre>{}</pre>",
-                esc(&terminal_setup(&state.issuer, &selection)),
+                esc(&terminal_setup(&state.issuer, &selection, &flags)),
             ),
         );
     };
@@ -282,7 +398,7 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         );
     }
 
-    let output = match local.run(&state, &selection, apply).await {
+    let output = match local.run(&state, &selection, &flags, apply).await {
         Ok(output) => output,
         Err(error) => return internal(error),
     };
@@ -297,8 +413,8 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         );
     }
     if apply {
-        let oauth = if CLIENTS.iter().any(|(id, _, oauth)| *oauth && selection.contains(id)) {
-            " In Claude Code or Codex, authenticate Orbit from the client’s MCP settings."
+        let oauth = if browser || CLIENTS.iter().any(|(id, _, oauth)| *oauth && selection.contains(id)) {
+            " Choose Authenticate in the app’s MCP settings and approve access in Orbit. If you switched from a token, revoke the old token grant in Active grants."
         } else {
             ""
         };
@@ -312,10 +428,19 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
             ),
         );
     }
-    let hidden = selection
+    let mut hidden = selection
         .iter()
         .map(|id| format!("<input type=hidden name=client value=\"{id}\">"))
         .collect::<String>();
+    if browser {
+        hidden.push_str("<input type=hidden name=antigravity value=browser>");
+    }
+    if write {
+        hidden.push_str("<input type=hidden name=profile value=coding-agent>");
+    }
+    if replace {
+        hidden.push_str("<input type=hidden name=replace value=yes>");
+    }
     setup_result(
         StatusCode::OK,
         &session,
@@ -327,6 +452,34 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
             esc(&session.csrf),
         ),
     )
+}
+
+async fn permissions(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    RawForm(body): RawForm,
+) -> Response {
+    let (_, fields) = match checked(&state, &headers, &body) {
+        Ok(data) => data,
+        Err(response) => return *response,
+    };
+    let Some(id) = parse_grant_id(&id) else {
+        return failure(StatusCode::NOT_FOUND, "No such client grant.");
+    };
+    let Some(profile @ (Profile::ReadOnly | Profile::CodingAgent)) =
+        fields.get("profile").and_then(|p| Profile::parse(p))
+    else {
+        return failure(StatusCode::BAD_REQUEST, "Choose read-only or read and write.");
+    };
+    match state.auth.change_permissions(id, profile).await {
+        Ok(true) => Redirect::to(PATH).into_response(),
+        Ok(false) => failure(
+            StatusCode::CONFLICT,
+            "Grant inactive or permissions outside the requested scopes. Reconnect the client.",
+        ),
+        Err(error) => internal(error),
+    }
 }
 
 async fn revoke(

@@ -43,6 +43,11 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/.well-known/oauth-protected-resource/mcp", get(resource_metadata))
         .route("/.well-known/oauth-authorization-server", get(server_metadata))
         .route("/oauth/authorize", get(authorize).post(decide))
+        .route("/ui/oauth/authorize", get(authorize).post(decide))
+        .route(
+            "/oauth/register",
+            post(register).layer(axum::extract::DefaultBodyLimit::max(16384)),
+        )
         .route("/oauth/token", post(token))
         .route("/oauth/revoke", post(revoke))
 }
@@ -66,7 +71,8 @@ async fn server_metadata(State(state): State<Arc<AppState>>) -> Json<serde_json:
     let i = &state.issuer;
     Json(json!({
         "issuer": i,
-        "authorization_endpoint": format!("{i}/oauth/authorize"),
+        "authorization_endpoint": format!("{i}/ui/oauth/authorize"),
+        "registration_endpoint": format!("{i}/oauth/register"),
         "token_endpoint": format!("{i}/oauth/token"),
         "revocation_endpoint": format!("{i}/oauth/revoke"),
         "response_types_supported": ["code"],
@@ -78,6 +84,52 @@ async fn server_metadata(State(state): State<Arc<AppState>>) -> Json<serde_json:
         "client_id_metadata_document_supported": true,
         "authorization_response_iss_parameter_supported": true,
     }))
+}
+
+#[derive(Deserialize)]
+struct Registration {
+    client_name: Option<String>,
+    redirect_uris: Vec<String>,
+    token_endpoint_auth_method: Option<String>,
+    grant_types: Option<Vec<String>>,
+    response_types: Option<Vec<String>>,
+}
+
+async fn register(State(state): State<Arc<AppState>>, Json(r): Json<Registration>) -> Response {
+    let invalid = |error: &str| (StatusCode::BAD_REQUEST, no_store(), Json(json!({"error":error}))).into_response();
+    let name = r.client_name.as_deref().unwrap_or("MCP client").trim();
+    if name.is_empty()
+        || name.len() > 128
+        || name.chars().any(char::is_control)
+        || r.token_endpoint_auth_method.as_deref().is_some_and(|m| m != "none")
+        || r.grant_types.as_ref().is_some_and(|g| {
+            !g.iter().any(|t| t == "authorization_code")
+                || g.iter()
+                    .any(|t| !matches!(t.as_str(), "authorization_code" | "refresh_token"))
+        })
+        || r.response_types.as_ref().is_some_and(|t| t.as_slice() != ["code"])
+    {
+        return invalid("invalid_client_metadata");
+    }
+    if r.redirect_uris.len() > 8
+        || r.redirect_uris.iter().any(|uri| {
+            uri.len() > 2048
+                || reqwest::Url::parse(uri).map_or(true, |u| {
+                    !u.username().is_empty() || u.password().is_some() || u.as_str() != uri
+                })
+        })
+        || orbit_auth::client::validate_redirect_uris(&r.redirect_uris).is_err()
+    {
+        return invalid("invalid_redirect_uri");
+    }
+    match state.auth.register_public(name,&r.redirect_uris).await {
+        Ok(Some(id)) => (StatusCode::CREATED, no_store(), Json(json!({
+            "client_id":id, "client_name":name, "redirect_uris":r.redirect_uris,
+            "token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"]
+        }))).into_response(),
+        Ok(None) => (StatusCode::TOO_MANY_REQUESTS,Json(json!({"error":"temporarily_unavailable"}))).into_response(),
+        Err(e) => oauth_error(&e),
+    }
 }
 
 /// The authorization request's parameters (RFC 6749 §4.1.1, RFC 7636, RFC 8707).
@@ -174,28 +226,32 @@ async fn find_client(state: &AppState, client_id: &str) -> Result<Client, String
     }
 }
 
-async fn authorize(State(state): State<Arc<AppState>>, Query(request): Query<AuthorizeRequest>) -> Response {
+async fn authorize(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(request): Query<AuthorizeRequest>,
+) -> Response {
     let (client, scopes) = match validate(&state, &request).await {
         Ok(ok) => ok,
         Err(refusal) => return refuse(&state, &request, refusal),
     };
+    let v = Validated {
+        request,
+        client,
+        scopes,
+    };
+    let Some((_, session)) = crate::ui::signed_in(&state, &headers) else {
+        return consent::page(&v, &[], None, None);
+    };
     match state.memory.projects().await {
-        Ok(projects) => consent::page(
-            &Validated {
-                request,
-                client,
-                scopes,
-            },
-            &projects,
-            None,
-        ),
+        Ok(projects) => consent::page(&v, &projects, Some(&session.csrf), None),
         Err(e) => internal_page(&e),
     }
 }
 
 /// The owner's answer from the consent page. Everything is validated again: hidden fields are
 /// the browser's, not ours.
-async fn decide(State(state): State<Arc<AppState>>, RawForm(body): RawForm) -> Response {
+async fn decide(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
     let fields: Vec<(String, String)> = form_urlencoded::parse(&body).into_owned().collect();
     let one = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let request = AuthorizeRequest {
@@ -216,20 +272,45 @@ async fn decide(State(state): State<Arc<AppState>>, RawForm(body): RawForm) -> R
         },
         Err(refusal) => return refuse(&state, &request, refusal),
     };
-    let projects = match state.memory.projects().await {
-        Ok(p) => p,
-        Err(e) => return internal_page(&e),
-    };
     let key = one("owner_key").unwrap_or_default();
-    if !constant_time_eq(key.as_bytes(), state.owner_key.as_bytes()) {
-        let mut page = consent::page(&v, &projects, Some("That is not the owner key."));
+    let session = crate::ui::signed_in(&state, &headers).map(|(_, s)| s);
+    let authorized = session
+        .as_ref()
+        .is_some_and(|s| s.csrf_ok(&one("csrf").unwrap_or_default()));
+    if !authorized && !constant_time_eq(key.as_bytes(), state.owner_key.as_bytes()) {
+        let mut page = consent::page(&v, &[], None, Some("Sign in with your owner key to continue."));
         *page.status_mut() = StatusCode::FORBIDDEN;
         return page;
+    }
+    if one("decision").as_deref() == Some("login") {
+        // Only carry authorization parameters across sign-in. The key and
+        // any permission choices must never appear in the redirect URL.
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        for name in [
+            "response_type",
+            "client_id",
+            "redirect_uri",
+            "code_challenge",
+            "code_challenge_method",
+            "state",
+            "scope",
+            "resource",
+        ] {
+            if let Some(value) = one(name) {
+                query.append_pair(name, &value);
+            }
+        }
+        let next = format!("/ui/oauth/authorize?{}", query.finish());
+        return crate::ui::with_cookie(Redirect::to(&next).into_response(), &state.ui.start(), &state);
     }
     if one("decision").as_deref() != Some("approve") {
         return redirect(&state, &v.request, &[("error", "access_denied")]);
     }
 
+    let projects = match state.memory.projects().await {
+        Ok(p) => p,
+        Err(e) => return internal_page(&e),
+    };
     let profile = one("profile")
         .and_then(|p| Profile::parse(&p))
         .unwrap_or(Profile::ReadOnly);
@@ -244,6 +325,7 @@ async fn decide(State(state): State<Arc<AppState>>, RawForm(body): RawForm) -> R
         let mut page = consent::page(
             &v,
             &projects,
+            session.as_ref().map(|s| s.csrf.as_str()),
             Some("Choose at least one project, all projects, or general memory."),
         );
         *page.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
@@ -267,7 +349,10 @@ async fn decide(State(state): State<Arc<AppState>>, RawForm(body): RawForm) -> R
         return redirect(&state, &v.request, &[("error", "invalid_scope")]);
     }
     let issued = async {
-        let grant = state.auth.create_grant(&v.client.client_id, &spec).await?;
+        let grant = state
+            .auth
+            .create_with_request(&v.client.client_id, &spec, Some(&v.scopes))
+            .await?;
         state
             .auth
             .issue_code(

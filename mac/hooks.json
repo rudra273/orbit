@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.config/orbit/orbit-mac\" permission",
+            "timeout": 105,
+            "statusMessage": "Waiting for your decision in Orbit → My Mac"
+          }
+        ]
+      }
+    ]
+  }
+}

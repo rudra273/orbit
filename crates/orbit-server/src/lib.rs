@@ -11,6 +11,7 @@
 
 pub mod auth;
 pub mod backup;
+pub mod chat;
 pub mod config;
 pub mod consent;
 pub mod embeddings;
@@ -33,6 +34,7 @@ use uuid::Uuid;
 /// Everything request handlers share.
 pub struct AppState {
     pub ledger: Ledger,
+    pub chat: chat::Chat,
     /// The owner's view; handlers derive a client's with `with_access`.
     pub recall: Recall,
     pub memory: orbit_memory::Memory,
@@ -45,6 +47,7 @@ pub struct AppState {
     pub resource: String,
     /// The owner's signed-in UI sessions.
     pub ui: ui::session::Sessions,
+    pub mac: ui::mac::Mac,
     pub ui_setup: Option<ui::clients::LocalSetup>,
     pub backup: Option<backup::Backup>,
     pub embeddings: Option<Arc<embeddings::EmbeddingSettings>>,
@@ -61,6 +64,7 @@ impl AppState {
     ) -> Self {
         let issuer = public_url.trim_end_matches('/').to_string();
         Self {
+            chat: chat::Chat::new(pool.clone(), tenant),
             ledger: Ledger::new(pool.clone(), tenant),
             writes: Arc::new(writes::WriteGate::new(pool.clone(), tenant)),
             backup: None,
@@ -72,6 +76,7 @@ impl AppState {
             resource: format!("{issuer}/mcp"),
             issuer,
             ui: Default::default(),
+            mac: Default::default(),
             ui_setup: None,
         }
     }

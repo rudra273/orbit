@@ -1,6 +1,6 @@
 //! Server-rendered pages: one layout, escaping, and the headers every page carries.
 //!
-//! No scripts run on any page. The content security policy allows inline styles only, forms
+//! Chat alone allows one nonce-bound script and same-origin requests. The content security policy allows inline styles only, forms
 //! may post to this origin, and pages cannot be framed or cached. OAuth consent also allows
 //! navigation to the client's validated callback origin after submitting the form.
 
@@ -24,10 +24,19 @@ pub(crate) fn html_with_callback(
     body: &str,
     callback: Option<&reqwest::Url>,
 ) -> Response {
+    let (script, extra) = if title == "Chat" {
+        let nonce = orbit_auth::token::generate(orbit_auth::token::Kind::Session);
+        (
+            format!("<script nonce=\"{nonce}\">{}</script>", include_str!("chat/live.js")),
+            format!("; script-src 'nonce-{nonce}'; connect-src 'self'"),
+        )
+    } else {
+        (String::new(), String::new())
+    };
     let page = format!(
         "<!doctype html><html lang=en><head><meta charset=utf-8>\
          <meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{}</title>\
-         <style>{STYLE}</style></head><body>{body}</body></html>",
+         <style>{STYLE}</style></head><body>{body}{script}</body></html>",
         esc(title)
     );
     let mut response = (status, Html(page)).into_response();
@@ -47,7 +56,7 @@ pub(crate) fn html_with_callback(
             |url| format!("'self' {}", url.origin().ascii_serialization()),
         );
     let policy = format!(
-        "default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'{extra}"
     );
     h.insert(
         header::CONTENT_SECURITY_POLICY,

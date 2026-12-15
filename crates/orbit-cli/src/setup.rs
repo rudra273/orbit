@@ -33,6 +33,12 @@ pub struct Options {
     /// Use static grants for Claude Code and Codex as well.
     #[arg(long)]
     static_token: bool,
+    /// Configure Antigravity for browser OAuth, replacing its managed Orbit header if present.
+    #[arg(long, conflicts_with = "static_token")]
+    antigravity_oauth: bool,
+    /// Reconnect a static client after revocation by replacing its managed token.
+    #[arg(long)]
+    replace_static: bool,
     /// Access profile for static grants.
     #[arg(long, value_enum, default_value_t = Profile::ReadOnly)]
     profile: Profile,
@@ -150,6 +156,7 @@ impl Target {
             }),
             Self::Cursor => json!({"url":endpoint, "headers":header}),
             Self::GeminiCli => json!({"httpUrl":endpoint, "headers":header}),
+            Self::Antigravity if token.is_none() => json!({"serverUrl":endpoint}),
             Self::Antigravity => json!({"serverUrl":endpoint, "headers":header}),
             Self::OpenCode => json!({"type":"remote", "url":endpoint, "headers":header, "oauth":false, "enabled":true}),
             Self::CopilotCli => json!({"type":"http", "url":endpoint, "headers":header, "tools":["*"]}),
@@ -164,6 +171,8 @@ struct Plan {
     before: Option<String>,
     callbacks: Vec<String>,
     configured: bool,
+    dynamic: bool,
+    replace_static: bool,
 }
 
 impl Plan {
@@ -172,7 +181,7 @@ impl Plan {
     }
 
     fn static_auth(&self) -> bool {
-        self.callbacks.is_empty()
+        !self.dynamic && self.callbacks.is_empty()
     }
 
     fn update(&self, endpoint: &str, token: Option<&str>) -> anyhow::Result<Option<String>> {
@@ -216,6 +225,7 @@ impl Plan {
         };
 
         if let Some(current) = servers.get(NAME) {
+            let range = current.value.range();
             let current = parse_to_serde_value(current.value.text(text), &options)
                 .map_err(|_| anyhow::anyhow!("expected a valid Orbit entry"))?
                 .context("empty Orbit entry")?;
@@ -224,6 +234,16 @@ impl Plan {
                 .as_str()
                 .filter(|token| is_static(token));
             let saved = bearer.or(desktop);
+            // Replace only an exact Orbit-managed entry at this endpoint. Keep
+            // JSONC comments and other servers outside the entry byte-for-byte.
+            let switch_to_token = self.target == Target::Antigravity && self.static_auth() && self.replace_static;
+            if (switch_to_token || (saved.is_some() && (self.dynamic || (self.static_auth() && self.replace_static))))
+                && current == entry(saved)?
+            {
+                let mut updated = text.to_owned();
+                updated.replace_range(range.start..range.end, &serde_json::to_string(&entry(token)?)?);
+                return Ok(Some(updated));
+            }
             if saved.is_some() == self.static_auth() && current == entry(saved)? {
                 return Ok(None);
             }
@@ -430,6 +450,12 @@ struct GrantId {
 }
 
 async fn apply(plan: &Plan, client: &Client, endpoint: &str, options: &Options) -> anyhow::Result<()> {
+    if plan.dynamic {
+        if let Some(content) = plan.update(endpoint, None)? {
+            plan.save(&content)?;
+        }
+        return Ok(());
+    }
     if !plan.static_auth() {
         let clients: Vec<RegisteredClient> =
             serde_json::from_value(client.request(Method::GET, "/v1/clients", None).await?)?;
@@ -525,6 +551,8 @@ pub async fn run(origin: &str, owner_key: Option<String>, options: Options) -> a
             before,
             callbacks: target.callbacks(options.static_token),
             configured: false,
+            dynamic: target == Target::Antigravity && options.antigravity_oauth,
+            replace_static: options.replace_static,
         };
         let token = plan.static_auth().then_some(TOKEN_PREVIEW);
         plan.configured = plan
@@ -537,6 +565,10 @@ pub async fn run(origin: &str, owner_key: Option<String>, options: Options) -> a
     for plan in &plans {
         let state = if plan.configured {
             "already configured"
+        } else if plan.dynamic {
+            "browser OAuth · replaces any saved Orbit header; revoke the old grant separately"
+        } else if plan.static_auth() && plan.replace_static {
+            "new static grant · replaces any saved Orbit token; revoke the old grant separately"
         } else if plan.static_auth() {
             "static grant"
         } else {
@@ -629,8 +661,35 @@ mod tests {
             path: PathBuf::new(),
             before: content.map(str::to_owned),
             callbacks: target.callbacks(false),
+            dynamic: false,
+            replace_static: false,
             configured: false,
         }
+    }
+
+    #[test]
+    fn antigravity_switches_only_managed_entries_to_browser_auth() {
+        let mut p = plan(Target::Antigravity, Some(r#"{"mcpServers":{"other":{}}}"#));
+        p.before = p.update(ENDPOINT, Some(TOKEN)).unwrap();
+        p.replace_static = true;
+        assert!(
+            p.update(ENDPOINT, Some("orb_st_new"))
+                .unwrap()
+                .unwrap()
+                .contains("orb_st_new")
+        );
+        p.dynamic = true;
+        assert!(p.update("https://other.example/mcp", None).is_err());
+        let changed = p.update(ENDPOINT, None).unwrap().unwrap();
+        assert!(!changed.contains(TOKEN));
+        assert_eq!(
+            serde_json::from_str::<Value>(&changed).unwrap(),
+            json!({"mcpServers":{"other":{},"orbit":{"serverUrl":ENDPOINT}}})
+        );
+        p.before = Some(changed);
+        assert!(p.update(ENDPOINT, None).unwrap().is_none());
+        p.dynamic = false;
+        assert!(p.update(ENDPOINT, Some(TOKEN)).unwrap().unwrap().contains(TOKEN));
     }
 
     #[test]

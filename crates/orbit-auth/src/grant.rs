@@ -98,6 +98,7 @@ pub struct GrantSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Grant {
     pub grant_id: Uuid,
+    pub requested_scopes: Option<Scopes>,
     pub client_id: String,
     pub profile: Profile,
     pub scopes: Scopes,

@@ -2,7 +2,7 @@
 //! browse a belief down to its claims and the exact words behind them, correct or confirm it,
 //! and work the review queue.
 //!
-//! Plain server-rendered HTML: no scripts, every value escaped, and the headers of [`page`]. The
+//! Server-rendered HTML with a nonce-bound streaming script on Chat and the headers of [`page`]. The
 //! owner signs in once with the owner key ([`session`]). What the owner does here is their own
 //! word: corrections and confirmations are `user_direct` evidence
 //! ([`orbit_memory::Memory::correct_as_owner`]), so a confirmed inference becomes `stated`.
@@ -19,8 +19,11 @@
 
 mod backups;
 pub mod brain;
+mod chat;
 pub mod clients;
 mod embeddings;
+pub mod mac;
+pub(crate) mod mac_pair;
 pub mod page;
 pub mod session;
 
@@ -42,6 +45,8 @@ use uuid::Uuid;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
+        .merge(mac::router())
+        .merge(chat::router())
         .merge(clients::router())
         .merge(backups::router())
         .merge(embeddings::router())
@@ -64,7 +69,7 @@ fn form(body: &[u8]) -> Form {
 }
 
 /// The signed-in session, with its cookie value.
-fn signed_in(state: &AppState, headers: &HeaderMap) -> Option<(String, Session)> {
+pub(crate) fn signed_in(state: &AppState, headers: &HeaderMap) -> Option<(String, Session)> {
     let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
     let value = session::from_header(cookie)?;
     state.ui.get(value).map(|s| (value.to_string(), s))
@@ -82,6 +87,8 @@ fn layout(title: &str, s: &Session, body: &str) -> Response {
 fn workspace(status: StatusCode, title: &str, s: &Session, body: &str) -> Response {
     let nav: String = [
         ("/ui", "Overview", "◇", title == "Orbit"),
+        ("/ui/chat", "Chat", "◌", title == "Chat"),
+        ("/ui/mac", "My Mac", "▣", title == "My Mac"),
         ("/ui/brain", "Brain", "◎", title.starts_with("Brain")),
         ("/ui/review", "Review", "✓", title.starts_with("Review")),
         ("/ui/backups", "Backups", "↓", title.starts_with("Backups")),
@@ -195,7 +202,7 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(
     with_cookie(to_login(), "", &state)
 }
 
-fn with_cookie(mut response: Response, value: &str, state: &AppState) -> Response {
+pub(crate) fn with_cookie(mut response: Response, value: &str, state: &AppState) -> Response {
     let secure = state.issuer.starts_with("https://");
     if let Ok(v) = HeaderValue::from_str(&session::set_cookie(value, secure)) {
         response.headers_mut().insert(header::SET_COOKIE, v);

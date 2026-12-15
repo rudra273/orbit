@@ -62,6 +62,15 @@ pub struct CodeExchange<'a> {
     pub resource: &'a str,
 }
 
+/// A completed connection. Only issued credentials count, never authorization codes.
+#[derive(sqlx::FromRow)]
+pub struct Connection {
+    pub grant_id: Uuid,
+    pub connected: bool,
+    pub last_activity: DateTime<Utc>,
+    pub last_request: Option<DateTime<Utc>>,
+}
+
 /// Grants, clients and credentials of one brain.
 #[derive(Clone)]
 pub struct AuthStore {
@@ -81,6 +90,7 @@ type GrantRow = (
     DateTime<Utc>,
     DateTime<Utc>,
     Option<DateTime<Utc>>,
+    Option<Vec<String>>,
 );
 
 #[derive(sqlx::FromRow)]
@@ -121,7 +131,10 @@ struct AccessRow {
 }
 
 const GRANT_COLUMNS: &str = "g.grant_id, g.client_id, g.profile, g.scopes, g.projects, g.include_general, \
-                             g.ceiling::text, g.created_at, g.expires_at, g.revoked_at";
+                             g.ceiling::text, g.created_at, g.expires_at, g.revoked_at, \
+                             coalesce(g.requested_scopes, case when exists (select 1 from oauth_token t \
+                             where t.tenant_id=g.tenant_id and t.grant_id=g.grant_id and t.kind <> 'static') \
+                             then g.scopes end)";
 
 impl AuthStore {
     pub fn new(pool: PgPool, tenant: Uuid) -> Self {
@@ -178,6 +191,36 @@ impl AuthStore {
             .ok_or_else(|| AuthError::InvalidRequest("that client id belongs to a metadata document".into()))
     }
 
+    /// Public registration supplies no credentials and grants no access. Bound
+    /// outstanding registrations per tenant and never overwrite an existing ID.
+    pub async fn register_public(&self, name: &str, redirects: &[String]) -> Result<Option<String>, AuthError> {
+        validate_redirect_uris(redirects)?;
+        let mut tx = self.begin().await?;
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(self.tenant.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "delete from oauth_client c where tenant_id=$1 and metadata->>'dynamic'='true'
+            and created_at < now() - interval '1 day' and not exists
+            (select 1 from access_grant g where g.tenant_id=c.tenant_id and g.client_id=c.client_id)",
+        )
+        .bind(self.tenant)
+        .execute(&mut *tx)
+        .await?;
+        let id = format!("dcr-{}", Uuid::now_v7().simple());
+        let inserted = sqlx::query("insert into oauth_client (tenant_id,client_id,kind,client_name,redirect_uris,metadata)
+            select $1,$2,'registered',$3,$4,jsonb_build_object('dynamic',true)
+            where (select count(*) from oauth_client c where tenant_id=$1 and metadata->>'dynamic'='true'
+            and not exists (select 1 from access_grant g where g.tenant_id=c.tenant_id and g.client_id=c.client_id)) < 256")
+            .bind(self.tenant).bind(&id).bind(name).bind(redirects).execute(&mut *tx).await?;
+        if inserted.rows_affected() == 0 {
+            return Ok(None);
+        }
+        tx.commit().await?;
+        Ok(Some(id))
+    }
+
     /// Stores a validated metadata document.
     pub async fn put_metadata_client(&self, metadata: &ClientMetadata) -> Result<Client, AuthError> {
         let mut tx = self.begin().await?;
@@ -232,6 +275,18 @@ impl AuthStore {
 
     /// Creates a grant for a known client. The projects must be project entities.
     pub async fn create_grant(&self, client_id: &str, spec: &GrantSpec) -> Result<Grant, AuthError> {
+        self.create_with_request(client_id, spec, None).await
+    }
+
+    pub async fn create_with_request(
+        &self,
+        client_id: &str,
+        spec: &GrantSpec,
+        requested: Option<&Scopes>,
+    ) -> Result<Grant, AuthError> {
+        if requested.is_some_and(|limit| spec.scopes.intersect(limit) != spec.scopes) {
+            return Err(AuthError::InvalidScope("grant exceeds requested scopes".into()));
+        }
         if spec.scopes.is_empty() {
             return Err(AuthError::InvalidScope("a grant needs at least one scope".into()));
         }
@@ -254,8 +309,8 @@ impl AuthStore {
             }
         }
         let grant_id: Uuid = sqlx::query_scalar(
-            "insert into access_grant (tenant_id, client_id, profile, scopes, projects, include_general, ceiling, expires_at)
-             values ($1, $2, $3, $4, $5, $6, $7::sensitivity, $8) returning grant_id",
+            "insert into access_grant (tenant_id, client_id, profile, scopes, projects, include_general, ceiling, expires_at, requested_scopes)
+             values ($1, $2, $3, $4, $5, $6, $7::sensitivity, $8, $9) returning grant_id",
         )
         .bind(self.tenant)
         .bind(client_id)
@@ -265,6 +320,7 @@ impl AuthStore {
         .bind(spec.include_general)
         .bind(spec.ceiling.as_str())
         .bind(spec.expires_at)
+        .bind(requested.map(Scopes::to_strings))
         .fetch_one(&mut *tx)
         .await
         .map_err(|e| match &e {
@@ -304,6 +360,126 @@ impl AuthStore {
         .await?;
         tx.commit().await?;
         rows.into_iter().map(grant_from_row).collect()
+    }
+
+    /// Include completed sessions with expired credentials so the owner can
+    /// distinguish them from connections that can still access Orbit.
+    pub async fn connections(&self) -> Result<Vec<Connection>, AuthError> {
+        let mut tx = self.begin().await?;
+        let rows = sqlx::query_as(
+            "select g.grant_id, g.last_activity_at as last_request,
+                    greatest(g.last_activity_at,max(t.created_at)) as last_activity,
+                    bool_or(t.revoked_at is null and t.expires_at > now()
+                            and (t.kind <> 'refresh' or t.used_at is null)) as connected
+             from access_grant g join oauth_token t using (tenant_id,grant_id)
+             where g.tenant_id=$1 and g.revoked_at is null and g.expires_at > now()
+               and t.kind in ('access','refresh','static')
+             group by g.tenant_id,g.grant_id order by connected desc,last_activity desc",
+        )
+        .bind(self.tenant)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    /// An abandoned browser approval has no credentials except expired codes.
+    /// Lock codes like exchange_code does, then recheck in a fresh snapshot.
+    pub async fn cleanup_incomplete(&self) -> Result<usize, AuthError> {
+        let mut tx = self.begin().await?;
+        let candidates: Vec<Uuid> = sqlx::query_scalar(
+            "select g.grant_id from access_grant g
+             where g.tenant_id=$1 and g.revoked_at is null
+               and (g.requested_scopes is not null or exists
+                   (select 1 from oauth_token t where t.tenant_id=$1 and t.grant_id=g.grant_id and t.kind='code'))
+               and g.created_at < now() - interval '2 minutes'
+               and not exists (select 1 from oauth_token t where t.tenant_id=$1 and t.grant_id=g.grant_id
+                   and (t.kind <> 'code' or t.used_at is not null or t.expires_at > now()))
+             for update skip locked",
+        )
+        .bind(self.tenant)
+        .fetch_all(&mut *tx)
+        .await?;
+        if candidates.is_empty() {
+            tx.commit().await?;
+            return Ok(0);
+        }
+        sqlx::query("select 1 from oauth_token where tenant_id=$1 and grant_id=any($2) for update")
+            .bind(self.tenant)
+            .bind(&candidates)
+            .execute(&mut *tx)
+            .await?;
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "update access_grant g set revoked_at=now() where tenant_id=$1 and grant_id=any($2)
+             and not exists (select 1 from oauth_token t where t.tenant_id=$1 and t.grant_id=g.grant_id
+                 and (t.kind <> 'code' or t.used_at is not null or t.expires_at > now()))
+             returning g.grant_id",
+        )
+        .bind(self.tenant)
+        .bind(&candidates)
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query(
+            "update oauth_token set revoked_at=now() where tenant_id=$1 and grant_id=any($2) and revoked_at is null",
+        )
+        .bind(self.tenant)
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+        for id in &ids {
+            event(&mut tx, self.tenant, "grant_revoked", None, Some(*id)).await?;
+        }
+        tx.commit().await?;
+        Ok(ids.len())
+    }
+
+    /// Change only tool permissions. Never revive an expired or revoked credential.
+    pub async fn change_permissions(&self, id: Uuid, profile: Profile) -> Result<bool, AuthError> {
+        if profile == Profile::Full {
+            return Ok(false);
+        }
+        let mut tx = self.begin().await?;
+        let row: Option<GrantRow> = sqlx::query_as(&format!(
+            "select {GRANT_COLUMNS} from access_grant g where tenant_id=$1 and grant_id=$2
+             and revoked_at is null and expires_at > now() for update"
+        ))
+        .bind(self.tenant)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else { return Ok(false) };
+        let grant = grant_from_row(row)?;
+        let mut scopes = profile.scopes();
+        if let Some(limit) = &grant.requested_scopes {
+            scopes = scopes.intersect(limit);
+        }
+        if scopes.is_empty()
+            || (profile == Profile::CodingAgent && scopes == scopes.intersect(&Profile::ReadOnly.scopes()))
+        {
+            return Ok(false);
+        }
+        sqlx::query(
+            "update access_grant set profile=$3, scopes=$4, requested_scopes=$5 where tenant_id=$1 and grant_id=$2",
+        )
+        .bind(self.tenant)
+        .bind(id)
+        .bind(profile.as_str())
+        .bind(scopes.to_strings())
+        .bind(grant.requested_scopes.as_ref().map(Scopes::to_strings))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "insert into auth_event (tenant_id, kind, client_id, grant_id, detail)
+            values ($1, 'grant_permissions_changed', $2, $3, $4)",
+        )
+        .bind(self.tenant)
+        .bind(grant.client_id)
+        .bind(id)
+        .bind(serde_json::json!({"before":grant.scopes,"after":scopes}))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// Revokes a grant and every credential issued under it. False if it was not active.
@@ -589,6 +765,16 @@ impl AuthStore {
                 .bind(&grant.client_id)
                 .fetch_one(&mut *tx)
                 .await?;
+        // Bound write volume for clients polling or issuing many calls at once.
+        sqlx::query(
+            "update access_grant set last_activity_at=now()
+            where tenant_id=$1 and grant_id=$2
+            and (last_activity_at is null or last_activity_at < now() - interval '1 minute')",
+        )
+        .bind(self.tenant)
+        .bind(grant_id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(Principal::Client { grant, client_name })
     }
@@ -753,10 +939,22 @@ fn client_from_row(r: ClientRow) -> Client {
 }
 
 fn grant_from_row(r: GrantRow) -> Result<Grant, AuthError> {
-    let (grant_id, client_id, profile, scopes, projects, include_general, ceiling, created_at, expires_at, revoked_at) =
-        r;
+    let (
+        grant_id,
+        client_id,
+        profile,
+        scopes,
+        projects,
+        include_general,
+        ceiling,
+        created_at,
+        expires_at,
+        revoked_at,
+        requested,
+    ) = r;
     let bad = |what: &str| AuthError::InvalidGrant(format!("stored grant has an unknown {what}"));
     Ok(Grant {
+        requested_scopes: requested.map(|s| Scopes::parse(&s.join(" "))),
         grant_id,
         client_id,
         profile: Profile::parse(&profile).ok_or_else(|| bad("profile"))?,
