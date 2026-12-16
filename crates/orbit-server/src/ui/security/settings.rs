@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::components::system_subnav;
 use chrono::{DateTime, Utc};
 const PATH: &str = "/ui/settings/security";
 
@@ -7,7 +8,7 @@ pub(super) async fn screen(State(s): State<Arc<AppState>>, h: HeaderMap) -> Resp
         return to_login();
     };
     match render(&s, &h, &session).await {
-        Ok(body) => layout("Security", &session, &body),
+        Ok(body) => render_layout(&s, "Security", &session, &body).await,
         Err(e) => internal(e),
     }
 }
@@ -17,8 +18,12 @@ async fn render(s: &AppState, h: &HeaderMap, session: &Session) -> sqlx::Result<
     let (password, days) = ui.preferences().await?;
     let mut tx = ui.tx().await?;
     type Browser = (Uuid, String, String, DateTime<Utc>, DateTime<Utc>);
-    let devices:Vec<Browser> = sqlx::query_as("select id,device,method,last_seen,expires_at from orbit_owner_sessions where tenant_id=$1 and expires_at>now() order by last_seen desc")
-        .bind(ui.tenant).fetch_all(&mut *tx).await?;
+    let devices: Vec<Browser> = sqlx::query_as(
+        "select id,device,method,last_seen,expires_at from orbit_owner_sessions where tenant_id=$1 and expires_at>now() order by last_seen desc",
+    )
+    .bind(ui.tenant)
+    .fetch_all(&mut *tx)
+    .await?;
     let keys: Vec<(Uuid, String, DateTime<Utc>)> = sqlx::query_as(
         "select id,label,created_at from orbit_owner_passkeys where tenant_id=$1 order by created_at desc",
     )
@@ -27,20 +32,20 @@ async fn render(s: &AppState, h: &HeaderMap, session: &Session) -> sqlx::Result<
     .await?;
     tx.commit().await?;
     let csrf = format!("<input type=hidden name=csrf value=\"{}\">", esc(&session.csrf));
-    let button = |action: &str, id: Uuid, title: &str| {
+    let button = |action: &str, id: Uuid, title: &str, cls: &str| {
         format!(
-            "<form method=post>{csrf}<input type=hidden name=id value='{id}'><button class=secondary name=action value={action}>{title}</button></form>"
+            "<form method=post>{csrf}<input type=hidden name=id value='{id}'><button class=\"{cls}\" name=action value={action}>{title}</button></form>"
         )
     };
     let mut browsers = String::new();
     for (id, name, method, last, expiry) in devices {
         let action = if id == session.id {
-            "<strong>This browser</strong>".into()
+            "<span class=\"tag ok\"><span class=tag-dot aria-hidden=true></span>This browser</span>".into()
         } else {
-            button("revoke", id, "Revoke")
+            button("revoke", id, "Revoke", "btn-danger-soft btn-sm")
         };
         browsers += &format!(
-            "<div class=security-row><div><b>{} · {}</b><br><span class=muted>Last active {} UTC · Expires {}</span></div>{action}</div>",
+            "<div class=security-row><div><b>{}</b> <span class=tag>{}</span><br><span class=\"muted num\" style=\"font-size:.82rem\">Last active {} UTC · Expires {}</span></div>{action}</div>",
             esc(&name),
             esc(&method),
             last.format("%d %b %H:%M"),
@@ -50,40 +55,88 @@ async fn render(s: &AppState, h: &HeaderMap, session: &Session) -> sqlx::Result<
     let mut credentials = String::new();
     for (id, label, created) in keys {
         credentials += &format!(
-            "<div class=security-row><div>{} · Added {} UTC</div>{}</div>",
+            "<div class=security-row><div><b>{}</b><br><span class=\"muted num\" style=\"font-size:.82rem\">Added {} UTC</span></div>{}</div>",
             esc(&label),
             created.format("%d %b %Y %H:%M"),
-            button("remove", id, "Remove passkey")
+            button("remove", id, "Remove passkey", "btn-danger-soft btn-sm")
         );
     }
+    if credentials.is_empty() {
+        credentials.push_str("<p class=empty>No passkeys registered yet.</p>");
+    }
     let control = if session.fresh {
-        keys::control(s, h, true)
+        format!(
+            "<div class=actions style=\"margin-top:.85rem\">{}</div>",
+            keys::control(s, h, true)
+        )
     } else {
         String::new()
     };
-    let (status, remove) = if password.is_some() {
-        ("Enabled", button("disable", session.id, "Remove password"))
+    let (status, pill_cls, remove) = if password.is_some() {
+        (
+            "Enabled",
+            "pill ok",
+            format!(
+                "<div style=\"margin-top:.75rem\">{}</div>",
+                button("disable", session.id, "Remove password", "btn-danger-soft btn-sm")
+            ),
+        )
     } else {
-        ("Off", String::new())
+        ("Off", "pill", String::new())
     };
-    let pair = if s.issuer.starts_with("https://") {
+    let pair = if s.has_https() {
         format!("<form action='/ui/invite' method=post>{csrf}<button name=action value=new>Pair device</button></form>")
     } else {
-        "<p>Start Orbit with <code>make mobile</code> for QR pairing.</p>".into()
+        "<span class=muted style=\"font-size:.84rem\">Turn on <strong>Mobile access (Tailscale)</strong> above to unlock QR device pairing.</span>".into()
     };
+    let mobile_card = crate::ui::mac::mobile_panel(s, h, session, "security");
     let fresh = if session.fresh {
-        ""
+        String::new()
     } else {
-        "<p class=notice><a href='/ui/login?verify=1'>Verify your identity</a> before changing credentials or pairing a device.</p>"
+        format!(
+            "<div class=\"callout warn\">{}<span><a href='/ui/login?verify=1'><strong>Verify your identity</strong></a> before changing credentials, adding passkeys, or pairing a device.</span></div>",
+            icons::ALERT
+        )
     };
-    Ok(format!("<header class=page-head><p class=eyebrow>Settings</p><h1>Security</h1><p class=lede>Manage how you sign in to Orbit.</p>{fresh}</header>
-    <section class=panel><h2>Passkeys</h2><p>Use Touch ID, fingerprint or your device lock. Removing a passkey signs out browsers using that key.</p>{credentials}{control}<p id=feedback role=status></p></section>
-    <section class=panel><h2>Trusted browsers</h2><p>Revoking a session signs that browser out. For a lost device, also remove its passkey and change any saved password.</p>{browsers}
-    <div class=actions>{pair}{}</div></section>
-    <section class=panel><h2>Remember this browser</h2><form method=post>{csrf}<div class=actions><label>Days for future sign-ins <input type=number min=1 max=90 required name=days value='{days}'></label><button name=action value=days>Save</button></div></form><p class=muted>Without Remember, sessions last 12 hours.</p></section>
-    <section class=panel><h2>Optional password · {status}</h2><p>Changing or removing this password signs out other browsers using it.</p>
-    <form method=post>{csrf}<label>New password · at least 15 characters<input type=password autocomplete=new-password minlength=15 maxlength=256 name=password required></label>
-    <label>Confirm password<input type=password autocomplete=new-password name=confirm required></label><button name=action value=password>Save password</button></form>{remove}</section>",button("all",session.id,"Sign out all browsers")))
+    Ok(format!(
+        "{}<header class=page-head><div class=page-head-main><p class=eyebrow>System</p><h1>Security</h1>\
+         <p class=lede>Manage passkeys, paired Tailscale devices, trusted browsers, and fallback passwords.</p></div></header>\
+         {fresh}\
+         {mobile_card}\
+         <section class=panel>\
+           <div class=panel-head><div><h2>Passkeys</h2><p class=panel-sub>Use Touch ID, Face ID, or your device lock. Removing a passkey signs out browsers using it.</p></div></div>\
+           <div class=row-list>{credentials}</div>{control}<p id=feedback role=status class=muted style=\"margin-top:.6rem\"></p>\
+         </section>\
+         <section class=panel>\
+           <div class=panel-head><div><h2>Trusted browsers &amp; devices</h2><p class=panel-sub>Revoking a session signs that browser out immediately. For a lost device, also remove its passkey.</p></div></div>\
+           <div class=row-list>{browsers}</div>\
+           <div class=actions style=\"margin-top:1rem;padding-top:.85rem;border-top:1px solid var(--border-subtle)\">{pair}{}</div>\
+         </section>\
+         <div class=mac-power-grid>\
+           <section class=panel>\
+             <h2>Remember this browser</h2>\
+             <form class=form-stack method=post>{csrf}\
+               <div class=field><label for=remember-days>Days for future sign-ins (1–90)</label>\
+               <input id=remember-days type=number min=1 max=90 required name=days value='{days}'></div>\
+               <div class=actions><button name=action value=days>Save duration</button></div>\
+             </form>\
+             <p class=muted style=\"margin-top:.75rem;font-size:.82rem\">Unchecked sessions last 12 hours.</p>\
+           </section>\
+           <section class=panel>\
+             <div class=panel-head><h2>Optional password · {status}</h2><span class=\"{pill_cls}\">{status}</span></div>\
+             <p style=\"font-size:.86rem\">Changing or removing this password signs out other browsers using it.</p>\
+             <form class=form-stack method=post>{csrf}\
+               <div class=field><label for=new-pw>New password (15+ characters)</label>\
+               <input id=new-pw type=password autocomplete=new-password minlength=15 maxlength=256 name=password required></div>\
+               <div class=field><label for=confirm-pw>Confirm password</label>\
+               <input id=confirm-pw type=password autocomplete=new-password name=confirm required></div>\
+               <div class=actions><button name=action value=password>Save password</button></div>\
+             </form>{remove}\
+           </section>\
+         </div>",
+        system_subnav("security"),
+        button("all", session.id, "Sign out all browsers", "btn-danger-soft")
+    ))
 }
 
 pub(super) async fn change(State(s): State<Arc<AppState>>, h: HeaderMap, RawForm(body): RawForm) -> Response {

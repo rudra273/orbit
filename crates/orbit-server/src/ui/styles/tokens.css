@@ -1,0 +1,173 @@
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces & Canvas — Light (Calm Editorial Stone) */
+  --bg-canvas: #f7f7f4;
+  --bg-rail: #f0f1ec;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3f4ef;
+  --bg-hover: #eaece5;
+  --bg-glass: rgba(247, 247, 244, 0.86);
+  --bg-code: #161b18;
+  --ink-code: #e9f0eb;
+
+  /* Borders & Depth */
+  --border: #e3e5dd;
+  --border-strong: #cdd2c6;
+  --border-subtle: #eceee8;
+  --shadow-xs: 0 1px 2px rgba(20, 23, 21, 0.04);
+  --shadow-sm: 0 2px 8px rgba(20, 23, 21, 0.05), 0 1px 2px rgba(20, 23, 21, 0.04);
+  --shadow-lg: 0 16px 40px rgba(20, 23, 21, 0.14), 0 2px 8px rgba(20, 23, 21, 0.06);
+
+  /* Ink Hierarchy */
+  --ink: #141715;
+  --ink-2: #444d47;
+  --ink-3: #6c766f;
+
+  /* Primary Accent — Pine Emerald */
+  --accent: #1b5c42;
+  --accent-hover: #144733;
+  --accent-ink: #ffffff;
+  --accent-soft: #e6f1ec;
+  --accent-soft-border: #bfd9cc;
+  --accent-text: #164f38;
+  --focus-ring: #287a58;
+
+  /* Semantic Status & Epistemic Palette */
+  --ok: #1b6b49;
+  --ok-soft: #e7f4ed;
+  --ok-border: #bce0cd;
+
+  --warn: #9a5b13;
+  --warn-soft: #fdf4e5;
+  --warn-border: #edd2a4;
+
+  --danger: #b43228;
+  --danger-hover: #94261d;
+  --danger-soft: #fceceb;
+  --danger-border: #f0c2be;
+
+  --info: #255ea8;
+  --info-soft: #eaf1fb;
+  --info-border: #c2d7f2;
+
+  /* Epistemic Basis Colors (shared by badges + Brain SVG) */
+  --basis-stated: #1d7a53;
+  --basis-observed: #2b6cb0;
+  --basis-reported: #6d4ec2;
+  --basis-inferred: #c27813;
+  --basis-assumed: #6c766f;
+  --basis-disputed: #c93b30;
+
+  /* Entity Node Colors (Brain SVG) */
+  --node-self: #d48c12;
+  --node-project: #2b6cb0;
+  --node-person: #b83b72;
+  --node-technology: #177b76;
+  --node-service: #6d4ec2;
+  --node-value: #7e8881;
+  --node-other: #1d7a53;
+
+  /* Brain Canvas */
+  --brain-bg: #fbfbf9;
+  --brain-grid: #dfe2d9;
+  --brain-halo: #fbfbf9;
+  --brain-label: #1c221e;
+  --brain-label-muted: #58635b;
+  --brain-self-glow: rgba(212, 140, 18, 0.22);
+
+  /* Highlight */
+  --mark-bg: #faeba8;
+  --mark-ink: #141715;
+
+  /* Radii */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-full: 999px;
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Layout */
+  --rail-w: 238px;
+  --topbar-h: 54px;
+  --mobile-bar-h: 58px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-canvas: #0e100f;
+    --bg-rail: #131614;
+    --bg-surface: #171a18;
+    --bg-subtle: #1e2220;
+    --bg-hover: #252a27;
+    --bg-glass: rgba(14, 16, 15, 0.86);
+    --bg-code: #0b0d0c;
+    --ink-code: #e4ede7;
+
+    --border: #262b28;
+    --border-strong: #373f3a;
+    --border-subtle: #1f2421;
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.35);
+    --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.6);
+
+    --ink: #eff2ef;
+    --ink-2: #b4bdb7;
+    --ink-3: #838e87;
+
+    --accent: #2ea674;
+    --accent-hover: #38be87;
+    --accent-ink: #071911;
+    --accent-soft: #13281f;
+    --accent-soft-border: #214a38;
+    --accent-text: #62d8a6;
+    --focus-ring: #3bc48b;
+
+    --ok: #4cd197;
+    --ok-soft: #12281f;
+    --ok-border: #1f4b38;
+
+    --warn: #ebb050;
+    --warn-soft: #2a2011;
+    --warn-border: #523b18;
+
+    --danger: #f06d62;
+    --danger-hover: #f5867d;
+    --danger-soft: #2c1614;
+    --danger-border: #5a2723;
+
+    --info: #6aa9f5;
+    --info-soft: #142133;
+    --info-border: #243f63;
+
+    --basis-stated: #47cc91;
+    --basis-observed: #63a4f2;
+    --basis-reported: #a98df5;
+    --basis-inferred: #ebb050;
+    --basis-assumed: #8b9590;
+    --basis-disputed: #f06d62;
+
+    --node-self: #f2bc52;
+    --node-project: #6ea8f5;
+    --node-person: #ef7eb2;
+    --node-technology: #46ccc2;
+    --node-service: #b093f7;
+    --node-value: #8e9892;
+    --node-other: #5cd6a0;
+
+    --brain-bg: #121513;
+    --brain-grid: #232825;
+    --brain-halo: #121513;
+    --brain-label: #edf1ee;
+    --brain-label-muted: #98a39c;
+    --brain-self-glow: rgba(242, 188, 82, 0.25);
+
+    --mark-bg: rgba(235, 176, 80, 0.28);
+    --mark-ink: #fce4b4;
+  }
+}

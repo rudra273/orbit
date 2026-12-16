@@ -1472,3 +1472,148 @@ async fn first_passkey_requires_local_owner_and_single_use_proof(pool: PgPool) {
     assert!(!h.contains_key(header::SET_COOKIE));
     assert_eq!(send(&app, begin(ORIGIN, proof)).await.0, StatusCode::FORBIDDEN);
 }
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn pwa_assets_review_return_and_exact_search_work(pool: PgPool) {
+    let memory = seed(&pool).await;
+    let state = Arc::new(AppState::new(pool, T, OWNER_KEY.into(), "http://localhost:8787", None));
+    let app = routes::router(state, vec!["localhost".into()]);
+
+    // PWA manifest & icon are accessible and valid.
+    let (status, headers, manifest) = send(&app, get("/ui/manifest.webmanifest", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("manifest+json")
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(parsed["display"], "standalone");
+    let (status, headers, icon) = send(&app, get("/ui/icon.svg", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("image/svg+xml")
+    );
+    assert!(icon.contains("<svg"));
+
+    // Sign in.
+    let (_, headers, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap().split(';').next();
+
+    // Empty search renders a clean search page instead of redirecting away.
+    let (status, _, empty_search) = send(&app, get("/ui/search", cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(empty_search.contains("Search memory") && !empty_search.contains("<script"));
+
+    // Exact literal mode renders cleanly and stays script-free.
+    let (status, _, exact_page) = send(&app, get("/ui/search?mode=exact&q=PostgreSQL", cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(exact_page.contains("Byte-exact matches") && !exact_page.contains("<script"));
+
+    // 1-tap confirm from the review queue stays in the review flow.
+    let (_, _, queue) = send(&app, get("/ui/review", cookie)).await;
+    let csrf = field(&queue, "csrf");
+    let at = queue.find("/ui/belief/bl_").expect("a belief link") + "/ui/belief/".len();
+    let belief_id: String = queue[at..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+        .collect();
+    let (status, headers, _) = send(
+        &app,
+        post(
+            &format!("/ui/belief/{belief_id}"),
+            cookie,
+            &[("csrf", &csrf), ("action", "confirm"), ("return", "review")],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(
+        headers[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .starts_with("/ui/review?done=")
+    );
+    assert_eq!(memory.reviews_waiting().await.unwrap(), 0);
+}
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
+    let state = Arc::new(AppState::new(
+        pool.clone(),
+        T,
+        OWNER_KEY.into(),
+        "http://127.0.0.1:8787",
+        None,
+    ));
+    let app = routes::router(state.clone(), vec!["localhost".into(), "127.0.0.1".into()]);
+
+    // Unauthenticated redirects to login.
+    assert_eq!(
+        send(&app, post("/ui/mac/mobile", None, &[("action", "on")])).await.0,
+        StatusCode::SEE_OTHER
+    );
+
+    let (_, headers, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap().split(';').next();
+
+    let (_, _, mac_page) = send(&app, get("/ui/mac", cookie)).await;
+    assert!(mac_page.contains("Mobile access (Tailscale)") && mac_page.contains("Off · Local only"));
+    let csrf = field(&mac_page, "csrf");
+
+    // Wrong CSRF fails.
+    assert_eq!(
+        send(
+            &app,
+            post("/ui/mac/mobile", cookie, &[("csrf", "bad"), ("action", "on")])
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+
+    // Remote/forwarded request cannot start mobile access.
+    let mut remote_on = post("/ui/mac/mobile", cookie, &[("csrf", &csrf), ("action", "on")]);
+    remote_on
+        .headers_mut()
+        .insert("x-forwarded-for", "100.64.0.2".parse().unwrap());
+    assert_eq!(send(&app, remote_on).await.0, StatusCode::FORBIDDEN);
+
+    // Stopping when already off is a clean idempotent redirect.
+    let (status, headers, _) = send(
+        &app,
+        post(
+            "/ui/mac/mobile",
+            cookie,
+            &[("csrf", &csrf), ("action", "off"), ("return", "security")],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/ui/settings/security#mobile");
+
+    // Stale session requires step-up verification.
+    let mut tx = orbit_core::access::db::system(&pool, T, &orbit_core::Access::Owner)
+        .await
+        .unwrap();
+    sqlx::query("update orbit_owner_sessions set verified_at=now()-interval '6 minutes'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        send(
+            &app,
+            post("/ui/mac/mobile", cookie, &[("csrf", &csrf), ("action", "on")])
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+}

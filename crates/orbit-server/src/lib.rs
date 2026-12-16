@@ -20,6 +20,7 @@ pub mod indexing;
 pub mod mcp;
 pub mod oauth;
 pub mod routes;
+pub mod tailscale;
 pub mod ui;
 pub mod writes;
 
@@ -49,6 +50,7 @@ pub struct AppState {
     /// The owner's signed-in UI sessions.
     pub ui: ui::security::Owner,
     pub mac: ui::mac::Mac,
+    pub tailscale: tailscale::MobileAccess,
     pub ui_setup: Option<ui::clients::LocalSetup>,
     pub backup: Option<backup::Backup>,
     pub embeddings: Option<Arc<embeddings::EmbeddingSettings>>,
@@ -79,7 +81,28 @@ impl AppState {
             issuer,
             ui: ui::security::Owner::new(pool, tenant),
             mac: Default::default(),
+            tailscale: Default::default(),
             ui_setup: None,
         }
+    }
+
+    /// The current public origin: the live UI-managed Tailscale HTTPS origin if active,
+    /// otherwise the startup-configured `issuer`.
+    pub fn active_issuer(&self) -> String {
+        self.tailscale.active_origin().unwrap_or_else(|| self.issuer.clone())
+    }
+
+    /// The MCP resource URI for [`Self::active_issuer`].
+    pub fn active_resource(&self) -> String {
+        format!("{}/mcp", self.active_issuer())
+    }
+
+    /// Whether Orbit currently has an active HTTPS origin (either external or UI-managed).
+    pub fn has_https(&self) -> bool {
+        self.active_issuer().starts_with("https://")
+    }
+
+    pub fn mobile_status(&self) -> tailscale::Status {
+        self.tailscale.status(&self.issuer)
     }
 }

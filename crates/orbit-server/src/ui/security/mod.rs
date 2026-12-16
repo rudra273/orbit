@@ -55,8 +55,14 @@ impl Owner {
     }
     pub(super) async fn get(&self, value: &str, key: &str) -> Option<Session> {
         let mut tx = self.tx().await.ok()?;
-        let (id,csrf,fresh,stale):(Uuid,String,bool,bool)=sqlx::query_as("select id,csrf,verified_at > now()-interval '5 minutes',last_seen < now()-interval '1 minute' from orbit_owner_sessions where tenant_id=$1 and digest=$2 and expires_at>now()")
-            .bind(self.tenant).bind(digest(value,key)).fetch_optional(&mut *tx).await.ok()??;
+        let (id, csrf, fresh, stale): (Uuid, String, bool, bool) = sqlx::query_as(
+            "select id,csrf,verified_at > now()-interval '5 minutes',last_seen < now()-interval '1 minute' from orbit_owner_sessions where tenant_id=$1 and digest=$2 and expires_at>now()",
+        )
+        .bind(self.tenant)
+        .bind(digest(value, key))
+        .fetch_optional(&mut *tx)
+        .await
+        .ok()??;
         if stale {
             sqlx::query("update orbit_owner_sessions set last_seen=now() where tenant_id=$1 and id=$2")
                 .bind(self.tenant)
@@ -193,7 +199,15 @@ pub(crate) fn verify() -> Response {
     html(
         StatusCode::FORBIDDEN,
         "Verify your identity",
-        "<main class=standalone><h1>Verify your identity</h1><p>Sign in again, then retry this action within five minutes.</p><a class=button href='/ui/login?verify=1'>Verify now</a></main>",
+        &format!(
+            "<main class=auth-shell><div class=auth-card>\
+             <div class=auth-card-brand>{}<span class=\"pill warn\">Step-up check</span></div>\
+             <h1>Verify your identity</h1>\
+             <p class=muted>Sign in again to confirm it’s you, then retry this action within five minutes.</p>\
+             <div class=actions style=\"margin-top:1.1rem\"><a class=\"button btn-lg btn-block\" href='/ui/login?verify=1'>Verify now</a></div>\
+             </div></main>",
+            page::BRAND
+        ),
     )
 }
 
@@ -206,12 +220,18 @@ pub(super) async fn login_page(State(s): State<Arc<AppState>>, h: HeaderMap, Que
         Err(e) => return internal(e),
     };
     let recovery = if local(&h) {
-        "<details><summary>Use owner key for setup or recovery</summary><label>Owner key<input type=password name=owner_key autocomplete=off></label><button name=method value=key>Sign in with owner key</button></details>"
+        "<details><summary>Use owner key for setup or recovery</summary>\
+         <div class=form-stack style=\"margin-top:.75rem\"><div class=field><label for=owner-key>Owner key</label>\
+         <input id=owner-key type=password name=owner_key autocomplete=off></div>\
+         <button class=secondary name=method value=key>Sign in with owner key</button></div></details>"
     } else {
         ""
     };
     let password = if password.is_some() {
-        "<details><summary>Sign in with password</summary><label>Password<input type=password name=password autocomplete=current-password></label><button name=method value=password>Sign in</button></details>"
+        "<details><summary>Sign in with password</summary>\
+         <div class=form-stack style=\"margin-top:.75rem\"><div class=field><label for=owner-pw>Password</label>\
+         <input id=owner-pw type=password name=password autocomplete=current-password></div>\
+         <button class=secondary name=method value=password>Sign in</button></div></details>"
     } else {
         ""
     };
@@ -219,29 +239,34 @@ pub(super) async fn login_page(State(s): State<Arc<AppState>>, h: HeaderMap, Que
         Ok(k) => k,
         Err(e) => return internal(e),
     };
-    let first = !has_key && s.issuer.starts_with("https://");
+    let first = !has_key && s.has_https();
     let phone = h
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("Android") || v.contains("iPhone"));
-    let (heading, passkey) = if first && phone {
+    let (heading, subtitle, passkey) = if first && phone {
         (
             "Connect your phone",
-            "<p>On your Mac, open Orbit → Security → Pair device. Scan the QR code with your phone’s camera.</p>"
-                .into(),
+            "Pair from your Mac over Tailscale.",
+            "<div class=callout>On your Mac, open <strong>Orbit → Security → Pair device</strong> and scan the QR code with your camera.</div>".into(),
         )
     } else if first {
         let link = if local(&h) {
-            "<a class=button href='/ui/setup'>Set up this Mac</a>".into()
+            "<a class=\"button btn-lg btn-block\" href='/ui/setup'>Set up this Mac</a>".into()
         } else {
             setup::link(&s)
         };
         (
             "Create your first passkey",
-            format!("<p>Start on the Mac running Orbit. You can use Touch ID for future sign-ins.</p>{link}"),
+            "Start on the Mac running Orbit. Use Touch ID for future sign-ins.",
+            link,
         )
     } else {
-        ("Sign in to Orbit", keys::control(&s, &h, false))
+        (
+            "Sign in to Orbit",
+            "Your personal memory, projects, and tools.",
+            keys::control(&s, &h, false),
+        )
     };
     let remember = if first && password.is_empty() && recovery.is_empty() {
         String::new()
@@ -250,11 +275,32 @@ pub(super) async fn login_page(State(s): State<Arc<AppState>>, h: HeaderMap, Que
             "<label><input type=checkbox id=remember name=remember checked> Remember this browser for {days} days</label>"
         )
     };
-    html(StatusCode::OK,"Sign in to Orbit",&format!("<main class=auth-frame><div class=auth-art>{}{}<div><h2>Your second brain.</h2><p>Your memory, projects and tools in one place.</p></div></div>
-    <div class=auth-content><div class=auth-form><p class=eyebrow>Owner access</p><h1>{heading}</h1>
-    <form method=post action='/ui/login' class=owner-login>{passkey}{remember}
-    <p role=status id=feedback></p>{password}{recovery}</form>
-    <p><a href='/ui/mac/pair'>Pair this device</a></p></div></div></main>",page::BRAND,page::ORBIT_ART))
+    let env_pill = if local(&h) {
+        "<span class=pill>Local Mac</span>"
+    } else {
+        "<span class=\"pill ok\">Tailscale</span>"
+    };
+    html(
+        StatusCode::OK,
+        "Sign in to Orbit",
+        &format!(
+            "<main class=auth-shell><div class=auth-card>\
+             <div class=auth-card-brand>{}{env_pill}</div>\
+             <h1>{heading}</h1>\
+             <p class=muted style=\"font-size:.9rem\">{subtitle}</p>\
+             <form method=post action='/ui/login' class=owner-login>\
+               {passkey}{remember}\
+               <p role=status id=feedback class=muted style=\"font-size:.86rem;margin:0\"></p>\
+               {password}{recovery}\
+             </form>\
+             <div class=auth-footer>\
+               <a href='/ui/mac/pair'>Pair this device</a>\
+               <span>Owner access</span>\
+             </div>\
+             </div></main>",
+            page::BRAND
+        ),
+    )
 }
 
 pub(super) async fn login(State(s): State<Arc<AppState>>, h: HeaderMap, RawForm(body): RawForm) -> Response {

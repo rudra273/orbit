@@ -12,29 +12,29 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 const W: f64 = 1200.0;
-const H: f64 = 760.0;
+const H: f64 = 720.0;
 
-/// The graph's colour for each kind of thing.
+/// CSS token colour for each kind of entity node.
 fn node_colour(kind: &str) -> &'static str {
     match kind {
-        "self" => "#ffd166",
-        "project" => "#7c9cff",
-        "person" => "#ff7eb6",
-        "technology" => "#4fd1c5",
-        "service" => "#b794f6",
-        "value" => "#8b93a7",
-        _ => "#9ae6b4",
+        "self" => "var(--node-self)",
+        "project" => "var(--node-project)",
+        "person" => "var(--node-person)",
+        "technology" => "var(--node-technology)",
+        "service" => "var(--node-service)",
+        "value" => "var(--node-value)",
+        _ => "var(--node-other)",
     }
 }
 
-/// The colour for each basis; a disputed belief is drawn red whatever its basis.
+/// CSS token colour for each epistemic basis; disputed beliefs use `--basis-disputed`.
 pub fn basis_colour(basis: &str) -> &'static str {
     match basis {
-        "stated" => "#6ee7b7",
-        "observed" => "#60a5fa",
-        "reported" => "#c4b5fd",
-        "inferred" => "#fbbf24",
-        _ => "#94a3b8",
+        "stated" => "var(--basis-stated)",
+        "observed" => "var(--basis-observed)",
+        "reported" => "var(--basis-reported)",
+        "inferred" => "var(--basis-inferred)",
+        _ => "var(--basis-assumed)",
     }
 }
 
@@ -101,8 +101,6 @@ fn layout(graph: &BrainGraph) -> Vec<(f64, f64)> {
         }
     }
 
-    // Start: the user at the centre, projects on a ring, other things farther out, and each value
-    // beside the thing it belongs to.
     let mut pos: Vec<(f64, f64)> = graph
         .nodes
         .iter()
@@ -145,7 +143,6 @@ fn layout(graph: &BrainGraph) -> Vec<(f64, f64)> {
         for &(a, b) in &edges {
             let (dx, dy) = (pos[a].0 - pos[b].0, pos[a].1 - pos[b].1);
             let d = (dx * dx + dy * dy).sqrt().max(0.1);
-            // Values sit close to their owner; links between things are given more room.
             let pull = if graph.nodes[b].kind == "value" { 2.2 } else { 1.0 };
             let f = d * pull / k;
             shift[a].0 -= dx * f;
@@ -157,7 +154,6 @@ fn layout(graph: &BrainGraph) -> Vec<(f64, f64)> {
             if Some(i) == centre {
                 continue;
             }
-            // Gravity, so separate islands of memory stay on the canvas.
             shift[i].0 -= pos[i].0 * 0.04;
             shift[i].1 -= pos[i].1 * 0.06;
             let (dx, dy) = shift[i];
@@ -169,8 +165,7 @@ fn layout(graph: &BrainGraph) -> Vec<(f64, f64)> {
         temperature = (temperature - cooling).max(1.0);
     }
 
-    // Fit to the canvas, keeping the aspect ratio.
-    let margin = 70.0;
+    let margin = 74.0;
     let (min_x, max_x) = pos
         .iter()
         .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
@@ -195,7 +190,6 @@ fn label_of(v: &orbit_memory::GraphNode) -> String {
 /// Which nodes keep their label on: the most connected first, each only where it overlaps no
 /// label already placed. The rest show theirs on hover.
 fn placed_labels(graph: &BrainGraph, pos: &[(f64, f64)], degree: &[usize]) -> Vec<bool> {
-    // A small graph, such as one focused on a single thing, labels everything that fits.
     let small = graph.nodes.len() <= 40;
     let mut order: Vec<usize> = (0..graph.nodes.len())
         .filter(|&i| {
@@ -214,9 +208,9 @@ fn placed_labels(graph: &BrainGraph, pos: &[(f64, f64)], degree: &[usize]) -> Ve
     let mut shown = vec![false; graph.nodes.len()];
     for i in order {
         let (x, y) = pos[i];
-        let half = label_of(&graph.nodes[i]).chars().count() as f64 * 3.4 + 3.0;
-        let r = 4.5 + 1.8 * (degree[i] as f64).sqrt();
-        let b = (x - half, y + r + 2.0, x + half, y + r + 17.0);
+        let half = label_of(&graph.nodes[i]).chars().count() as f64 * 3.5 + 4.0;
+        let r = 5.0 + 1.8 * (degree[i] as f64).sqrt();
+        let b = (x - half, y + r + 2.0, x + half, y + r + 18.0);
         if boxes.iter().all(|o| b.2 < o.0 || b.0 > o.2 || b.3 < o.1 || b.1 > o.3) {
             boxes.push(b);
             shown[i] = true;
@@ -235,7 +229,7 @@ fn short(s: &str, max: usize) -> String {
 
 fn edge_style(e: &GraphEdge) -> (&'static str, &'static str) {
     let colour = if e.standing == "disputed" {
-        "#f87171"
+        "var(--basis-disputed)"
     } else {
         basis_colour(&e.basis)
     };
@@ -248,7 +242,7 @@ fn edge_style(e: &GraphEdge) -> (&'static str, &'static str) {
     (colour, class)
 }
 
-/// The graph as inline SVG.
+/// The graph as inline SVG, styled dynamically via Orbit's Light/Dark CSS custom properties.
 pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
     if graph.nodes.is_empty() {
         return "<div class=brain-empty>Nothing in memory yet. Connect an AI and talk to it; what you tell it \
@@ -274,35 +268,22 @@ pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
     let _ = write!(
         out,
         "<svg class=brain viewBox=\"0 0 {W} {H}\" role=img aria-label=\"Your memory as a graph: {} things, {} beliefs\">\
-         <defs><radialGradient id=space cx=50% cy=50% r=70%><stop offset=0% stop-color=#1b2140 />\
-         <stop offset=60% stop-color=#0d1024 /><stop offset=100% stop-color=#05060f /></radialGradient>\
-         <radialGradient id=core><stop offset=0% stop-color=#fff7d6 /><stop offset=45% stop-color=#ffd166 />\
-         <stop offset=100% stop-color=#ffd166 stop-opacity=0 /></radialGradient>\
-         <filter id=glow x=-50% y=-50% width=200% height=200%><feGaussianBlur stdDeviation=3.2 result=b />\
-         <feMerge><feMergeNode in=b /><feMergeNode in=SourceGraphic /></feMerge></filter></defs>\
-         <rect width={W} height={H} fill=url(#space) />",
+         <defs>\
+           <pattern id=brain-dots width=24 height=24 patternUnits=userSpaceOnUse>\
+             <circle cx=2 cy=2 r=1 fill=\"var(--brain-grid)\" />\
+           </pattern>\
+         </defs>\
+         <rect width={W} height={H} fill=\"var(--brain-bg)\" />\
+         <rect width={W} height={H} fill=\"url(#brain-dots)\" />",
         graph.nodes.len(),
         graph.edges.len()
     );
-    // A faint field of stars, fixed by position so it never jumps between visits.
-    out.push_str("<g class=stars>");
-    for i in 0..140u64 {
-        let h = hash(&format!("star{i}"));
-        let _ = write!(
-            out,
-            "<circle cx={:.0} cy={:.0} r={:.1} />",
-            (h % 1200) as f64,
-            ((h >> 16) % 760) as f64,
-            0.4 + ((h >> 32) % 10) as f64 / 10.0
-        );
-    }
-    out.push_str("</g><g class=edges>");
+    out.push_str("<g class=edges>");
     for e in &graph.edges {
         let (Some(&a), Some(&b)) = (index.get(e.from.as_str()), index.get(e.to.as_str())) else {
             continue;
         };
         let ((x1, y1), (x2, y2)) = (pos[a], pos[b]);
-        // A slight curve, so links between the same region do not stack on one line.
         let (mx, my) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0);
         let bend = if hash(&e.belief).is_multiple_of(2) { 0.12 } else { -0.12 };
         let (cx, cy) = (mx - (y2 - y1) * bend, my + (x2 - x1) * bend);
@@ -320,7 +301,6 @@ pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
     }
     out.push_str("</g><g class=nodes>");
     let shown = placed_labels(graph, &pos, &degree);
-    // Draw small things first so hubs sit on top.
     let mut order: Vec<usize> = (0..graph.nodes.len()).collect();
     order.sort_by_key(|&i| degree[i]);
     for i in order {
@@ -329,9 +309,9 @@ pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
         let d = degree[i] as f64;
         let r = match v.kind.as_str() {
             "self" => 15.0,
-            "value" => 3.2,
-            "project" => 6.5 + 2.0 * d.sqrt(),
-            _ => 4.5 + 1.8 * d.sqrt(),
+            "value" => 4.2,
+            "project" => 7.0 + 2.0 * d.sqrt(),
+            _ => 5.2 + 1.8 * d.sqrt(),
         };
         let href = match &v.entity {
             Some(id) => format!("/ui/brain?focus={}", id.simple()),
@@ -345,23 +325,23 @@ pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
         let labelled = shown[i];
         let label = label_of(v);
         let mut core = if v.kind == "self" {
-            format!("<circle class=halo cx={x:.1} cy={y:.1} r=46 fill=url(#core) />")
+            format!("<circle class=halo cx={x:.1} cy={y:.1} r=34 fill=\"var(--brain-self-glow)\" />")
         } else {
             String::new()
         };
         if focus == Some(v.id.as_str()) {
-            let _ = write!(core, "<circle class=ring cx={x:.1} cy={y:.1} r={:.1} />", r + 9.0);
+            let _ = write!(core, "<circle class=ring cx={x:.1} cy={y:.1} r={:.1} />", r + 8.5);
         }
         let _ = write!(
             out,
-            "<a class=\"n k-{kind}\" href=\"{href}\">{core}<circle cx={x:.1} cy={y:.1} r={r:.1} fill=\"{colour}\" \
-             filter=url(#glow) /><text class=\"{lc}\" x={x:.1} y={ty:.1}>{label}</text>\
+            "<a class=\"n k-{kind}\" href=\"{href}\">{core}<circle cx={x:.1} cy={y:.1} r={r:.1} fill=\"{colour}\" stroke=\"var(--brain-bg)\" stroke-width=1.8 />\
+             <text class=\"{lc}\" x={x:.1} y={ty:.1}>{label}</text>\
              <title>{full} · {kind_title} · {deg} link{s}</title></a>",
             kind = esc(&v.kind),
             href = esc(&href),
             colour = node_colour(&v.kind),
             lc = if labelled { "lbl" } else { "lbl hide" },
-            ty = y + r + 13.0,
+            ty = y + r + 14.0,
             label = esc(&label),
             full = esc(&v.label),
             kind_title = esc(&v.kind),
@@ -372,41 +352,6 @@ pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
     out.push_str("</g></svg>");
     out
 }
-
-/// The page's own styles: a wide layout and the graph's look and motion.
-pub const STYLE: &str = "<style>\
-.brain-wrap{position:relative;border-radius:14px;overflow:hidden;box-shadow:0 10px 40px #0005;margin:1rem 0;background:#05060f}\
-.brain{display:block;width:100%;height:auto}.brain .stars circle{fill:#fff;opacity:.35}\
-.brain .e{fill:none;stroke-width:1.3;stroke-opacity:.5;transition:stroke-opacity .15s,stroke-width .15s}\
-.brain a:hover .e{stroke-opacity:1;stroke-width:3.2}.brain .inferred{stroke-dasharray:6 5;animation:flow 1.6s linear infinite}\
-.brain .assumed{stroke-dasharray:2 4}.brain .disputed{stroke-width:2.2;stroke-opacity:.9;animation:throb 1.4s ease-in-out infinite}\
-.brain .n circle{transition:transform .15s;transform-box:fill-box;transform-origin:center}\
-.brain .n:hover circle{transform:scale(1.6)}.brain .halo{animation:pulse 3.2s ease-in-out infinite;pointer-events:none}\
-.brain .lbl{font:600 11px system-ui,sans-serif;fill:#e8ecff;text-anchor:middle;paint-order:stroke;stroke:#05060f;\
-stroke-width:3px;pointer-events:none}.brain .k-self .lbl{font-size:14px;fill:#ffe9a8}.brain .k-value .lbl{fill:#b8bfd3;font-weight:400}\
-.brain .ring{fill:none;stroke:#fff;stroke-width:1.5;stroke-dasharray:3 4;animation:spin 12s linear infinite;\
-transform-box:fill-box;transform-origin:center}@keyframes spin{to{transform:rotate(360deg)}}.brain .hide{opacity:0;transition:opacity .15s}.brain .n:hover .hide{opacity:1}\
-@keyframes flow{to{stroke-dashoffset:-22}}@keyframes pulse{0%,100%{opacity:.55;transform:scale(.9)}50%{opacity:1;transform:scale(1.15)}}\
-@keyframes throb{50%{stroke-opacity:.35}}.brain .halo{transform-box:fill-box;transform-origin:center}\
-@media(prefers-reduced-motion:reduce){.brain *{animation:none!important;transition:none!important}}\
-.brain-empty{padding:5rem 1rem;text-align:center;color:#aab}\
-.brain-bar{position:absolute;left:.8rem;top:.7rem;right:.8rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;\
-font-size:.82rem;color:#cfd6ff}.brain-bar a{color:#cfd6ff;text-decoration:none}\
-.chip{display:inline-flex;align-items:center;gap:.35rem;padding:.15rem .6rem;border-radius:999px;background:#ffffff14;\
-border:1px solid #ffffff22;backdrop-filter:blur(4px)}.chip.on{background:#ffffff33;border-color:#ffffff66}\
-.dot{width:.6rem;height:.6rem;border-radius:50%;display:inline-block}\
-.brain-note{position:absolute;left:.8rem;bottom:.6rem;font-size:.75rem;color:#8890b0}\
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.7rem;margin:1rem 0}\
-.stat{background:#fff;border:1px solid #e1e6dd;border-radius:12px;padding:.7rem .9rem}.stat b{display:block;font-size:1.6rem;line-height:1.2}\
-.stat span{font-size:.8rem;opacity:.7}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:1rem}\
-.card{background:#fff;border:1px solid #e1e6dd;border-radius:12px;padding:.4rem 1rem 1rem}.card h2{margin-top:.6rem}\
-.stack{display:flex;height:.9rem;border-radius:999px;overflow:hidden;margin:.5rem 0 .7rem;background:#8882}\
-.stack i{display:block;height:100%}.rows{list-style:none;padding:0;margin:0}.rows li{display:flex;gap:.5rem;align-items:center;\
-padding:.18rem 0}.rows li .grow{flex:1}.meter{flex:1;height:.45rem;border-radius:999px;background:#8882;overflow:hidden}\
-.meter i{display:block;height:100%;background:#7c9cff}.months{display:flex;align-items:flex-end;gap:4px;height:6rem;margin-top:.6rem}\
-.months div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;font-size:.65rem;opacity:.85}\
-.months i{display:block;width:100%;background:linear-gradient(#a78bfa,#7c9cff);border-radius:4px 4px 0 0;min-height:2px}\
-.points li{margin:.35rem 0}@media(max-width:700px){.brain-bar,.brain-note{position:static;padding:.5rem .8rem}}</style>";
 
 /// `2026-12` as `Dec 2026`.
 fn month_name(m: &str) -> String {
@@ -538,7 +483,7 @@ pub fn points(o: &Overview) -> Vec<String> {
     out
 }
 
-/// The cards under the graph.
+/// The analytics cards under the graph.
 pub fn cards(o: &Overview) -> String {
     let mut out = String::from("<div class=cards>");
     // Where it comes from.
@@ -579,7 +524,7 @@ pub fn cards(o: &Overview) -> String {
         .take(8)
         .map(|(k, n)| {
             format!(
-                "<li><span style=\"width:9.5rem\">{}</span><span class=meter><i style=\"width:{:.1}%\"></i></span><b>{n}</b></li>",
+                "<li><span style=\"min-width:7.5rem;max-width:45%\">{}</span><span class=meter><i style=\"width:{:.1}%\"></i></span><b>{n}</b></li>",
                 esc(&kind_name(k)),
                 *n as f64 * 100.0 / top as f64
             )
@@ -639,7 +584,7 @@ pub fn cards(o: &Overview) -> String {
             .iter()
             .map(|(m, n)| {
                 format!(
-                    "<div title=\"{}: {n}\"><i style=\"height:{:.0}%\"></i>{}</div>",
+                    "<div title=\"{}: {n}\"><i style=\"height:{:.0}%\"></i><span>{}</span></div>",
                     esc(&month_name(m)),
                     *n as f64 * 100.0 / max as f64,
                     esc(month_name(m).get(..3).unwrap_or(m))
@@ -648,21 +593,21 @@ pub fn cards(o: &Overview) -> String {
             .collect();
         let _ = write!(
             out,
-            "<div class=card><h2>How it grew</h2><p class=muted style=\"margin:0\">Beliefs by the month they became true, \
-             last 12 months with any</p><div class=months>{bars}</div></div>"
+            "<div class=card><h2>How it grew</h2><p class=muted style=\"margin:0;font-size:.83rem\">Beliefs by the month they became true (last 12 active months)</p><div class=months>{bars}</div></div>"
         );
     }
     out.push_str("</div>");
     out
 }
 
-/// The chips over the graph: filter by basis, and leave a focus.
-pub fn bar(basis: Option<&str>, focus: Option<(&str, &str)>, shown: usize, omitted: i64) -> String {
-    let mut out = String::from("<div class=brain-bar>");
+/// Filter chips and focus breadcrumb toolbar above the canvas.
+pub fn toolbar(basis: Option<&str>, focus: Option<(&str, &str)>) -> String {
+    let mut out = String::from("<div class=brain-toolbar><div class=brain-bar>");
     if let Some((id, name)) = focus {
         let _ = write!(
             out,
-            "<span class=\"chip on\">Around <b>{}</b></span><a class=chip href=\"/ui/about/{}\">Everything about it</a>\
+            "<span class=\"chip on\">Around <b>{}</b></span>\
+             <a class=chip href=\"/ui/about/{}\">Everything about it</a>\
              <a class=chip href=\"/ui/brain\">← Whole brain</a>",
             esc(name),
             esc(id)
@@ -687,17 +632,44 @@ pub fn bar(basis: Option<&str>, focus: Option<(&str, &str)>, shown: usize, omitt
             basis_colour(b)
         );
     }
+    out.push_str("</div></div>");
+    out
+}
+
+/// Touch-friendly quick focus pills for top connected entities (ideal on phones over Tailscale).
+pub fn focus_pills(o: &Overview, current_focus: Option<&str>, basis: Option<&str>) -> String {
+    if o.hubs.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("<div class=focus-pills><span class=focus-pills-label>Focus</span>");
+    for (id, name, kind, n) in o.hubs.iter().take(10) {
+        let simple = id.simple().to_string();
+        let active = current_focus == Some(simple.as_str());
+        let href = match basis {
+            Some(b) => format!("/ui/brain?focus={simple}&amp;basis={b}"),
+            None => format!("/ui/brain?focus={simple}"),
+        };
+        let display = if kind == "self" { "You" } else { name.as_str() };
+        let _ = write!(
+            out,
+            "<a class=\"chip{}\" href=\"{href}\"><span class=dot style=\"background:{}\"></span>{} <span class=muted>{n}</span></a>",
+            if active { " on" } else { "" },
+            node_colour(kind),
+            esc(display),
+        );
+    }
     out.push_str("</div>");
+    out
+}
+
+/// Caption bar beneath the SVG canvas.
+pub fn note(shown: usize, omitted: i64) -> String {
     let more = if omitted > 0 {
-        format!(" · {omitted} more not drawn; click a node to explore around it")
+        format!(" · {omitted} more not drawn; tap a node or focus pill to narrow")
     } else {
         String::new()
     };
-    let _ = write!(
-        out,
-        "<div class=brain-note>{shown} beliefs drawn{more} · hover for what each says · click a link to open it</div>"
-    );
-    out
+    format!("<div class=brain-note>{shown} beliefs drawn{more} · Scroll canvas on mobile · Tap a link to inspect</div>")
 }
 
 #[cfg(test)]
@@ -748,7 +720,6 @@ mod tests {
         for (x, y) in &a {
             assert!((0.0..=W).contains(x) && (0.0..=H).contains(y), "{x},{y}");
         }
-        // Linked things end up nearer each other than the farthest pair.
         let d = |i: usize, j: usize| ((a[i].0 - a[j].0).powi(2) + (a[i].1 - a[j].1).powi(2)).sqrt();
         assert!(d(1, 3) < d(0, 3));
     }

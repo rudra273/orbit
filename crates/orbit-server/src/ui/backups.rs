@@ -1,6 +1,6 @@
 //! Owner-only database downloads and migration controls.
 
-use super::{checked, esc, failure, internal, layout, signed_in, to_login};
+use super::{checked, components::system_subnav, esc, failure, icons, internal, render_layout, signed_in, to_login};
 use crate::AppState;
 use axum::{
     Router,
@@ -25,37 +25,49 @@ async fn index(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respon
         return to_login();
     };
     let csrf = esc(&session.csrf);
-    let (status, action, label, style) = if state.writes.paused() {
-        ("Writes paused", "resume", "Resume writes", "button")
+    let paused = state.writes.paused();
+    let (status, pill_cls, action, label, btn_cls) = if paused {
+        ("Writes paused", "pill warn", "resume", "Resume writes", "button")
     } else {
-        ("Writes active", "pause", "Pause writes", "button secondary")
+        ("Writes active", "pill ok", "pause", "Pause writes", "button secondary")
     };
     let download = if let Some(backup) = &state.backup {
         format!(
-            "<form method=post><input type=hidden name=csrf value=\"{csrf}\">\
-             <button name=action value=download>Download backup</button></form>\
-             <p class=muted>Keep this deployment’s tenant ID with the backup <code>{}</code></p>",
+            "<div class=form-stack>\
+               <div class=actions><form method=post><input type=hidden name=csrf value=\"{csrf}\">\
+                 <button name=action value=download>{}<span>Download backup</span></button></form></div>\
+               <p class=muted style=\"font-size:.84rem\">Keep this deployment’s tenant ID with the backup: <code>{}</code></p>\
+             </div>",
+            icons::BACKUPS,
             backup.tenant
         )
     } else {
         "<p class=empty>Downloads are unavailable on this instance.</p>".into()
     };
-    layout(
+    render_layout(
+        &state,
         "Backups · Orbit",
         &session,
         &format!(
-            "<header class=page-head><p class=eyebrow>Data ownership</p><h1>Backups</h1>\
-         <p class=lede>Keep a copy of your brain or move it to a new server.</p></header>\
-         <section class=panel><h2>Download your brain</h2>\
-         <p class=lede>Download a PostgreSQL backup of your memory, projects, and settings stored in the database. \
-         The file contains private data. Store it somewhere secure.</p>{download}</section>\
-         <section class=panel><h2>Migration cutover</h2><p><span class=pill>{status}</span></p>\
-         <p class=lede>Pause before taking the final backup for a move. Orbit finishes in-flight memory writes and \
-         pauses incoming memory changes and indexing. You can still browse and search.</p>\
-         <form method=post><input type=hidden name=csrf value=\"{csrf}\">\
-         <button class=\"{style}\" name=action value=\"{action}\">{label}</button></form></section>"
+            "{}<header class=page-head><div class=page-head-main><p class=eyebrow>System</p><h1>Backups</h1>\
+             <p class=lede>Export a complete PostgreSQL copy of your brain or pause writes for migration.</p></div></header>\
+             <div class=mac-power-grid>\
+               <section class=panel>\
+                 <h2>Download your brain</h2>\
+                 <p>Export memory, projects, chats, and settings stored in PostgreSQL. The archive contains private data — store it securely.</p>\
+                 {download}\
+               </section>\
+               <section class=panel>\
+                 <div class=panel-head><h2>Migration cutover</h2><span class=\"{pill_cls}\">{status}</span></div>\
+                 <p>Pause before taking a final backup for a server move. In-flight memory writes finish, and incoming changes and indexing pause while browsing and search stay available.</p>\
+                 <form method=post><input type=hidden name=csrf value=\"{csrf}\">\
+                 <button class=\"{btn_cls}\" name=action value=\"{action}\">{label}</button></form>\
+               </section>\
+             </div>",
+            system_subnav("backups"),
         ),
     )
+    .await
 }
 
 async fn action(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {

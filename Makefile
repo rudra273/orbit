@@ -39,12 +39,22 @@ mac-setup:     ## build the native companion and prepare its private configurati
 mac-companion: ## print one Mac performance snapshot
 	"$$HOME/.config/orbit/orbit-mac" sample
 
-.PHONY: mobile mobile-pair
+.PHONY: mobile mobile-pair service-install service-uninstall service-status
 mobile:        ## start Orbit, Mac telemetry and private Tailscale HTTPS
 	@python3 mac/mobile.py
 
 mobile-pair:   ## issue a single-use full Orbit owner code
 	@python3 mac/mobile.py pair
+
+service-install: mac-setup ## install and start Orbit as a background macOS LaunchAgent
+	cargo build -p orbit-server -p orbit-cli
+	sh mac/service.sh install
+
+service-uninstall: ## stop and remove the background macOS LaunchAgent
+	sh mac/service.sh uninstall
+
+service-status: ## check Orbit background macOS LaunchAgent status
+	sh mac/service.sh status
 
 .PHONY: lid-test lid-install lid-uninstall
 target/orbit-lid: mac/lid.swift mac/sensors.swift

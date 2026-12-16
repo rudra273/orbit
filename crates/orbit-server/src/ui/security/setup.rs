@@ -20,11 +20,11 @@ pub(super) async fn has_key(ui: &Owner) -> sqlx::Result<bool> {
 
 pub(super) fn link(s: &AppState) -> String {
     let port = s.ui.local_port;
-    format!("<a class=button href='http://127.0.0.1:{port}/ui/setup'>Set up this Mac</a>")
+    format!("<a class=\"button btn-lg btn-block\" href='http://127.0.0.1:{port}/ui/setup'>Set up this Mac</a>")
 }
 
 pub(super) async fn page(State(s): State<Arc<AppState>>, h: HeaderMap, Query(q): Query<Form>) -> Response {
-    if !local(&h) || !s.issuer.starts_with("https://") {
+    if !local(&h) || !s.has_https() {
         return to_login();
     }
     // SameSite=Strict omits the local session on the first navigation from
@@ -33,25 +33,42 @@ pub(super) async fn page(State(s): State<Arc<AppState>>, h: HeaderMap, Query(q):
         return html(
             StatusCode::OK,
             "Set up Orbit",
-            "<main class=standalone><a id=handoff href='/ui/setup?local=1'>Checking your Mac sign-in…</a></main>",
+            &format!(
+                "<main class=auth-shell><div class=auth-card><div class=auth-card-brand>{}</div>\
+                 <p class=callout><a id=handoff href='/ui/setup?local=1'>Checking your Mac sign-in…</a></p></div></main>",
+                page::BRAND
+            ),
         );
     }
-    let proof = match signed_in(&s,&h).await {
-        Some((_,session)) if session.fresh=>format!("<input type=hidden name=csrf value=\"{}\"><p>You're signed in on this Mac. Continue to save a passkey with your device lock.</p>",esc(&session.csrf)),
-        _=>"<p>Enter the owner key once on this Mac. Then follow your browser’s prompt to save a passkey.</p><label>Owner key<input name=owner_key type=password required autocomplete=off autofocus></label><p class=hint>Use ORBIT_TOKEN from Orbit’s .env file.</p>".into()
+    let proof = match signed_in(&s, &h).await {
+        Some((_, session)) if session.fresh => format!(
+            "<input type=hidden name=csrf value=\"{}\"><div class=\"callout ok\">You’re signed in on this Mac. Continue to save a passkey with your device lock.</div>",
+            esc(&session.csrf)
+        ),
+        _ => "<p class=muted>Enter the owner key once on this Mac. Then follow your browser’s prompt to save a passkey.</p>\
+              <div class=field><label for=setup-key>Owner key</label>\
+              <input id=setup-key name=owner_key type=password required autocomplete=off autofocus>\
+              <span class=field-hint>Use <code>ORBIT_TOKEN</code> from Orbit’s <code>.env</code> file.</span></div>"
+            .into(),
     };
     html(
         StatusCode::OK,
         "Set up Orbit",
         &format!(
-            "<main class=standalone>{}<h1>Set up this Mac</h1><form class=auth-form method=post>{proof}<button>Continue to passkey</button></form><p><a href='/ui/login'>Other sign-in options</a></p></main>",
+            "<main class=auth-shell><div class=auth-card>\
+             <div class=auth-card-brand>{}<span class=pill>Step 1 of 2</span></div>\
+             <h1>Set up this Mac</h1>\
+             <form class=form-stack method=post>{proof}<button class=\"btn-lg btn-block\">Continue to passkey</button></form>\
+             <div class=auth-footer><a href='/ui/login'>Other sign-in options</a></div>\
+             </div></main>",
             page::BRAND
         ),
     )
 }
 
 pub(super) async fn authorize(State(s): State<Arc<AppState>>, h: HeaderMap, RawForm(body): RawForm) -> Response {
-    if !local(&h) || !s.issuer.starts_with("https://") {
+    let issuer = s.active_issuer();
+    if !local(&h) || !issuer.starts_with("https://") {
         return StatusCode::FORBIDDEN.into_response();
     }
     let fields = form(&body);
@@ -65,7 +82,12 @@ pub(super) async fn authorize(State(s): State<Arc<AppState>>, h: HeaderMap, RawF
         return html(
             StatusCode::FORBIDDEN,
             "Set up Orbit",
-            "<main class=standalone><h1>Check your owner key</h1><p>Orbit couldn’t verify this request.</p><a href='/ui/setup'>Try again</a></main>",
+            &format!(
+                "<main class=auth-shell><div class=auth-card><div class=auth-card-brand>{}</div>\
+                 <h1>Check your owner key</h1><p class=muted>Orbit couldn’t verify this request.</p>\
+                 <a class=\"button secondary btn-block\" href='/ui/setup'>Try again</a></div></main>",
+                page::BRAND
+            ),
         );
     };
     let secret = token::generate(Kind::Session);
@@ -80,8 +102,12 @@ pub(super) async fn authorize(State(s): State<Arc<AppState>>, h: HeaderMap, RawF
         StatusCode::OK,
         "Set up Orbit",
         &format!(
-            "<main class=standalone><p>Opening passkey setup…</p><a id=handoff href='{}/ui/enroll#{secret}'>Continue</a></main>",
-            esc(&s.issuer)
+            "<main class=auth-shell><div class=auth-card><div class=auth-card-brand>{}</div>\
+             <h1>Opening passkey setup…</h1>\
+             <p class=muted>Continuing securely to your private HTTPS address.</p>\
+             <a class=\"button btn-lg btn-block\" id=handoff href='{}/ui/enroll#{secret}'>Continue</a></div></main>",
+            page::BRAND,
+            esc(&issuer)
         ),
     )
 }
@@ -91,9 +117,24 @@ pub(super) async fn enroll(State(s): State<Arc<AppState>>) -> Response {
         Ok((_, days)) => days,
         Err(e) => return internal(e),
     };
-    html(StatusCode::OK,"Set up Orbit",&format!("<main class=standalone>{}<h1>Create your passkey</h1><p>Choose where to save it and confirm with Touch ID or your device lock.</p>
-    <div class=auth-form><label><input type=checkbox name=remember id=remember checked> Remember this browser for {days} days</label>
-    <button data-key=setup>Create passkey</button><p id=feedback role=status></p></div><a href='/ui/login'>Back to sign-in</a></main>",page::BRAND))
+    html(
+        StatusCode::OK,
+        "Set up Orbit",
+        &format!(
+            "<main class=auth-shell><div class=auth-card>\
+             <div class=auth-card-brand>{}<span class=\"pill ok\">Step 2 of 2</span></div>\
+             <h1>Create your passkey</h1>\
+             <p class=muted>Choose where to save it and confirm with Touch ID or your device lock.</p>\
+             <div class=form-stack style=\"margin-top:1rem\">\
+               <label><input type=checkbox name=remember id=remember checked> Remember this browser for {days} days</label>\
+               <button class=\"btn-lg btn-block\" data-key=setup>Create passkey</button>\
+               <p id=feedback role=status class=muted style=\"font-size:.86rem;margin:0\"></p>\
+             </div>\
+             <div class=auth-footer><a href='/ui/login'>Back to sign-in</a></div>\
+             </div></main>",
+            page::BRAND
+        ),
+    )
 }
 
 pub(super) async fn consume(ui: &Owner, secret: &str) -> anyhow::Result<()> {
@@ -110,8 +151,13 @@ pub(super) async fn consume(ui: &Owner, secret: &str) -> anyhow::Result<()> {
     };
     if let Some(id) = permit.session {
         let mut tx = ui.tx().await?;
-        let valid:bool=sqlx::query_scalar("select exists(select 1 from orbit_owner_sessions where tenant_id=$1 and id=$2 and expires_at>now() and verified_at>now()-interval '5 minutes')")
-            .bind(ui.tenant).bind(id).fetch_one(&mut *tx).await?;
+        let valid: bool = sqlx::query_scalar(
+            "select exists(select 1 from orbit_owner_sessions where tenant_id=$1 and id=$2 and expires_at>now() and verified_at>now()-interval '5 minutes')",
+        )
+        .bind(ui.tenant)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
         anyhow::ensure!(valid, "setup session expired");
     }
     Ok(())

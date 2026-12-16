@@ -30,34 +30,39 @@ impl Lid {
 pub(super) fn panel(s: &AppState, csrf: &str) -> String {
     let lid = s.mac.lid.lock().unwrap();
     let status = if lid.status.is_empty() { "Off" } else { &lid.status };
+    let pill_cls = if lid.busy() { "pill ok" } else { "pill" };
     let controls = if lid.restoring {
         String::new()
     } else if lid.busy() {
-        "<button name=action value=off>Turn off and restore sleep</button>".to_owned()
+        "<div class=actions><button class=btn-danger name=action value=off>Turn off and restore sleep</button></div>"
+            .to_owned()
     } else {
         let start = if std::path::Path::new(SOCKET).exists() {
-            "<p><label><input type=checkbox name=ready value=yes required> My Mac is locked or attended and on a hard, ventilated surface.</label></p>\
-            <button name=action value=on>Start closed-lid mode</button>"
+            "<label style=\"margin-bottom:.85rem\"><input type=checkbox name=ready value=yes required> My Mac is locked or attended and on a hard, ventilated surface.</label>\
+             <div class=actions><button name=action value=on>Start closed-lid mode</button></div>"
         } else {
-            "<p>One-time Mac setup required. Run <code>make lid-install</code> in the Orbit repository and approve the administrator prompt. Then refresh this page.</p>"
+            "<div class=callout>One-time Mac setup required. Run <code>make lid-install</code> in the Orbit repository and approve the administrator prompt, then refresh.</div>"
         };
         format!(
-            "<div class=mac-settings><label>Power mode<select name=mode><option value=battery selected>Power or battery</option>\
-        <option value=ac>Plugged in only</option></select></label>\
-        <label>Stop after<select name=minutes><option value=15>15 minutes</option>\
-        <option value=30>30 minutes</option><option value=60>1 hour</option>\
-        <option value=120>2 hours</option><option value=180>3 hours</option>\
-        <option value=240>4 hours (plugged in only)</option></select></label>\
-        <label>Stop at or below (10–95% battery)<input type=number name=floor min=10 max=95 value=20 required></label>\
-        <label>Stop at or above (60–70 °C)<input type=number name=ceiling min=60 max=70 value=65 required></label></div>{start}"
+            "<div class=mac-settings>\
+               <label>Power mode<select name=mode><option value=battery selected>Power or battery</option>\
+                 <option value=ac>Plugged in only</option></select></label>\
+               <label>Stop after<select name=minutes><option value=15>15 minutes</option>\
+                 <option value=30>30 minutes</option><option value=60>1 hour</option>\
+                 <option value=120>2 hours</option><option value=180>3 hours</option>\
+                 <option value=240>4 hours (plugged in only)</option></select></label>\
+               <label>Battery cutoff (10–95%)<input type=number name=floor min=10 max=95 value=20 required></label>\
+               <label>Thermal cutoff (60–70 °C)<input type=number name=ceiling min=60 max=70 value=65 required></label>\
+             </div>{start}"
         )
     };
     format!(
-        "<section class='panel mac-awake' id=lid><h2>Closed-lid mode</h2><p role=status>{}</p>\
-        <p>Temporarily disables system sleep. Lock your Mac before closing it. Never put it in a bag while enabled.</p>\
-        <form method=post action='/ui/mac/lid'><input type=hidden name=csrf value=\"{}\">{controls}</form>\
-        <p class=muted>Power or battery allows up to 3 hours. Plugged in only allows up to 4 hours and stops on unplugging. Orbit monitors the hottest available die sensor and also stops on serious thermal pressure, missing readings or loss of the helper connection. Turn off Keep awake first.</p>\
-        <a href='/ui/mac#lid'>Refresh status</a></section>",
+        "<section class='panel mac-awake' id=lid>\
+         <div class=panel-head><h2>Closed-lid mode</h2><span class=\"{pill_cls}\" role=status>{}</span></div>\
+         <p style=\"font-size:.88rem\">Temporarily disables system sleep. Lock your Mac before closing it — never put it in a bag while enabled.</p>\
+         <form method=post action='/ui/mac/lid'><input type=hidden name=csrf value=\"{}\">{controls}</form>\
+         <p class=muted style=\"margin-top:.85rem;font-size:.82rem\">Battery mode allows up to 3 h; plugged-in allows up to 4 h and stops on unplug. Stops automatically on high temp, missing sensors, or helper disconnect. Turn off Keep awake first. <a href='/ui/mac#lid'>Refresh status</a></p>\
+         </section>",
         esc(status),
         esc(csrf)
     )
@@ -128,12 +133,12 @@ async fn supervise(
             tokio::select! {
                 reply = &mut stop => {
                     ack = reply.ok();
-                    code = exchange(&mut stream,&[0]).await;
+                    code = exchange(&mut stream, &[0]).await;
                     break;
                 }
                 result = stream.read_u8() => { code = result.unwrap_or(0); break; }
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {
-                    code = exchange(&mut stream,&[1]).await;
+                    code = exchange(&mut stream, &[1]).await;
                 }
             }
         }

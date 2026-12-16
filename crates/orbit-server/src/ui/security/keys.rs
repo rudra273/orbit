@@ -11,7 +11,8 @@ enum Ceremony {
 pub(super) struct Challenge(Instant, Ceremony);
 
 fn authenticator(s: &AppState) -> Option<Webauthn> {
-    let origin = Url::parse(&s.issuer).ok()?;
+    let issuer = s.active_issuer();
+    let origin = Url::parse(&issuer).ok()?;
     if origin.scheme() != "https" && origin.domain() != Some("localhost") {
         return None;
     }
@@ -24,24 +25,24 @@ fn authenticator(s: &AppState) -> Option<Webauthn> {
 
 pub(super) fn control(s: &AppState, h: &HeaderMap, register: bool) -> String {
     if authenticator(s).is_none() {
-        return "<p>Passkeys require Orbit’s private HTTPS address. Start Orbit with <code>make mobile</code>.</p>"
+        return "<div class=callout>Passkeys require Orbit’s private HTTPS address. Turn on <strong>Mobile access (Tailscale)</strong> below or in My Mac.</div>"
             .into();
     }
-    if local(h) && s.issuer.starts_with("https://") {
+    let issuer = s.active_issuer();
+    if local(h) && issuer.starts_with("https://") {
         if register {
             return "<a class=button href='/ui/setup'>Create passkey on this Mac</a>".into();
         }
         return format!(
-            "<p><a class=button href='{}/ui/login'>Sign in with passkey</a></p>",
-            esc(&s.issuer)
+            "<a class=\"button btn-lg btn-block\" href='{}/ui/login'>Sign in with passkey</a>",
+            esc(&issuer)
         );
     }
-    let (action, title) = if register {
-        ("register", "Add passkey")
+    if register {
+        "<button type=button data-key=register>Add passkey</button>".into()
     } else {
-        ("login", "Sign in with passkey")
-    };
-    format!("<button type=button data-key={action}>{title}</button>")
+        "<button type=button class=\"btn-lg btn-block\" data-key=login>Sign in with passkey</button>".into()
+    }
 }
 
 pub(super) async fn handle(
@@ -64,8 +65,9 @@ pub(super) async fn handle(
 }
 
 async fn run(s: &AppState, h: &HeaderMap, action: &str, input: Value) -> anyhow::Result<Response> {
+    let issuer = s.active_issuer();
     anyhow::ensure!(
-        h.get(header::ORIGIN).is_some_and(|v| v == s.issuer.as_str()),
+        h.get(header::ORIGIN).is_some_and(|v| v == issuer.as_str()),
         "unexpected origin"
     );
     let wa = authenticator(s).ok_or_else(|| anyhow::anyhow!("no relying party"))?;

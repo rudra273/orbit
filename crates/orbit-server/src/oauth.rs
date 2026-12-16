@@ -81,6 +81,22 @@ impl AppState {
                 resource: local.resource.clone(),
             };
         }
+        if let Some(https_issuer) = self.tailscale.active_origin() {
+            if let Some(addr) = self.tailscale.loopback_addr()
+                && crate::ui::security::local(h)
+                && h.get(header::HOST).and_then(|v| v.to_str().ok()) == Some(addr.to_string().as_str())
+            {
+                let issuer = format!("http://{addr}");
+                return Endpoint {
+                    resource: format!("{issuer}/mcp"),
+                    issuer,
+                };
+            }
+            return Endpoint {
+                resource: format!("{https_issuer}/mcp"),
+                issuer: https_issuer,
+            };
+        }
         Endpoint {
             issuer: self.issuer.clone(),
             resource: self.resource.clone(),

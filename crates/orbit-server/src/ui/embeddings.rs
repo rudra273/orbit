@@ -1,6 +1,6 @@
 //! Embedding settings for the owner.
 
-use super::{checked, esc, failure, internal, layout, signed_in, to_login};
+use super::{checked, components::system_subnav, esc, failure, internal, render_layout, signed_in, to_login};
 use crate::AppState;
 use axum::{
     Router,
@@ -23,16 +23,16 @@ async fn page(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respons
     };
     let settings = state.embeddings.as_deref();
     let selected = settings.and_then(|settings| settings.selected());
-    let status = match (settings, selected) {
+    let (status, notice_cls) = match (settings, selected) {
         (Some(settings), Some(space)) => {
-            let index = match settings.caught_up(space).await {
-                Ok(true) => "Index up to date",
-                Ok(false) => "Indexing in the background",
+            let (index, cls) = match settings.caught_up(space).await {
+                Ok(true) => ("Index up to date", "callout ok"),
+                Ok(false) => ("Indexing in the background", "callout warn"),
                 Err(error) => return internal(error),
             };
-            format!("{} · {index}", space_name(space))
+            (format!("{} · {index}", space_name(space)), cls)
         }
-        _ => "Embeddings are off".into(),
+        _ => ("Embeddings are off".into(), "callout"),
     };
     let mut options = format!(
         "<option value=\"\"{}>Off · keyword and exact search</option>",
@@ -57,22 +57,30 @@ async fn page(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respons
             }
         }
     }
-    layout(
+    render_layout(
+        &state,
         "Embeddings · Orbit",
         &session,
         &format!(
-            "<header class=page-head><p class=eyebrow>Settings</p><h1>Embeddings</h1><a href='/ui/settings/security'>Security · Passkeys and devices</a>\
-             <p class=lede>Choose how Orbit searches your memories by meaning.</p></header>\
-             <section class=panel><h2>Search model</h2><p class=notice role=status>{status}</p>\
-             <form method=post action=\"{PATH}\"><input type=hidden name=csrf value=\"{}\">\
-             <label for=embedding-space>Model and dimensions</label>\
-             <select id=embedding-space name=space aria-describedby=embedding-help>{options}</select>\
-             <p class=muted id=embedding-help>On this Mac keeps embedding requests on this computer. OpenRouter sends eligible memory text and search queries to a hosted provider. \
-             Keyword and exact search remain available while Orbit builds a new index.</p>\
-             <button>Save embedding settings</button></form></section>{LOCAL_MODELS}",
+            "{}<header class=page-head><div class=page-head-main><p class=eyebrow>System</p><h1>Embeddings</h1>\
+             <p class=lede>Choose how Orbit searches your memories by semantic meaning.</p></div></header>\
+             <section class=panel>\
+               <h2>Search model</h2>\
+               <div class=\"{notice_cls}\" role=status>{status}</div>\
+               <form class=form-stack method=post action=\"{PATH}\"><input type=hidden name=csrf value=\"{}\">\
+                 <div class=field>\
+                   <label for=embedding-space>Model and dimensions</label>\
+                   <select id=embedding-space name=space aria-describedby=embedding-help>{options}</select>\
+                   <span class=field-hint id=embedding-help>On this Mac keeps all embedding requests local. OpenRouter sends eligible memory text and search queries to a hosted provider. Keyword and exact search remain available while a new index builds.</span>\
+                 </div>\
+                 <div class=actions><button>Save embedding settings</button></div>\
+               </form>\
+             </section>{LOCAL_MODELS}",
+            system_subnav("embeddings"),
             esc(&session.csrf),
         ),
     )
+    .await
 }
 
 fn selected_attr(selected: bool) -> &'static str {
@@ -115,18 +123,20 @@ async fn save(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(bo
     Redirect::to(PATH).into_response()
 }
 
-const LOCAL_MODELS: &str = "<section class=panel><h2>Local models</h2>\
+const LOCAL_MODELS: &str = "<section class=panel><h2>Local model reference</h2>\
     <div class=table-scroll><table aria-label=\"Local embedding model comparison\"><thead><tr>\
     <th scope=col>Model</th><th scope=col>Parameters</th><th scope=col>4-bit file</th>\
     <th scope=col>MTEB English</th><th scope=col>Orbit answer hit@5</th></tr></thead><tbody>\
-    <tr><th scope=row>EmbeddingGemma 2</th><td>270M text</td><td>174 MB</td><td>68.46</td><td>52% · local</td></tr>\
-    <tr><th scope=row>Qwen3 Embedding 4B</th><td>4B</td><td>2.50 GB</td><td>74.60</td><td>Unmeasured</td></tr>\
-    <tr><th scope=row>Qwen3 Embedding 8B</th><td>8B</td><td>4.68 GB</td><td>75.22</td><td>66% · hosted</td></tr>\
+    <tr><th scope=row>EmbeddingGemma 2</th><td class=num>270M text</td><td class=num>174 MB</td><td class=num>68.46</td><td class=num>52% · local</td></tr>\
+    <tr><th scope=row>Qwen3 Embedding 4B</th><td class=num>4B</td><td class=num>2.50 GB</td><td class=num>74.60</td><td>Unmeasured</td></tr>\
+    <tr><th scope=row>Qwen3 Embedding 8B</th><td class=num>8B</td><td class=num>4.68 GB</td><td class=num>75.22</td><td class=num>66% · hosted</td></tr>\
     </tbody></table></div>\
-    <p class=muted>File sizes are for sample Q4_K_M GGUF weights. Runtime memory varies. MTEB scores are publisher-reported task averages. \
-    Orbit hit@5 measures whether the expected answer appeared among the first five results, using the benchmark’s original model builds.</p>\
-    <p><a href=\"https://gemma.ai/models/embeddinggemma/model-card-v2/\">Google model card</a> · \
-    <a href=\"https://huggingface.co/Qwen/Qwen3-Embedding-4B#evaluation\">Qwen model card</a> · \
-    <a href=\"https://huggingface.co/yan2026/embeddinggemma-2-GGUF\">Gemma weights</a> · \
-    <a href=\"https://huggingface.co/Qwen/Qwen3-Embedding-4B-GGUF/tree/main\">Qwen 4B weights</a> · \
-    <a href=\"https://huggingface.co/Qwen/Qwen3-Embedding-8B-GGUF/tree/main\">Qwen 8B weights</a></p></section>";
+    <p class=muted style=\"margin-top:.75rem;font-size:.82rem\">File sizes are for sample Q4_K_M GGUF weights. MTEB scores are publisher-reported task averages. \
+    Orbit hit@5 measures whether the expected answer appeared in the top five results.</p>\
+    <div class=home-quick-links>\
+      <a class=quick-pill href=\"https://gemma.ai/models/embeddinggemma/model-card-v2/\">Google model card</a>\
+      <a class=quick-pill href=\"https://huggingface.co/Qwen/Qwen3-Embedding-4B#evaluation\">Qwen model card</a>\
+      <a class=quick-pill href=\"https://huggingface.co/yan2026/embeddinggemma-2-GGUF\">Gemma weights</a>\
+      <a class=quick-pill href=\"https://huggingface.co/Qwen/Qwen3-Embedding-4B-GGUF/tree/main\">Qwen 4B weights</a>\
+      <a class=quick-pill href=\"https://huggingface.co/Qwen/Qwen3-Embedding-8B-GGUF/tree/main\">Qwen 8B weights</a>\
+    </div></section>";

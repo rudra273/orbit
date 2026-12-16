@@ -1,5 +1,6 @@
 (() => {
   const feedback = document.querySelector('#feedback');
+  const codeBox = document.querySelector('#pair-code');
   const csrf = document.querySelector('[name=csrf]')?.value;
   const post = (url, body) => fetch(url, {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
@@ -57,7 +58,8 @@
       if (!response.ok) throw Error();
       const claim = await response.json();
       if (!claim) continue;
-      feedback.textContent = claim.device + ' · Approve only if this code matches your device: ' + claim.code;
+      feedback.textContent = claim.device + ' · Approve only if this code matches your device.';
+      if (codeBox) { codeBox.textContent = claim.code; codeBox.hidden = false; }
       invite.elements.code.value = claim.code;
       invite.querySelector('[value=approve]').hidden = false;
       document.querySelector('.pair-qr').hidden = true;
@@ -70,7 +72,8 @@
     const response = await post('/ui/connect', {secret});
     if (!response.ok) throw Error();
     const {receipt, code} = await response.json();
-    feedback.textContent = 'Check this code on your Mac and approve access: ' + code;
+    if (codeBox) { codeBox.textContent = code; codeBox.hidden = false; }
+    feedback.textContent = 'Check that this code matches on your Mac and tap Approve.';
     while (true) {
       await wait();
       const result = await post('/ui/connect', {receipt});
@@ -78,7 +81,10 @@
       if (result.status !== 202) throw Error();
     }
   }
-  function expired() { feedback.textContent = 'Pairing ended. Start again from Security on your Mac.'; }
+  function expired() {
+    if (codeBox) codeBox.hidden = true;
+    feedback.textContent = 'Pairing ended. Start again from Security on your Mac.';
+  }
   if (invite) approve().catch(expired);
   if (location.pathname === '/ui/connect') connect().catch(expired);
 })();

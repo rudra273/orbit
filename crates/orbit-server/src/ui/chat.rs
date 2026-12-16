@@ -14,7 +14,13 @@ async fn open(State(state): State<Arc<AppState>>, headers: HeaderMap, Query(para
         return to_login();
     };
     let (id, thread) = match params.get("id") {
-        None => (Uuid::now_v7(), Thread::default()),
+        None => (
+            Uuid::now_v7(),
+            Thread {
+                project: params.get("project").filter(|v| !v.is_empty()).cloned(),
+                ..Default::default()
+            },
+        ),
         Some(value) => {
             let Ok(id) = Uuid::parse_str(value) else {
                 return missing();
@@ -107,8 +113,8 @@ async fn process(state: Arc<AppState>, session: Session, f: Form, tx: Option<&li
     };
     let result = if let Some(tx) = tx {
         tokio::select! {
-            _=tx.closed()=>return StatusCode::REQUEST_TIMEOUT.into_response(),
-            result=state.chat.generate(&thread,&mut turn,|text|live::preview(tx,text))=>result,
+            _ = tx.closed() => return StatusCode::REQUEST_TIMEOUT.into_response(),
+            result = state.chat.generate(&thread, &mut turn, |text| live::preview(tx, text)) => result,
         }
     } else {
         state.chat.generate(&thread, &mut turn, |_| {}).await
@@ -117,7 +123,6 @@ async fn process(state: Arc<AppState>, session: Session, f: Form, tx: Option<&li
         if tx.is_some() {
             return StatusCode::BAD_GATEWAY.into_response();
         }
-
         return render(&state, &session, id, &thread, Some(&turn), 0).await;
     }
     match state.chat.append(id, &thread, &turn).await {
@@ -142,35 +147,39 @@ async fn render(
     let mut recent = String::new();
     if offset > 0 {
         recent.push_str(&format!(
-            "<a href=/ui/chat?offset={}>← Newer chats</a>",
+            "<a class=chat-thread-link href=/ui/chat?offset={}>← Newer chats</a>",
             offset.saturating_sub(50)
         ));
     }
     for (key, title) in rows.iter().take(50) {
         recent.push_str(&format!(
-            "<a href=\"/ui/chat?id={key}&amp;offset={offset}\" {}>{}</a>",
-            if *key == id { "aria-current=page" } else { "" },
+            "<a class=chat-thread-link href=\"/ui/chat?id={key}&amp;offset={offset}\"{}>{}</a>",
+            if *key == id { " aria-current=page" } else { "" },
             esc(title)
         ));
     }
     if rows.len() > 50 {
         recent.push_str(&format!(
-            "<a href=/ui/chat?offset={}>Older chats →</a>",
+            "<a class=chat-thread-link href=/ui/chat?offset={}>Older chats →</a>",
             offset.saturating_add(50)
         ));
     }
+    if recent.is_empty() {
+        recent.push_str("<p class=muted style=\"padding:.5rem .6rem;font-size:.83rem\">No previous chats yet.</p>");
+    }
+
     let revision = thread.turns.len();
     let hidden = format!(
         "<input type=hidden name=csrf value=\"{}\"><input type=hidden name=id value=\"{id}\"><input type=hidden name=revision value=\"{revision}\">",
         esc(&s.csrf)
     );
-    let mut body = String::new();
     let selected = retry
         .or_else(|| thread.turns.last())
         .filter(|turn| turn.provider == Provider::OpenRouter)
         .map(|turn| turn.model.as_str());
+
     let mut controls = format!(
-        "<label>Model <select name=provider><option value=ollama>Ollama · {}</option>",
+        "<label class=composer-select><span>Model</span><select name=provider aria-label=\"Model\"><option value=ollama>Ollama · {}</option>",
         esc(state.chat.model())
     );
     let models = state.chat.hosted_models();
@@ -178,31 +187,55 @@ async fn render(
         controls.push_str("<option value=openrouter disabled>OpenRouter · key required</option>");
     } else {
         controls.push_str("<optgroup label=OpenRouter>");
-        for (id, name) in models {
+        for (model_id, name) in models {
             controls.push_str(&format!(
                 "<option value=\"openrouter:{}\"{}>OpenRouter · {}</option>",
-                esc(id),
-                if selected == Some(id) { " selected" } else { "" },
+                esc(model_id),
+                if selected == Some(model_id) { " selected" } else { "" },
                 esc(name)
             ));
         }
         controls.push_str("</optgroup>");
     }
     controls.push_str("</select></label>");
-    let mut delete = String::new();
+
+    let mut stream_body = String::new();
+    let mut delete_control = String::new();
+    let thread_heading = thread.project.as_deref().map(esc).unwrap_or_else(|| {
+        if revision == 0 {
+            "New chat".into()
+        } else {
+            "Chat".into()
+        }
+    });
+
     if revision == 0 {
-        body.push_str("<div class=chat-intro><span class=brand-mark aria-hidden=true></span><h1>Ask Orbit</h1><p class=muted>Pick up where you left off, revisit a decision or plan your next step.</p></div>");
+        stream_body.push_str(&format!(
+            "<div class=chat-intro>\
+               <span class=brand-mark aria-hidden=true>{}</span>\
+               <h1>Ask Orbit</h1>\
+               <p class=muted>Query your decisions, revisit a project’s context, or plan what comes next.</p>\
+               <div class=chat-starters>\
+                 <button type=button class=chat-starter data-prompt=\"What decisions have I made recently across my projects?\">Recent decisions</button>\
+                 <button type=button class=chat-starter data-prompt=\"Summarize what you currently know about my preferences.\">My preferences</button>\
+                 <button type=button class=chat-starter data-prompt=\"Where did we leave off on my active project?\">Where we left off</button>\
+               </div>\
+             </div>",
+            icons::BRAND_SVG
+        ));
         let projects = match state.memory.projects().await {
             Ok(p) => p,
             Err(e) => return internal(e),
         };
-        controls.push_str("<label>Project <select name=project><option value=\"\">Auto-detect</option>");
+        controls.push_str(
+            "<label class=composer-select><span>Project</span><select name=project aria-label=\"Project\"><option value=\"\">Auto-detect</option>",
+        );
         for (_, name) in projects {
             controls.push_str(&format!(
-                "<option value=\"{}\" {}>{}</option>",
+                "<option value=\"{}\"{}>{}</option>",
                 esc(&name),
                 if thread.project.as_ref() == Some(&name) {
-                    "selected"
+                    " selected"
                 } else {
                     ""
                 },
@@ -211,56 +244,123 @@ async fn render(
         }
         controls.push_str("</select></label>");
     } else {
-        delete = format!(
-            "<details><summary>Delete chat</summary><form method=post action=/ui/chat>{hidden}<p>Remove all messages in this chat?</p><button name=action value=delete>Delete permanently</button></form></details>"
+        delete_control = format!(
+            "<details><summary class=\"muted\">Delete</summary>\
+             <form method=post action=/ui/chat style=\"margin-top:.55rem\">{hidden}\
+             <p class=muted style=\"font-size:.82rem\">Remove all messages in this chat?</p>\
+             <button class=\"btn-danger btn-sm\" name=action value=delete>Delete permanently</button></form></details>"
         );
-        body.push_str(&format!(
-            "<h1>{}</h1>",
-            thread.project.as_deref().map(esc).unwrap_or_else(|| "Chat".into())
-        ));
     }
+
     for (i, t) in thread.turns.iter().enumerate() {
-        let sources = t
+        let cite_chips: String = t
             .sources
             .iter()
             .enumerate()
             .map(|(n, src)| {
                 let text = esc(&src.text);
-                let item = match &src.belief {
-                    Some(key) => format!("<a href=\"/ui/belief/{}\">{text}</a>", query(key)),
-                    None => text,
-                };
-                format!("<p>[{}] {item}</p>", n + 1)
+                match &src.belief {
+                    Some(key) => format!(
+                        "<a class=cite-chip href=\"/ui/belief/{}\"><span class=cite-num>[{}]</span><span>{text}</span></a>",
+                        query(key),
+                        n + 1
+                    ),
+                    None => format!(
+                        "<span class=cite-chip><span class=cite-num>[{}]</span><span>{text}</span></span>",
+                        n + 1
+                    ),
+                }
             })
-            .collect::<String>();
-        body.push_str(&format!("<article {}><div class=chat-question>{}</div><h2>Orbit <small class=muted>· {} · {}</small></h2><div class=chat-answer>{}</div><details><summary>Memory context</summary>{sources}<pre>{}</pre></details></article>",
-            if i+1==revision {"id=latest"}else{""},esc(&t.question),t.provider.label(),esc(&t.model),markdown::render(&t.answer),esc(&t.context)));
+            .collect();
+        let cites_row = if cite_chips.is_empty() {
+            String::new()
+        } else {
+            format!("<div class=chat-cites>{cite_chips}</div>")
+        };
+        stream_body.push_str(&format!(
+            "<article{}><div class=chat-question>{}</div>\
+             <h2>Orbit <small class=muted>· {} · {}</small></h2>\
+             <div class=chat-answer>{}</div>\
+             {cites_row}\
+             <details><summary>Memory context</summary><pre>{}</pre></details></article>",
+            if i + 1 == revision { " id=latest" } else { "" },
+            esc(&t.question),
+            t.provider.label(),
+            esc(&t.model),
+            markdown::render(&t.answer),
+            esc(&t.context),
+        ));
     }
+
     let status = if let Some(turn) = retry {
-        body.push_str(match turn.provider {
-            Provider::Ollama=>"<p class=warn role=alert>Ollama couldn’t reply. Check that Ollama is running and the model is installed, then send again.</p>",
-            Provider::OpenRouter=>"<p class=warn role=alert>OpenRouter couldn’t reply. Check the connection, API key, model and available credits, or switch to Ollama.</p>",
+        stream_body.push_str(match turn.provider {
+            Provider::Ollama => {
+                "<div class=\"callout danger chat-error\" role=alert>Ollama couldn’t reply. Check that Ollama is running and the model is installed, then send again.</div>"
+            }
+            Provider::OpenRouter => {
+                "<div class=\"callout danger chat-error\" role=alert>OpenRouter couldn’t reply. Check the connection, API key, model and available credits, or switch to Ollama.</div>"
+            }
         });
         StatusCode::BAD_GATEWAY
     } else {
         StatusCode::OK
     };
-    if revision < 60 {
-        body.push_str(&format!("<form class=\"panel composer\" method=post action=/ui/chat>{hidden}<textarea name=question aria-label=\"Message Orbit\" placeholder=\"What would you like to know?\" rows=3 maxlength=4000 required>{}</textarea><div class=actions>{controls}<button>Send ↑</button></div></form>",esc(retry.map(|turn|turn.question.as_str()).unwrap_or_default())));
+
+    let composer = if revision < 60 {
+        format!(
+            "<form class=composer method=post action=/ui/chat>{hidden}\
+             <textarea name=question aria-label=\"Message Orbit\" placeholder=\"Ask Orbit anything about your memory…\" rows=2 maxlength=4000 required>{}</textarea>\
+             <div class=composer-bar>{controls}<button class=composer-send>Send ↑</button></div></form>",
+            esc(retry.map(|turn| turn.question.as_str()).unwrap_or_default())
+        )
     } else {
-        body.push_str("<p>This chat has reached 60 replies. <a href=/ui/chat>Start another chat</a>.</p>");
-    }
-    workspace(
-        status,
-        "Chat",
-        s,
-        &format!(
-            "<div class=chat><section>{body}<p class=muted>{} Chats stay separate from memory. Check important answers against the sources.</p></section><aside><a class=\"button secondary\" href=/ui/chat>＋ New chat</a><h2>Recent chats</h2>{recent}{delete}</aside></div>",
-            if !state.chat.hosted_models().is_empty() {
-                "Ollama runs locally. OpenRouter sends your question, retrieved memories and up to five prior exchanges to external providers. Charges may apply."
-            } else {
-                "Set OPENROUTER_API_KEY and restart Orbit to enable OpenRouter."
-            }
-        ),
-    )
+        "<div class=callout>This chat has reached 60 replies. <a href=/ui/chat>Start another chat</a>.</div>"
+            .to_string()
+    };
+
+    let footnote = if !state.chat.hosted_models().is_empty() {
+        "Ollama runs locally. OpenRouter sends your question, retrieved memories and up to five prior exchanges externally. Charges may apply."
+    } else {
+        "Ollama runs locally. Set OPENROUTER_API_KEY and restart Orbit to enable OpenRouter."
+    };
+
+    let body = format!(
+        "<div class=chat>\
+           <aside class=chat-threads aria-label=\"Recent chats\">\
+             <a class=\"button secondary btn-block\" href=/ui/chat>{plus_ico}<span>New chat</span></a>\
+             <div class=chat-threads-label>Recent chats</div>\
+             <div class=chat-threads-list>{recent}</div>\
+           </aside>\
+           <section class=chat-main>\
+             <header class=chat-header>\
+               <div class=chat-header-left>\
+                 <button type=button class=\"icon-btn chat-drawer-btn\" popovertarget=chat-threads-sheet aria-label=\"Recent chats\">{menu_ico}</button>\
+                 <h1>{thread_heading}</h1>\
+               </div>\
+               <div>{delete_control}</div>\
+             </header>\
+             <div class=chat-stream><div class=chat-stream-inner>{stream_body}</div></div>\
+             <div class=chat-dock>\
+               <div class=chat-dock-inner>\
+                 {composer}\
+                 <p class=chat-footnote>{footnote} Chats stay separate from memory.</p>\
+               </div>\
+             </div>\
+           </section>\
+           <div id=chat-threads-sheet popover class=\"sheet sheet-left\">\
+             <div class=sheet-panel>\
+               <div class=sheet-head><strong>Recent chats</strong>\
+                 <button type=button class=sheet-close popovertarget=chat-threads-sheet popovertargetaction=hide aria-label=\"Close chats\">{close_ico}</button>\
+               </div>\
+               <a class=\"button secondary btn-block\" href=/ui/chat>{plus_ico}<span>New chat</span></a>\
+               <div class=chat-threads-list>{recent}</div>\
+             </div>\
+           </div>\
+         </div>",
+        plus_ico = icons::PLUS,
+        menu_ico = icons::MENU,
+        close_ico = icons::CLOSE,
+    );
+
+    render_workspace(state, status, "Chat", s, &body).await
 }

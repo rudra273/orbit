@@ -2,26 +2,19 @@
 //! browse a belief down to its claims and the exact words behind them, correct or confirm it,
 //! and work the review queue.
 //!
-//! Server-rendered HTML with a nonce-bound streaming script on Chat and the headers of [`page`]. The
-//! owner signs in through [`security`]. What the owner does here is their own
-//! word: corrections and confirmations are `user_direct` evidence
+//! Server-rendered HTML with a nonce-bound streaming script on Chat and Auth/Security, and the
+//! security headers of [`page`]. The owner signs in through [`security`]. What the owner does
+//! here is their own word: corrections and confirmations are `user_direct` evidence
 //! ([`orbit_memory::Memory::correct_as_owner`]), so a confirmed inference becomes `stated`.
-//!
-//! | Route | Page |
-//! |---|---|
-//! | `GET /ui` | You, your projects, a search box, the review count |
-//! | `GET /ui/brain?focus=&basis=` | The memory drawn as a graph, and what it holds in numbers |
-//! | `GET /ui/search?q=` | What recall answers, with its status and the raw turns |
-//! | `GET /ui/about/{entity}` | Every current belief about one thing |
-//! | `GET /ui/belief/{bl_…}` | One belief: labels, history, claims, quotes; confirm, correct, retract |
-//! | `GET /ui/review` | Open review items |
-//! | `POST /ui/login`, `/ui/logout` | Sign in and out |
 
+mod assets;
 mod backups;
 pub mod brain;
 mod chat;
 pub mod clients;
+pub(crate) mod components;
 mod embeddings;
+pub(crate) mod icons;
 pub mod mac;
 pub(crate) mod mac_pair;
 pub mod page;
@@ -36,16 +29,18 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use components::{belief_list, belief_tags, memory_subnav};
 use orbit_auth::token::constant_time_eq;
 use orbit_memory::{BeliefItem, CorrectAction, CorrectRequest, When};
-use orbit_recall::SearchRequest;
-use page::{esc, html, query};
+use orbit_recall::{ExactRequest, SearchRequest};
+use page::{esc, html, html_class, query};
 use session::Session;
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
+        .merge(assets::router())
         .merge(security::router())
         .merge(mac::router())
         .merge(chat::router())
@@ -90,52 +85,260 @@ fn to_login() -> Response {
     Redirect::to("/ui/login").into_response()
 }
 
-/// A page inside the signed-in layout.
-fn layout(title: &str, s: &Session, body: &str) -> Response {
-    workspace(StatusCode::OK, title, s, body)
+/// Contextual shell metadata computed for the signed-in workspace chrome.
+pub(super) struct ShellMeta {
+    pub reviews: i64,
+    pub approvals: usize,
+    pub https: bool,
+    pub body_class: &'static str,
+    pub mobile_title: String,
+    pub mobile_action: String,
 }
 
-fn workspace(status: StatusCode, title: &str, s: &Session, body: &str) -> Response {
-    let nav: String = [
-        ("/ui", "Overview", "◇", title == "Orbit"),
-        ("/ui/chat", "Chat", "◌", title == "Chat"),
-        ("/ui/mac", "My Mac", "▣", title == "My Mac"),
-        ("/ui/brain", "Brain", "◎", title.starts_with("Brain")),
-        ("/ui/review", "Review", "✓", title.starts_with("Review")),
-        ("/ui/backups", "Backups", "↓", title.starts_with("Backups")),
-        (
-            "/ui/clients",
-            "Connected clients",
-            "↔",
-            title.starts_with("Connected clients"),
-        ),
-        (
-            "/ui/settings/embeddings",
-            "Settings",
-            "⚙",
-            title.starts_with("Embeddings"),
-        ),
-        ("/ui/settings/security", "Security", "◈", title == "Security"),
-    ]
-    .into_iter()
-    .map(|(href, name, icon, active)| {
+impl ShellMeta {
+    pub(super) async fn load(state: &AppState, title: &str) -> Self {
+        let reviews = state.memory.reviews_waiting().await.unwrap_or(0);
+        Self::with_reviews(state, title, reviews)
+    }
+
+    pub(super) fn with_reviews(state: &AppState, title: &str, reviews: i64) -> Self {
+        let approvals = state.mac.pending_count();
+        let mobile_title = title.split(" · ").next().unwrap_or(title).to_string();
+        let mobile_action = if title == "My Mac" {
+            format!(
+                "<a class=icon-btn href=\"/ui/mac\" aria-label=\"Refresh My Mac\">{}</a>",
+                icons::REFRESH
+            )
+        } else if title == "Chat" {
+            format!(
+                "<a class=icon-btn href=\"/ui/chat\" aria-label=\"New chat\">{}</a>",
+                icons::PLUS
+            )
+        } else {
+            format!(
+                "<button type=button class=icon-btn popovertarget=mobile-search-sheet aria-label=\"Search memory\">{}</button>",
+                icons::SEARCH
+            )
+        };
+        Self {
+            reviews,
+            approvals,
+            https: state.has_https(),
+            body_class: if title == "Chat" {
+                "is-chat"
+            } else if title.starts_with("Brain") {
+                "is-wide"
+            } else {
+                ""
+            },
+            mobile_title,
+            mobile_action,
+        }
+    }
+}
+
+/// A page inside the signed-in shell (async wrapper fetching live review/approval indicators).
+pub(super) async fn render_layout(state: &AppState, title: &str, s: &Session, body: &str) -> Response {
+    let meta = ShellMeta::load(state, title).await;
+    workspace_with(StatusCode::OK, title, s, &meta, body)
+}
+
+/// A page inside the signed-in shell with explicit HTTP status and live indicators.
+pub(super) async fn render_workspace(
+    state: &AppState,
+    status: StatusCode,
+    title: &str,
+    s: &Session,
+    body: &str,
+) -> Response {
+    let meta = ShellMeta::load(state, title).await;
+    workspace_with(status, title, s, &meta, body)
+}
+
+/// Renders the signed-in desktop rail + mobile bottom tab bar + native popover sheets.
+pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta: &ShellMeta, body: &str) -> Response {
+    let is_home = title == "Orbit";
+    let is_chat = title == "Chat";
+    let is_mac = title == "My Mac";
+    let is_brain = title.starts_with("Brain");
+    let is_review = title.starts_with("Review");
+    let is_search = title.starts_with("Search");
+    let is_memory_section = is_brain
+        || is_review
+        || is_search
+        || (!is_home
+            && !is_chat
+            && !is_mac
+            && !title.starts_with("Connected clients")
+            && !title.starts_with("Backups")
+            && !title.starts_with("Embeddings")
+            && title != "Security");
+    let is_clients = title.starts_with("Connected clients");
+    let is_security = title == "Security";
+    let is_embeddings = title.starts_with("Embeddings");
+    let is_backups = title.starts_with("Backups");
+    let is_more_active = is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
+
+    let review_badge = if meta.reviews > 0 {
+        format!("<span class=\"nav-badge urgent\">{}</span>", meta.reviews)
+    } else {
+        String::new()
+    };
+    let mac_dot = if meta.approvals > 0 {
+        "<span class=nav-dot title=\"Approval waiting\" aria-label=\"Approval waiting\"></span>"
+    } else {
+        ""
+    };
+    let mobile_mac_dot = if meta.approvals > 0 {
+        "<span class=tab-dot aria-hidden=true></span>"
+    } else {
+        ""
+    };
+    let mobile_more_badge = if meta.reviews > 0 {
+        format!("<span class=tab-count>{}</span>", meta.reviews.min(99))
+    } else {
+        String::new()
+    };
+
+    let nav_link = |href: &str, icon: &str, label: &str, active: bool, trailing: &str| {
         format!(
-            "<a href=\"{href}\"{}><span class=nav-mark aria-hidden=true>{icon}</span>{name}</a>",
+            "<a class=rail-link href=\"{href}\"{}>{icon}<span>{label}</span>{trailing}</a>",
             if active { " aria-current=page" } else { "" },
         )
-    })
-    .collect();
-    html(
+    };
+
+    let workspace_links = [
+        nav_link("/ui", icons::HOME, "Home", is_home, ""),
+        nav_link("/ui/chat", icons::CHAT, "Chat", is_chat, ""),
+        nav_link("/ui/brain", icons::BRAIN, "Brain", is_brain, ""),
+        nav_link("/ui/review", icons::REVIEW, "Review", is_review, &review_badge),
+        nav_link("/ui/mac", icons::MAC, "My Mac", is_mac, mac_dot),
+    ]
+    .concat();
+
+    let system_links = [
+        nav_link("/ui/clients", icons::CLIENTS, "Clients", is_clients, ""),
+        nav_link("/ui/settings/security", icons::SECURITY, "Security", is_security, ""),
+        nav_link(
+            "/ui/settings/embeddings",
+            icons::EMBEDDINGS,
+            "Embeddings",
+            is_embeddings,
+            "",
+        ),
+        nav_link("/ui/backups", icons::BACKUPS, "Backups", is_backups, ""),
+    ]
+    .concat();
+
+    let sheet_link = |href: &str, icon: &str, label: &str, active: bool, trailing: &str| {
+        format!(
+            "<a class=sheet-item href=\"{href}\"{}>{icon}<span>{label}</span>{trailing}</a>",
+            if active { " aria-current=page" } else { "" },
+        )
+    };
+
+    let more_items = [
+        "<div class=sheet-section>Memory</div>".to_string(),
+        sheet_link("/ui/review", icons::REVIEW, "Review queue", is_review, &review_badge),
+        sheet_link("/ui/search", icons::SEARCH, "Search memory", is_search, ""),
+        "<div class=sheet-divider></div><div class=sheet-section>System</div>".to_string(),
+        sheet_link("/ui/clients", icons::CLIENTS, "Connected clients", is_clients, ""),
+        sheet_link("/ui/settings/security", icons::SECURITY, "Security", is_security, ""),
+        sheet_link(
+            "/ui/settings/embeddings",
+            icons::EMBEDDINGS,
+            "Embeddings",
+            is_embeddings,
+            "",
+        ),
+        sheet_link("/ui/backups", icons::BACKUPS, "Backups", is_backups, ""),
+    ]
+    .concat();
+
+    let csrf = esc(&s.csrf);
+    let conn_label = if meta.https {
+        "Tailscale HTTPS"
+    } else {
+        "Local workspace"
+    };
+    let tab_cur = |active: bool| if active { " aria-current=page" } else { "" };
+
+    html_class(
         status,
         title,
+        meta.body_class,
         &format!(
-            "<div class=shell><aside class=sidebar>{}<nav aria-label=\"Workspace\">{nav}</nav><footer>\
-         <form method=post action=\"/ui/logout\"><input type=hidden name=csrf value=\"{}\"><button>Sign out</button></form>\
-         </footer></aside><div class=workspace><header class=topbar><span class=workspace-label>Personal workspace</span>\
-         <form method=get action=\"/ui/search\"><input type=search name=q placeholder=\"Search memory…\" aria-label=\"Search memory\">\
-         <button class=secondary>Search</button></form></header><main class=content id=main>{body}</main></div></div>",
-            page::BRAND,
-            esc(&s.csrf),
+            "<div class=shell>\
+             <aside class=rail>\
+               <div class=rail-head>{brand}</div>\
+               <form class=rail-search method=get action=\"/ui/search\">\
+                 {search_ico}<input type=search name=q placeholder=\"Search memory…\" aria-label=\"Search memory\">\
+               </form>\
+               <nav class=rail-nav aria-label=\"Workspace\">\
+                 <div class=nav-group><div class=nav-group-label>Workspace</div>{workspace_links}</div>\
+                 <div class=nav-group><div class=nav-group-label>System</div>{system_links}</div>\
+               </nav>\
+               <footer class=rail-footer>\
+                 <div class=rail-meta><span class=rail-meta-dot aria-hidden=true></span><span>{conn_label}</span></div>\
+                 <form method=post action=\"/ui/logout\"><input type=hidden name=csrf value=\"{csrf}\">\
+                 <button class=rail-signout>{logout_ico}<span>Sign out</span></button></form>\
+               </footer>\
+             </aside>\
+             <div class=workspace>\
+               <header class=mobile-top>\
+                 <div class=mobile-top-left>\
+                   <a class=brand href=\"/ui\" aria-label=\"Orbit Home\"><span class=brand-mark aria-hidden=true>{brand_svg}</span></a>\
+                   <span class=mobile-top-title>{mobile_title}</span>\
+                 </div>\
+                 <div class=mobile-top-actions>{mobile_action}</div>\
+               </header>\
+               <main class=content id=main>{body}</main>\
+             </div>\
+             <nav class=mobile-tabs aria-label=\"Primary navigation\">\
+               <a class=tab-item href=\"/ui\"{home_cur}>{home_ico}<span>Home</span></a>\
+               <a class=tab-item href=\"/ui/chat\"{chat_cur}>{chat_ico}<span>Chat</span></a>\
+               <a class=tab-item href=\"/ui/brain\"{brain_cur}>{brain_ico}<span>Brain</span></a>\
+               <a class=tab-item href=\"/ui/mac\"{mac_cur}>{mac_ico}{mobile_mac_dot}<span>Mac</span></a>\
+               <button type=button class=tab-item popovertarget=more-sheet{more_cur}>{more_ico}{mobile_more_badge}<span>More</span></button>\
+             </nav>\
+             <div id=more-sheet popover class=\"sheet sheet-bottom\">\
+               <div class=sheet-panel>\
+                 <div class=sheet-handle aria-hidden=true></div>\
+                 <div class=sheet-head><strong>Orbit</strong><button type=button class=sheet-close popovertarget=more-sheet popovertargetaction=hide aria-label=\"Close menu\">{close_ico}</button></div>\
+                 <nav class=sheet-list aria-label=\"More sections\">{more_items}</nav>\
+                 <div class=sheet-divider></div>\
+                 <form method=post action=\"/ui/logout\"><input type=hidden name=csrf value=\"{csrf}\">\
+                 <button class=sheet-signout>{logout_ico}<span>Sign out</span></button></form>\
+               </div>\
+             </div>\
+             <div id=mobile-search-sheet popover class=\"sheet sheet-bottom\">\
+               <div class=sheet-panel>\
+                 <div class=sheet-handle aria-hidden=true></div>\
+                 <div class=sheet-head><strong>Search memory</strong><button type=button class=sheet-close popovertarget=mobile-search-sheet popovertargetaction=hide aria-label=\"Close search\">{close_ico}</button></div>\
+                 <form class=form-stack method=get action=\"/ui/search\">\
+                   <input type=search name=q placeholder=\"Beliefs, decisions, projects, or exact commands…\" aria-label=\"Search memory\" autofocus>\
+                   <div class=actions><button class=btn-block>Search</button></div>\
+                 </form>\
+               </div>\
+             </div>\
+             </div>",
+            brand = page::BRAND,
+            brand_svg = icons::BRAND_SVG,
+            search_ico = icons::SEARCH,
+            logout_ico = icons::LOGOUT,
+            home_ico = icons::HOME,
+            chat_ico = icons::CHAT,
+            brain_ico = icons::BRAIN,
+            mac_ico = icons::MAC,
+            more_ico = icons::MORE,
+            close_ico = icons::CLOSE,
+            mobile_title = esc(&meta.mobile_title),
+            mobile_action = meta.mobile_action,
+            home_cur = tab_cur(is_home),
+            chat_cur = tab_cur(is_chat),
+            brain_cur = tab_cur(is_memory_section),
+            mac_cur = tab_cur(is_mac),
+            more_cur = tab_cur(is_more_active),
         ),
     )
 }
@@ -145,8 +348,10 @@ fn failure(status: StatusCode, message: &str) -> Response {
         status,
         "Orbit",
         &format!(
-            "<main class=standalone>{}<div class=panel><h1>Request could not be completed</h1>\
-         <p class=warn>{}</p><a href=\"/ui\">Back to Orbit</a></div></main>",
+            "<main class=standalone><div class=standalone-head>{}</div>\
+             <div class=panel><h1>Request could not be completed</h1>\
+             <div class=\"callout danger\"><span>{}</span></div>\
+             <div class=actions><a class=button href=\"/ui\">Back to Orbit</a></div></div></main>",
             page::BRAND,
             esc(message),
         ),
@@ -179,7 +384,7 @@ async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(
 }
 
 pub(crate) fn with_cookie(mut response: Response, value: &str, state: &AppState, age: i32) -> Response {
-    let secure = state.issuer.starts_with("https://");
+    let secure = state.has_https();
     if let Ok(v) = HeaderValue::from_str(&session::set_cookie(value, secure, age)) {
         response.headers_mut().insert(header::SET_COOKIE, v);
     }
@@ -203,46 +408,6 @@ async fn checked(state: &AppState, headers: &HeaderMap, body: &[u8]) -> Result<(
 
 // --- pages ------------------------------------------------------------------------------------
 
-fn tags(b: &BeliefItem) -> String {
-    let mut t = format!(
-        "<span class=tag>{}</span><span class=tag>{}</span>",
-        esc(&b.basis),
-        esc(&b.standing)
-    );
-    if b.lifecycle != "current" {
-        t.push_str(&format!("<span class=tag>{}</span>", esc(&b.lifecycle)));
-    }
-    if !b.servable() {
-        t.push_str("<span class=\"tag warn\">needs your confirmation</span>");
-    }
-    t
-}
-
-fn belief_row(b: &BeliefItem) -> String {
-    let scope: String = b
-        .scope
-        .iter()
-        .map(|(k, v)| format!(" <span class=muted>{}: {}</span>", esc(k), esc(v)))
-        .collect();
-    format!(
-        "<tr><td><a href=\"/ui/belief/{id}\">{text}</a>{scope}</td><td>{tags}</td><td class=muted>{from}</td></tr>",
-        id = esc(&b.id),
-        text = esc(&b.text),
-        tags = tags(b),
-        from = b.valid_from.date_naive(),
-    )
-}
-
-fn belief_table(items: &[BeliefItem]) -> String {
-    if items.is_empty() {
-        return "<p class=empty>Nothing recorded yet.</p>".into();
-    }
-    format!(
-        "<table><tr><th>Belief</th><th>Labels</th><th>Since</th></tr>{}</table>",
-        items.iter().map(belief_row).collect::<String>()
-    )
-}
-
 async fn home(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((_, s)) = signed_in(&state, &headers).await else {
         return to_login();
@@ -264,44 +429,104 @@ async fn home(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respons
         (Err(e), _) | (_, Err(e)) => return internal(e),
     };
     let (facts, guesses): (Vec<BeliefItem>, Vec<BeliefItem>) = about_me.into_iter().partition(BeliefItem::servable);
+    let total_about = facts.len() + guesses.len();
     let project_count = projects.len();
-    let projects: String = if projects.is_empty() {
-        "<p class=empty>No projects yet.</p>".into()
+    let approvals = state.mac.pending_count();
+
+    let mut attention = String::new();
+    if approvals > 0 {
+        attention.push_str(&format!(
+            "<a class=attention-item href=\"/ui/mac\"><span class=attention-item-left>{}<span>{} Codex approval{} waiting on My Mac</span></span><span class=attention-cta>Review now</span></a>",
+            icons::ALERT,
+            approvals,
+            if approvals == 1 { "" } else { "s" },
+        ));
+    }
+    if reviews > 0 {
+        attention.push_str(&format!(
+            "<a class=attention-item href=\"/ui/review\"><span class=attention-item-left>{}<span>{reviews} memory item{} waiting for your confirmation</span></span><span class=attention-cta>Review queue</span></a>",
+            icons::REVIEW,
+            if reviews == 1 { "" } else { "s" },
+        ));
+    }
+    let attention_block = if attention.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=attention-list>{attention}</div>")
+    };
+
+    let projects_html = if projects.is_empty() {
+        "<p class=empty>No projects yet. Bind a repository with <code>orbit project bind</code> or import sessions.</p>"
+            .to_string()
+    } else {
+        let cards: String = projects
+            .iter()
+            .map(|(id, name)| {
+                format!(
+                    "<a class=project-card href=\"/ui/about/{}\"><span class=project-card-main>{}<span>{}</span></span>{}</a>",
+                    id.simple(),
+                    icons::FOLDER,
+                    esc(name),
+                    icons::ARROW_RIGHT,
+                )
+            })
+            .collect();
+        format!("<div class=project-grid>{cards}</div>")
+    };
+
+    let guesses_section = if guesses.is_empty() {
+        String::new()
     } else {
         format!(
-            "<ul class=project-list>{}</ul>",
-            projects
-                .iter()
-                .map(|(id, name)| format!("<li><a href=\"/ui/about/{}\">{}</a></li>", id.simple(), esc(name)))
-                .collect::<String>()
+            "<section class=\"panel panel-warn\"><div class=panel-head><div><h2>Orbit's guesses about you</h2>\
+             <p class=panel-sub>Review inferences before Orbit shares them as fact.</p></div>\
+             <a class=\"button secondary btn-sm\" href=\"/ui/review\">Review all</a></div>{}</section>",
+            belief_list(&guesses, "No unconfirmed guesses.")
         )
     };
-    layout(
+
+    let meta = ShellMeta::with_reviews(&state, "Orbit", reviews);
+    workspace_with(
+        StatusCode::OK,
         "Orbit",
         &s,
+        &meta,
         &format!(
-            "<header class=page-head><p class=eyebrow>Overview</p><h1>Your memory</h1>\
-         <p class=lede>Revisit what you’ve learned, the decisions you’ve made, and the projects you’re working on.</p></header>\
-         <section class=\"panel hero\">{}<h2>Explore your brain</h2>\
-         <p>Follow the connections between the people, projects, and decisions Orbit remembers.</p>\
-         <div class=actions><a class=button href=\"/ui/brain\">Open Brain <span aria-hidden=true>→</span></a>\
-         <a class=hero-link href=\"/ui/clients\">Connect a client</a></div></section>\
-         <div class=summary><a class=panel href=\"/ui/brain\"><b>{}</b> memories about you</a>\
-         <div class=panel><b>{project_count}</b> projects</div><a class=panel href=\"/ui/review\"><b>{reviews}</b> waiting for your review</a></div>\
-         <div class=columns><div><section class=panel><h2>About you</h2>{}</section>{}</div>\
-         <section class=panel><h2>Projects</h2>{projects}</section></div>",
-            page::ORBIT_ART,
-            facts.len() + guesses.len(),
-            belief_table(&facts),
-            if guesses.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "<section class=panel><h2>Orbit's guesses about you</h2>\
-                     <p class=muted>Review inferences before they become part of what Orbit shares as fact.</p>{}</section>",
-                    belief_table(&guesses)
-                )
-            },
+            "<header class=page-head><div class=page-head-main><p class=eyebrow>Home</p><h1>Your memory</h1>\
+             <p class=lede>Revisit what you’ve learned, decisions you’ve made, and active projects.</p></div>\
+             <div class=actions><a class=button href=\"/ui/chat\">{}<span>Ask Orbit</span></a>\
+             <a class=\"button secondary\" href=\"/ui/brain\">{}<span>Open Brain</span></a></div></header>\
+             {attention_block}\
+             <section class=\"panel home-search-card\">\
+               <form class=home-search-form method=get action=\"/ui/search\">\
+                 <input type=search name=q placeholder=\"Search beliefs, decisions, projects, or exact commands…\" aria-label=\"Search memory\">\
+                 <button>Search</button>\
+               </form>\
+               <div class=home-quick-links>\
+                 <a class=quick-pill href=\"/ui/clients\">{}<span>Connect a client</span></a>\
+                 <a class=quick-pill href=\"/ui/mac\">{}<span>My Mac</span></a>\
+                 <a class=quick-pill href=\"/ui/search?mode=exact\">{}<span>Exact literal lookup</span></a>\
+               </div>\
+             </section>\
+             <div class=summary>\
+               <a class=kpi-card href=\"/ui/brain\"><b>{total_about}</b><span class=kpi-card-label>memories about you</span></a>\
+               <div class=kpi-card><b>{project_count}</b><span class=kpi-card-label>projects</span></div>\
+               <a class=kpi-card href=\"/ui/review\"><b>{reviews}</b> waiting for your review</a>\
+             </div>\
+             <div class=columns>\
+               <div>\
+                 <section class=panel><div class=panel-head><h2>About you</h2><span class=pill>{}</span></div>{}</section>\
+                 {guesses_section}\
+               </div>\
+               <section class=panel><div class=panel-head><h2>Projects</h2><span class=pill>{project_count}</span></div>{projects_html}</section>\
+             </div>",
+            icons::CHAT,
+            icons::BRAIN,
+            icons::CLIENTS,
+            icons::MAC,
+            icons::SEARCH,
+            facts.len(),
+            belief_list(&facts, "Nothing recorded yet."),
         ),
     )
 }
@@ -365,45 +590,153 @@ async fn brain_page(State(state): State<Arc<AppState>>, headers: HeaderMap, Quer
         .into_iter()
         .map(|p| format!("<li>{p}</li>"))
         .collect();
-    layout(
+    let meta = ShellMeta::with_reviews(&state, "Brain · Orbit", overview.open_reviews);
+    workspace_with(
+        StatusCode::OK,
         "Brain · Orbit",
         &s,
+        &meta,
         &format!(
-            "{style}<header class=page-head><h1>Your brain</h1><p class=lede>Explore connections between the things Orbit remembers.</p></header>\
+            "{subnav}<header class=page-head><div class=page-head-main><p class=eyebrow>Memory</p><h1>Your brain</h1>\
+             <p class=lede>Explore connections between people, projects, and decisions Orbit remembers.</p></div></header>\
              <div class=stats>{stats}</div>\
-             <div class=brain-wrap>{svg}{bar}</div>\
-             <div class=panel><h2>Memory overview</h2><ul class=points>{points}</ul></div>{cards}",
-            style = brain::STYLE,
+             <section class=brain-card>{toolbar}{hubs}<div class=brain-viewport>{svg}</div>{note}</section>\
+             <section class=panel><h2>Memory overview</h2><ul class=points>{points}</ul></section>{cards}",
+            subnav = memory_subnav("brain", overview.open_reviews),
             stats = brain::stats(&overview),
+            toolbar = brain::toolbar(basis, focus_name.as_ref().map(|(id, n)| (id.as_str(), n.as_str())),),
+            hubs = brain::focus_pills(&overview, focus_name.as_ref().map(|(id, _)| id.as_str()), basis,),
             svg = brain::svg(&graph, focus_name.as_ref().map(|(id, _)| id.as_str())),
-            bar = brain::bar(
-                basis,
-                focus_name.as_ref().map(|(id, n)| (id.as_str(), n.as_str())),
-                graph.edges.len(),
-                graph.omitted
-            ),
+            note = brain::note(graph.edges.len(), graph.omitted),
             cards = brain::cards(&overview),
         ),
     )
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Default)]
 struct SearchQuery {
     #[serde(default)]
     q: String,
+    #[serde(default)]
+    mode: String,
 }
 
 async fn search(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Query(SearchQuery { q }): Query<SearchQuery>,
+    Query(SearchQuery { q, mode }): Query<SearchQuery>,
 ) -> Response {
     let Some((_, s)) = signed_in(&state, &headers).await else {
         return to_login();
     };
-    if q.trim().is_empty() {
-        return Redirect::to("/ui").into_response();
+    let reviews = state.memory.reviews_waiting().await.unwrap_or(0);
+    let exact_mode = mode == "exact";
+    let trimmed = q.trim();
+    let search_bar = format!(
+        "<section class=\"panel search-bar-card\">\
+         <form class=search-bar-form method=get action=\"/ui/search\">\
+           <input type=hidden name=mode value=\"{}\">\
+           <input type=search name=q value=\"{}\" placeholder=\"{}\" aria-label=\"Search memory\" autofocus>\
+           <button>Search</button>\
+         </form>\
+         <div class=home-quick-links>\
+           <a class=\"chip{}\" href=\"/ui/search?q={}\">Recall (beliefs &amp; context)</a>\
+           <a class=\"chip{}\" href=\"/ui/search?mode=exact&amp;q={}\">Exact literal (commands, paths, URLs)</a>\
+         </div>\
+         </section>",
+        if exact_mode { "exact" } else { "recall" },
+        esc(trimmed),
+        if exact_mode {
+            "Command, file path, URL, version, or description…"
+        } else {
+            "Ask a question or search beliefs and past conversations…"
+        },
+        if !exact_mode { " on" } else { "" },
+        query(trimmed),
+        if exact_mode { " on" } else { "" },
+        query(trimmed),
+    );
+
+    if trimmed.is_empty() {
+        let meta = ShellMeta::with_reviews(&state, "Search · Orbit", reviews);
+        return workspace_with(
+            StatusCode::OK,
+            "Search · Orbit",
+            &s,
+            &meta,
+            &format!(
+                "{}<header class=page-head><div class=page-head-main><p class=eyebrow>Memory</p><h1>Search memory</h1>\
+                 <p class=lede>Query stored beliefs, raw conversation history, or byte-exact commands and paths.</p></div></header>\
+                 {search_bar}\
+                 <section class=panel><p class=empty>Enter a question, project name, or exact literal to search your brain.</p></section>",
+                memory_subnav("search", reviews),
+            ),
+        );
     }
+
+    if exact_mode {
+        let result = match state
+            .recall
+            .exact(&ExactRequest {
+                what: trimmed.to_string(),
+                kind: None,
+                role: None,
+                limit: 10,
+            })
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => return internal(e),
+        };
+        let status = serde_json::to_value(result.status)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let matches_html = if result.matches.is_empty() {
+            "<p class=empty>No exact literals matched that query.</p>".to_string()
+        } else {
+            let cards: String = result
+                .matches
+                .iter()
+                .map(|m| {
+                    format!(
+                        "<li class=claim-card>\
+                         <div class=belief-meta><span class=\"tag b-observed\">{}</span><span class=tag>{}</span>\
+                         <span class=muted>{} · {}</span></div>\
+                         <pre><code>{}</code></pre>\
+                         <div class=quote>…{}<mark>{}</mark>{}…</div>\
+                         </li>",
+                        esc(&m.kind),
+                        esc(&m.role),
+                        m.at.date_naive(),
+                        esc(m.via.as_deref().unwrap_or("unknown client")),
+                        esc(&m.exact),
+                        esc(&m.context_before),
+                        esc(&m.exact),
+                        esc(&m.context_after),
+                    )
+                })
+                .collect();
+            format!("<ul class=claim-list>{cards}</ul>")
+        };
+        let meta = ShellMeta::with_reviews(&state, "Search · Orbit", reviews);
+        return workspace_with(
+            StatusCode::OK,
+            "Search · Orbit",
+            &s,
+            &meta,
+            &format!(
+                "{}<header class=page-head><div class=page-head-main><p class=eyebrow>Exact literal lookup</p><h1>{}</h1></div>\
+                 <span class=tag>{}</span></header>{search_bar}\
+                 <section class=panel><div class=panel-head><h2>Byte-exact matches</h2><span class=pill>{}</span></div>{matches_html}</section>",
+                memory_subnav("search", reviews),
+                esc(trimmed),
+                esc(&status),
+                result.matches.len(),
+            ),
+        );
+    }
+
     let result = match state
         .recall
         .search(&SearchRequest {
@@ -421,13 +754,19 @@ async fn search(
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))
         .unwrap_or_default();
+    let status_cls = match status.as_str() {
+        "grounded" => "tag ok",
+        "partial" => "tag warn",
+        "conflicting" => "tag danger",
+        _ => "tag",
+    };
     let gaps: String = result.gaps.iter().map(|g| format!("<li>{}</li>", esc(g))).collect();
     let hits: String = result
         .hits
         .iter()
         .map(|h| {
             format!(
-                "<div class=quote><span class=muted>{} · {} · {}</span>\n{}</div>",
+                "<div class=quote><span class=quote-meta>{} · {} · {}</span>{}</div>",
                 esc(&h.author),
                 h.at.date_naive(),
                 esc(h.conversation.as_deref().unwrap_or("conversation")),
@@ -435,26 +774,35 @@ async fn search(
             )
         })
         .collect();
-    layout(
+    let meta = ShellMeta::with_reviews(&state, "Search · Orbit", reviews);
+    workspace_with(
+        StatusCode::OK,
         "Search · Orbit",
         &s,
+        &meta,
         &format!(
-            "<header class=page-head><p class=eyebrow>Search memory</p><h1>{}</h1><span class=tag>{}</span></header><section class=panel><h2>Beliefs</h2>{}{}{}</section><section class=panel><h2>Conversation</h2>{}</section>",
+            "{}<header class=page-head><div class=page-head-main><p class=eyebrow>Search memory</p><h1>{}</h1></div>\
+             <span class=\"{status_cls}\">{}</span></header>{search_bar}\
+             <section class=panel><div class=panel-head><h2>Beliefs</h2><span class=pill>{}</span></div>{}{}{}</section>\
+             <section class=panel><div class=panel-head><h2>Conversation excerpts</h2><span class=pill>{}</span></div>{}</section>",
+            memory_subnav("search", reviews),
             esc(&q),
             esc(&status),
-            belief_table(&result.beliefs),
+            result.beliefs.len(),
+            belief_list(&result.beliefs, "No beliefs matched directly."),
             if result.path.is_empty() {
                 String::new()
             } else {
-                format!("<h2>On the way there</h2>{}", belief_table(&result.path))
+                format!("<hr><h3>On the way there</h3>{}", belief_list(&result.path, ""))
             },
             if gaps.is_empty() {
                 String::new()
             } else {
-                format!("<ul class=muted>{gaps}</ul>")
+                format!("<div class=callout><ul>{gaps}</ul></div>")
             },
+            result.hits.len(),
             if hits.is_empty() {
-                "<p class=empty>No turns matched.</p>".into()
+                "<p class=empty>No conversation turns matched.</p>".into()
             } else {
                 hits
             }
@@ -484,30 +832,120 @@ async fn about(
         Ok(b) => b,
         Err(e) => return internal(e),
     };
+    let projects = match state.memory.projects().await {
+        Ok(p) => p,
+        Err(e) => return internal(e),
+    };
+    let project_match = projects.iter().find(|(p, _)| *p == entity).map(|(_, n)| n.clone());
     let name = match beliefs.first() {
         Some(b) => b.subject.clone(),
-        None => match state.memory.projects().await {
-            Ok(p) => p
-                .into_iter()
-                .find(|(p, _)| *p == entity)
-                .map(|(_, n)| n)
-                .unwrap_or_else(|| "Unknown".into()),
-            Err(e) => return internal(e),
-        },
+        None => project_match.clone().unwrap_or_else(|| "Unknown".into()),
     };
+
+    let mut project_blocks = String::new();
+    if let Some(proj_name) = &project_match {
+        if let Ok(brief) = state.memory.brief(entity, proj_name).await
+            && !brief.sections.is_empty()
+        {
+            let sections: String = brief
+                .sections
+                .iter()
+                .map(|sec| {
+                    let lines: String = sec
+                        .lines
+                        .iter()
+                        .map(|line| {
+                            let cites: String = line
+                                .cites
+                                .iter()
+                                .take(2)
+                                .map(|cid| format!(" <a class=tag href=\"/ui/belief/{}\">source</a>", esc(cid)))
+                                .collect();
+                            format!("<li>{}{cites}</li>", esc(&line.text))
+                        })
+                        .collect();
+                    format!(
+                        "<div class=brief-box><h3>{}</h3><ul>{lines}</ul></div>",
+                        esc(&sec.title)
+                    )
+                })
+                .collect();
+            project_blocks.push_str(&format!(
+                "<section class=panel><div class=panel-head><div><h2>Living brief</h2>\
+                 <p class=panel-sub>Assembled deterministically from current project beliefs.</p></div>\
+                 <span class=\"pill mono\">v{}</span></div><div class=brief-grid>{sections}</div></section>",
+                esc(&brief.version[..brief.version.len().min(8)])
+            ));
+        }
+        if let Ok(checkpoints) = state.memory.checkpoints(entity, 2).await
+            && !checkpoints.is_empty()
+        {
+            let items: String = checkpoints
+                .iter()
+                .map(|cp| {
+                    let next: String = if cp.next_steps.is_empty() {
+                        String::new()
+                    } else {
+                        let lis: String = cp.next_steps.iter().map(|st| format!("<li>{}</li>", esc(st))).collect();
+                        format!("<p class=muted style=\"margin:.5rem 0 .2rem\">Next steps</p><ul>{lis}</ul>")
+                    };
+                    format!(
+                        "<li class=claim-card><div class=belief-meta><span class=tag>{}</span>\
+                         <span class=belief-date>{}</span></div><p style=\"margin:.4rem 0 0\">{}</p>{next}</li>",
+                        esc(&cp.client),
+                        cp.at.format("%d %b %Y · %H:%M UTC"),
+                        esc(&cp.summary),
+                    )
+                })
+                .collect();
+            project_blocks.push_str(&format!(
+                "<section class=panel><h2>Latest checkpoints</h2><ul class=claim-list>{items}</ul></section>"
+            ));
+        }
+    }
+
     let notice = notice
         .done
-        .map(|d| format!("<p class=ok>{}</p>", esc(&d)))
+        .map(|d| {
+            format!(
+                "<div class=\"callout ok\">{}<span>{}</span></div>",
+                icons::CHECK,
+                esc(&d)
+            )
+        })
         .unwrap_or_default();
-    layout(
-        &format!("{name} · Orbit"),
+
+    let chat_href = match &project_match {
+        Some(proj) => format!("/ui/chat?project={}", query(proj)),
+        None => "/ui/chat".to_string(),
+    };
+
+    let title = format!("{name} · Orbit");
+    render_layout(
+        &state,
+        &title,
         &s,
         &format!(
-            "<header class=page-head><h1>{}</h1></header>{notice}<section class=panel>{}</section>",
+            "<header class=page-head><div class=page-head-main>\
+               <nav class=breadcrumb aria-label=Breadcrumb><a href=\"/ui\">Home</a> / <a href=\"/ui/brain\">Brain</a> / <span>{}</span></nav>\
+               <h1>{}</h1>\
+             </div>\
+             <div class=actions>\
+               <a class=\"button secondary btn-sm\" href=\"/ui/brain?focus={}\">{}<span>View in Brain</span></a>\
+               <a class=\"button btn-sm\" href=\"{chat_href}\">{}<span>Chat</span></a>\
+             </div></header>\
+             {notice}{project_blocks}\
+             <section class=panel><div class=panel-head><h2>Current beliefs</h2><span class=pill>{}</span></div>{}</section>",
             esc(&name),
-            belief_table(&beliefs)
+            esc(&name),
+            entity.simple(),
+            icons::BRAIN,
+            icons::CHAT,
+            beliefs.len(),
+            belief_list(&beliefs, "Nothing recorded yet."),
         ),
     )
+    .await
 }
 
 async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
@@ -526,7 +964,7 @@ async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id)
     };
     let b = &detail.belief;
     let scope = if b.scope.is_empty() {
-        "everywhere".to_string()
+        "Everywhere".to_string()
     } else {
         b.scope
             .iter()
@@ -535,14 +973,17 @@ async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id)
             .join(", ")
     };
     let facts = format!(
-        "<table><tr><th>About</th><td><a href=\"/ui/about/{subject}\">{name}</a></td></tr>\
-         <tr><th>Value</th><td><code>{value}</code></td></tr><tr><th>Labels</th><td>{tags}</td></tr>\
-         <tr><th>Applies</th><td>{scope}</td></tr><tr><th>Valid</th><td>{from} – {to}</td></tr>\
-         <tr><th>Channel</th><td>{integrity}, confidence {conf:.2}</td></tr><tr><th>Kind</th><td>{kind}</td></tr></table>",
+        "<dl class=def-grid>\
+           <div class=def-item><dt>About</dt><dd><a href=\"/ui/about/{subject}\">{name}</a></dd></div>\
+           <div class=def-item><dt>Value</dt><dd><code>{value}</code></dd></div>\
+           <div class=def-item><dt>Applies</dt><dd>{scope}</dd></div>\
+           <div class=def-item><dt>Valid window</dt><dd class=num>{from} – {to}</dd></div>\
+           <div class=def-item><dt>Channel</dt><dd>{integrity}, confidence <span class=num>{conf:.2}</span></dd></div>\
+           <div class=def-item><dt>Kind</dt><dd>{kind}</dd></div>\
+         </dl>",
         subject = b.subject_id.simple(),
         name = esc(&b.subject),
         value = esc(&b.value),
-        tags = tags(b),
         from = b.valid_from.date_naive(),
         to = b.valid_to.map_or("now".to_string(), |t| t.date_naive().to_string()),
         integrity = esc(&b.integrity),
@@ -554,7 +995,7 @@ async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id)
         .iter()
         .map(|r| {
             format!(
-                "<li><span class=tag>{}</span> {}</li>",
+                "<li><span class=\"tag warn\">{}</span> {}</li>",
                 esc(&r.reason.replace('_', " ")),
                 esc(&r.claim_text)
             )
@@ -569,7 +1010,7 @@ async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id)
                 .iter()
                 .map(|q| {
                     format!(
-                        "<div class=quote><span class=muted>{} · {} · {} · {}</span>\n…{}<mark>{}</mark>{}…</div>",
+                        "<div class=quote><span class=quote-meta>{} · {} · {} · {}</span>…{}<mark>{}</mark>{}…</div>",
                         esc(&q.author),
                         q.at.date_naive(),
                         esc(q.via.as_deref().unwrap_or("unknown client")),
@@ -589,8 +1030,9 @@ async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id)
                 String::new()
             };
             format!(
-                "<li><p>{}{derived}<br><span class=tag>{}</span><span class=tag>{}</span><span class=tag>{}</span>\
-                 <span class=tag>{}</span><span class=tag>{}</span>{}<span class=muted>{}</span></p>{quotes}</li>",
+                "<li class=claim-card><div class=claim-text>{}{derived}</div>\
+                 <div class=belief-meta><span class=tag>{}</span><span class=tag>{}</span><span class=tag>{}</span>\
+                 <span class=tag>{}</span><span class=tag>{}</span>{}<span class=belief-date>{}</span></div>{quotes}</li>",
                 esc(&c.text),
                 esc(&c.role),
                 esc(&c.speaker),
@@ -598,7 +1040,7 @@ async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id)
                 esc(&c.integrity),
                 esc(&c.explicitness),
                 if c.retracted {
-                    "<span class=\"tag warn\">retracted</span>"
+                    "<span class=\"tag danger\">retracted</span>"
                 } else {
                     ""
                 },
@@ -609,38 +1051,79 @@ async fn belief(State(state): State<Arc<AppState>>, headers: HeaderMap, Path(id)
     let history: Vec<BeliefItem> = detail.history.iter().filter(|h| h.id != b.id).cloned().collect();
     let csrf = esc(&s.csrf);
     let forms = format!(
-        "<h2>Your word</h2><p class=muted>What you write here is stored as your own words, and outranks what any AI \
-         relayed.</p>\
-         <fieldset><legend>Confirm</legend><form method=post><input type=hidden name=csrf value=\"{csrf}\">\
-         <input type=hidden name=action value=confirm><label>In your words<br>\
-         <input type=text name=words value=\"Yes, that is right.\"></label><p><button>Confirm</button></p></form></fieldset>\
-         <fieldset><legend>Correct</legend><form method=post><input type=hidden name=csrf value=\"{csrf}\">\
-         <input type=hidden name=action value=correct><label>The right value<br><input type=text name=replacement required>\
-         </label><label>In your words (optional; it must contain the value)<br><input type=text name=words></label>\
-         <p><button>Correct</button></p></form></fieldset>\
-         <fieldset><legend>Retract</legend><form method=post><input type=hidden name=csrf value=\"{csrf}\">\
-         <input type=hidden name=action value=retract><label>Why, in your words<br>\
-         <input type=text name=words value=\"That is not right.\" required></label><p><button>Retract</button></p></form>\
-         </fieldset>"
+        "<div class=panel-head><div><h2>Your word</h2>\
+         <p class=panel-sub>Saved as your own words (<code>user_direct</code>), outranking anything relayed by an AI.</p></div></div>\
+         <div class=seg-panel>\
+           <div class=seg-bar role=tablist aria-label=\"Choose action\">\
+             <label><input type=radio name=belief_tab value=tab-confirm checked>Confirm</label>\
+             <label><input type=radio name=belief_tab value=tab-correct>Correct</label>\
+             <label class=seg-danger><input type=radio name=belief_tab value=tab-retract>Retract</label>\
+           </div>\
+           <div class=\"seg-pane seg-pane-confirm\">\
+             <form class=form-stack method=post><input type=hidden name=csrf value=\"{csrf}\">\
+               <input type=hidden name=action value=confirm>\
+               <div class=field><label for=confirm-words>In your words</label>\
+               <input id=confirm-words type=text name=words value=\"Yes, that is right.\"></div>\
+               <div class=actions><button>{check_ico}<span>Confirm belief</span></button></div>\
+             </form>\
+           </div>\
+           <div class=\"seg-pane seg-pane-correct\">\
+             <form class=form-stack method=post><input type=hidden name=csrf value=\"{csrf}\">\
+               <input type=hidden name=action value=correct>\
+               <div class=field><label for=correct-val>The right value</label>\
+               <input id=correct-val type=text name=replacement required placeholder=\"Enter corrected value\"></div>\
+               <div class=field><label for=correct-words>In your words (optional; must contain the value)</label>\
+               <input id=correct-words type=text name=words placeholder=\"Leave blank to generate a clear statement\"></div>\
+               <div class=actions><button>Save correction</button></div>\
+             </form>\
+           </div>\
+           <div class=\"seg-pane seg-pane-retract\">\
+             <form class=form-stack method=post><input type=hidden name=csrf value=\"{csrf}\">\
+               <input type=hidden name=action value=retract>\
+               <div class=field><label for=retract-words>Why, in your words</label>\
+               <input id=retract-words type=text name=words value=\"That is not right.\" required></div>\
+               <div class=actions><button class=btn-danger>Retract belief</button></div>\
+             </form>\
+           </div>\
+         </div>",
+        check_ico = icons::CHECK,
     );
-    layout(
-        &format!("{} · Orbit", b.text),
+    let title = format!("{} · Orbit", b.text);
+    render_layout(
+        &state,
+        &title,
         &s,
         &format!(
-            "<header class=page-head><p class=eyebrow>Belief details</p><h1>{}</h1></header><section class=panel>{facts}{}<h2>Why Orbit believes it</h2><ol>{claims}</ol></section><section class=panel><h2>History</h2>{}</section><section class=panel>{forms}</section>",
+            "<header class=page-head><div class=page-head-main>\
+               <nav class=breadcrumb aria-label=Breadcrumb><a href=\"/ui\">Home</a> / <a href=\"/ui/about/{subject}\">{subj_name}</a> / <span>Belief</span></nav>\
+               <h1>{}</h1>\
+               <div class=belief-meta style=\"margin-top:.55rem\">{tags}</div>\
+             </div></header>\
+             {review_banner}\
+             <section class=panel>{facts}</section>\
+             <section class=panel>{forms}</section>\
+             <section class=panel><div class=panel-head><h2>Why Orbit believes it</h2><span class=pill>{} claim{}</span></div>\
+               <ol class=claim-list>{claims}</ol></section>\
+             <section class=panel><h2>History</h2>{}</section>",
             esc(&b.text),
-            if reviews.is_empty() {
+            detail.claims.len(),
+            if detail.claims.len() == 1 { "" } else { "s" },
+            if history.is_empty() {
+                "<p class=empty>No older versions of this belief.</p>".into()
+            } else {
+                belief_list(&history, "No older versions.")
+            },
+            subject = b.subject_id.simple(),
+            subj_name = esc(&b.subject),
+            tags = belief_tags(b),
+            review_banner = if reviews.is_empty() {
                 String::new()
             } else {
-                format!("<h2>Waiting for you</h2><ul>{reviews}</ul>")
-            },
-            if history.is_empty() {
-                "<p class=muted>No other versions.</p>".into()
-            } else {
-                belief_table(&history)
+                format!("<div class=\"callout warn\">{}<div><strong>Waiting for your review</strong><ul style=\"margin:.35rem 0 0;padding-left:1.1rem\">{reviews}</ul></div></div>", icons::ALERT)
             },
         ),
     )
+    .await
 }
 
 async fn act(
@@ -685,6 +1168,7 @@ async fn act(
         }
         _ => return failure(StatusCode::BAD_REQUEST, "Unknown action."),
     };
+    let return_review = f.get("return").is_some_and(|v| v == "review");
     let result = state
         .memory
         .correct_as_owner(&CorrectRequest {
@@ -696,12 +1180,18 @@ async fn act(
         })
         .await;
     match result {
-        Ok(r) if r.status == "applied" => Redirect::to(&format!(
-            "/ui/about/{}?done={}",
-            detail.belief.subject_id.simple(),
-            query(&format!("Done: {}", r.note))
-        ))
-        .into_response(),
+        Ok(r) if r.status == "applied" => {
+            let target = if return_review {
+                format!("/ui/review?done={}", query(&format!("Done: {}", r.note)))
+            } else {
+                format!(
+                    "/ui/about/{}?done={}",
+                    detail.belief.subject_id.simple(),
+                    query(&format!("Done: {}", r.note))
+                )
+            };
+            Redirect::to(&target).into_response()
+        }
         Ok(r) => failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             &format!("Nothing changed: {}", r.claim.reason.unwrap_or(r.note)),
@@ -719,25 +1209,49 @@ async fn review(State(state): State<Arc<AppState>>, headers: HeaderMap, Query(no
         Ok(i) => i,
         Err(e) => return internal(e),
     };
+    let count = items.len() as i64;
     let csrf = esc(&s.csrf);
-    let rows: String = items
+    let cards: String = items
         .iter()
         .map(|r| {
-            let what = match r.reason.as_str() {
-                "inference" => "Orbit inferred this from your repeated choices. Is it right?",
-                "dispute" => "Two sources disagree and neither outranks the other.",
-                "weak_correction" => "An AI client relayed a correction to something you said yourself.",
-                _ => "",
+            let (badge_cls, what) = match r.reason.as_str() {
+                "inference" => (
+                    "tag warn",
+                    "Orbit inferred this from your repeated choices. Is it right?",
+                ),
+                "dispute" => ("tag danger", "Two sources disagree and neither outranks the other."),
+                "weak_correction" => (
+                    "tag warn",
+                    "An AI client relayed a correction to something you said yourself.",
+                ),
+                _ => ("tag", ""),
             };
-            let open = r
-                .belief_id
-                .as_ref()
-                .map(|b| format!("<a href=\"/ui/belief/{}\">Open</a>", esc(b)))
-                .unwrap_or_else(|| "<span class=muted>no longer believed</span>".into());
+            let (quick_confirm, open_link) = match &r.belief_id {
+                Some(b) => (
+                    format!(
+                        "<form method=post action=\"/ui/belief/{}\"><input type=hidden name=csrf value=\"{csrf}\">\
+                         <input type=hidden name=action value=confirm><input type=hidden name=return value=review>\
+                         <button class=btn-sm>{}<span>Confirm</span></button></form>",
+                        esc(b),
+                        icons::CHECK,
+                    ),
+                    format!(
+                        "<a class=\"button secondary btn-sm\" href=\"/ui/belief/{}\">Inspect &amp; edit</a>",
+                        esc(b)
+                    ),
+                ),
+                None => (String::new(), "<span class=muted>no longer believed</span>".to_string()),
+            };
             format!(
-                "<tr><td><span class=tag>{}</span><br><span class=muted>{}</span></td><td>{}<br><span class=muted>{what}</span></td>\
-                 <td>{open}<form method=post action=\"/ui/review/{}\" style=\"margin:.3rem 0 0\">\
-                 <input type=hidden name=csrf value=\"{csrf}\"><button>Dismiss</button></form></td></tr>",
+                "<article class=triage-card>\
+                   <div class=triage-top><span class=\"{badge_cls}\">{}</span><span class=\"muted num\">{}</span></div>\
+                   <div class=triage-claim>{}</div>\
+                   <p class=triage-explain>{what}</p>\
+                   <div class=triage-actions>{quick_confirm}{open_link}\
+                     <form method=post action=\"/ui/review/{}\"><input type=hidden name=csrf value=\"{csrf}\">\
+                     <button class=\"btn-ghost btn-sm\">Dismiss</button></form>\
+                   </div>\
+                 </article>",
                 esc(&r.reason.replace('_', " ")),
                 r.created_at.date_naive(),
                 esc(&r.claim_text),
@@ -747,18 +1261,30 @@ async fn review(State(state): State<Arc<AppState>>, headers: HeaderMap, Query(no
         .collect();
     let notice = notice
         .done
-        .map(|d| format!("<p class=ok>{}</p>", esc(&d)))
+        .map(|d| {
+            format!(
+                "<div class=\"callout ok\">{}<span>{}</span></div>",
+                icons::CHECK,
+                esc(&d)
+            )
+        })
         .unwrap_or_default();
-    layout(
+    let meta = ShellMeta::with_reviews(&state, "Review · Orbit", count);
+    workspace_with(
+        StatusCode::OK,
         "Review · Orbit",
         &s,
+        &meta,
         &format!(
-            "<header class=page-head><h1>Waiting for your review</h1><p class=lede>Check inferences, disagreements, and corrections.</p></header>\
-             {notice}<section class=panel>{}</section>",
-            if rows.is_empty() {
-                "<p class=empty>Nothing waiting.</p>".to_string()
+            "{}<header class=page-head><div class=page-head-main><p class=eyebrow>Memory</p><h1>Waiting for your review</h1>\
+             <p class=lede>Confirm inferences, resolve disagreements, or dismiss items you don’t want stored.</p></div></header>\
+             {notice}{}",
+            memory_subnav("review", count),
+            if cards.is_empty() {
+                "<section class=panel><p class=empty>Nothing waiting. Your memory is up to date.</p></section>"
+                    .to_string()
             } else {
-                format!("<table><tr><th>Why</th><th>What</th><th></th></tr>{rows}</table>")
+                format!("<div class=triage-list>{cards}</div>")
             }
         ),
     )

@@ -41,10 +41,19 @@ pub fn page(
         .filter_map(|p| {
             let scopes = p.scopes().intersect(&v.scopes);
             let reads = Profile::ReadOnly.scopes().intersect(&v.scopes);
-            if scopes.is_empty() || (p == Profile::CodingAgent && scopes == reads) { return None; }
-            let label = if p == Profile::ReadOnly { "Read-only" } else if reads.is_empty() { "Write" } else { "Read and write" };
+            if scopes.is_empty() || (p == Profile::CodingAgent && scopes == reads) {
+                return None;
+            }
+            let label = if p == Profile::ReadOnly {
+                "Read-only"
+            } else if reads.is_empty() {
+                "Write"
+            } else {
+                "Read and write"
+            };
             Some(format!(
-                "<label><input type=radio name=profile required value=\"{}\"{}> {label} <span class=muted>({})</span></label><br>",
+                "<label class=radio-card><input type=radio name=profile required value=\"{}\"{}> \
+                 <span><strong>{label}</strong><br><span class=muted style=\"font-size:.82rem\">{}</span></span></label>",
                 p.as_str(),
                 if p == Profile::ReadOnly { " checked" } else { "" },
                 esc(&scopes.to_string()),
@@ -52,17 +61,18 @@ pub fn page(
         })
         .collect();
     let project_boxes: String = if projects.is_empty() {
-        "<p class=muted>No projects yet.</p>".into()
+        "<p class=muted style=\"margin-bottom:.5rem\">No projects yet.</p>".into()
     } else {
-        projects
+        let items: String = projects
             .iter()
             .map(|(id, name)| {
                 format!(
-                    "<label><input type=checkbox name=project value=\"{id}\"> {}</label><br>",
+                    "<label><input type=checkbox name=project value=\"{id}\"> {}</label>",
                     esc(name)
                 )
             })
-            .collect()
+            .collect();
+        format!("<div class=form-stack style=\"gap:.45rem;margin-bottom:.75rem\">{items}</div>")
     };
     let ceilings: String = [
         Sensitivity::Public,
@@ -81,38 +91,44 @@ pub fn page(
     .collect();
     let localhost = Client::redirect_host(&r.redirect_uri);
     let local_warning = if matches!(localhost.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
-        "<p class=warn>This client receives the result on this computer (a local app). Approve only if you just \
-         started connecting it.</p>"
+        "<div class=\"callout warn\">This client receives the result on this computer (a local app). Approve only if you just started connecting it.</div>"
     } else {
         ""
     };
     let warning = if r.client_id.starts_with("dcr-") {
-        "<p class=warn>This app supplied its own name. Check the callback and approve only a connection you started.</p>"
+        "<div class=\"callout warn\">This app supplied its own name. Verify the callback host and approve only a connection you started.</div>"
     } else {
         ""
     };
     let controls = match csrf {
         None => {
             let recovery = if local {
-                "<details><summary>Use owner key</summary><label>Owner key <input type=password name=owner_key autocomplete=off required></label><button name=decision value=login>Sign in to review permissions</button></details>"
+                "<details style=\"margin-top:1rem;padding-top:.85rem;border-top:1px solid var(--border-subtle)\"><summary>Use owner key</summary>\
+                 <div class=form-stack style=\"margin-top:.75rem\"><div class=field><label for=consent-key>Owner key</label>\
+                 <input id=consent-key type=password name=owner_key autocomplete=off required></div>\
+                 <button class=secondary name=decision value=login>Sign in to review permissions</button></div></details>"
             } else {
                 ""
             };
             format!(
-                "<p><a href='/ui/login?verify=1' target=_blank rel=noopener>Sign in to Orbit</a> in a new tab, then return here.</p><button form=resume>Continue to permissions</button>{recovery}"
+                "<p><a href='/ui/login?verify=1' target=_blank rel=noopener><strong>Sign in to Orbit</strong></a> in a new tab, then return here to review permissions.</p>\
+                 <div class=actions><button form=resume class=btn-lg>Continue to permissions</button></div>{recovery}"
             )
         }
         Some(token) => format!(
-            "<fieldset><legend>What it may do</legend>{profiles}</fieldset>\
-         <fieldset><legend>What it may see</legend>{project_boxes}\
-         <label><input type=checkbox name=all_projects> All projects, including future ones</label><br>\
-         <label><input type=checkbox name=include_general checked> Memory that belongs to no project \
-         (preferences, people, general notes)</label><br>\
-         <label>Up to sensitivity <select name=ceiling>{ceilings}</select></label><br>\
-         <label>For <input type=number name=days value=90 min=1 max=365> days</label></fieldset>\
-         <input type=hidden name=csrf value=\"{}\">\
-         <div class=actions><button name=decision value=approve>Allow access</button>\
-         <button name=decision value=deny formnovalidate>Deny</button></div>",
+            "<fieldset><legend>What it may do</legend><div class=radio-cards>{profiles}</div></fieldset>\
+             <fieldset><legend>What it may see</legend>{project_boxes}\
+             <div class=form-stack style=\"gap:.55rem\">\
+               <label><input type=checkbox name=all_projects> All projects, including future ones</label>\
+               <label><input type=checkbox name=include_general checked> Memory that belongs to no project (preferences, people, general notes)</label>\
+             </div>\
+             <div class=consent-row>\
+               <div class=field><label for=consent-ceiling>Up to sensitivity</label><select id=consent-ceiling name=ceiling>{ceilings}</select></div>\
+               <div class=field><label for=consent-days>Valid for (days)</label><input id=consent-days type=number name=days value=90 min=1 max=365></div>\
+             </div></fieldset>\
+             <input type=hidden name=csrf value=\"{}\">\
+             <div class=actions><button class=btn-lg name=decision value=approve>Allow access</button>\
+             <button class=\"secondary btn-lg\" name=decision value=deny formnovalidate>Deny</button></div>",
             esc(token)
         ),
     };
@@ -122,17 +138,25 @@ pub fn page(
         String::new()
     };
     let body = format!(
-        "<main class=standalone>{BRAND}<header class=page-head><p class=eyebrow>Client authorization</p>\
-         <h1>Connect {name} to Orbit?</h1><p class=lede>Choose which tools and memories this client can access.</p></header>\
-         <section class=panel>{error}\
-         <p><b>{name}</b> <span class=muted>({id})</span><br>Callback <code>{host}</code></p>{local_warning}{warning}\
-         <form method=post action=\"/ui/oauth/authorize\">{hidden}\
-         {controls}</form>{resume}</section></main>",
+        "<main class=standalone>\
+           <div class=standalone-head>{BRAND}<span class=pill>OAuth authorization</span></div>\
+           <header class=page-head><div class=page-head-main><p class=eyebrow>Client authorization</p>\
+           <h1>Connect {name} to Orbit?</h1>\
+           <p class=lede>Review the client identity and choose which tools and memories it may access.</p></div></header>\
+           <section class=panel>{error}\
+             <div class=consent-identity>\
+               <div><strong>{name}</strong><br><span class=\"muted mono\" style=\"font-size:.8rem\">{id}</span></div>\
+               <div><span class=muted style=\"font-size:.78rem\">Callback host</span><br><code>{host}</code></div>\
+             </div>\
+             {local_warning}{warning}\
+             <form method=post action=\"/ui/oauth/authorize\">{hidden}{controls}</form>{resume}\
+           </section>\
+         </main>",
         name = esc(&v.client.client_name),
         id = esc(&v.client.client_id),
         host = esc(&localhost),
         error = error
-            .map(|e| format!("<p class=warn>{}</p>", esc(e)))
+            .map(|e| format!("<div class=\"callout danger\">{}</div>", esc(e)))
             .unwrap_or_default(),
     );
     // Chromium applies form-action to the redirect after the same-origin POST.
@@ -146,7 +170,9 @@ pub fn error_page(message: &str) -> Response {
         StatusCode::BAD_REQUEST,
         "Orbit: cannot connect",
         &format!(
-            "<main class=standalone>{BRAND}<div class=panel><h1>This connection request is not valid</h1><p>{}</p></div></main>",
+            "<main class=standalone><div class=standalone-head>{BRAND}</div>\
+             <div class=panel><h1>This connection request is not valid</h1>\
+             <div class=\"callout danger\">{}</div></div></main>",
             esc(message)
         ),
     )

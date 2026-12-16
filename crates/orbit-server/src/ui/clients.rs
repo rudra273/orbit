@@ -1,7 +1,9 @@
 //! Owner onboarding and grant management. Only a loopback deployment with an
 //! explicitly configured local Orbit CLI can update client files.
 
-use super::{checked, esc, failure, internal, layout, signed_in, to_login, workspace};
+use super::{
+    checked, components::system_subnav, esc, failure, internal, render_layout, render_workspace, signed_in, to_login,
+};
 use crate::AppState;
 use axum::{
     Extension, Router,
@@ -128,13 +130,13 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
             let auth = if matches!(*id, "antigravity" | "claude-code") {
                 "Browser or token"
             } else if *oauth {
-                "Browser authorization"
+                "Browser OAuth"
             } else {
                 "Scoped token"
             };
             format!(
                 "<label class=client-choice><input type=checkbox name=client value=\"{id}\">\
-             <span><b>{label}</b><small>{auth}</small></span></label>"
+                 <span><b>{label}</b><small>{auth}</small></span></label>"
             )
         })
         .collect();
@@ -194,10 +196,17 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
                 && let Some(setup) = &state.ui_setup
             {
                 if local {
-                    active.push_str(&format!("<form method=post action='/ui/clients/grants/{}/direct'><input type=hidden name=csrf value='{}'><p>Use these permissions directly in Claude Code on this Mac. Orbit saves a scoped credential in <code>~/.claude.json</code> in place of browser sign-in.</p><button>Connect Claude Code directly</button></form>",grant.public_id(),csrf));
+                    active.push_str(&format!(
+                        "<div class=callout style=\"flex-direction:column;gap:.55rem;margin-top:.5rem\">\
+                         <span>Use these permissions directly in Claude Code on this Mac. Orbit saves a scoped credential in <code>~/.claude.json</code> in place of browser sign-in.</span>\
+                         <form method=post action='/ui/clients/grants/{}/direct'><input type=hidden name=csrf value='{}'>\
+                         <button class=btn-sm>Connect Claude Code directly</button></form></div>",
+                        grant.public_id(),
+                        csrf
+                    ));
                 } else {
                     active.push_str(&format!(
-                        "<p><a class=button href='http://{}/ui/clients'>Connect Claude Code on this Mac</a></p>",
+                        "<p><a class=\"button secondary btn-sm\" href='http://{}/ui/clients'>Connect Claude Code on this Mac</a></p>",
                         esc(&setup.authority)
                     ));
                 }
@@ -216,28 +225,48 @@ async fn index(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
     } else {
         "Pick the AI clients you want to connect. Orbit will prepare a setup command to run on their computer."
     };
-    layout(
+    render_layout(
+        &state,
         TITLE,
         &session,
         &format!(
-            "<header class=page-head><p class=eyebrow>Integrations</p><h1>Connected clients</h1>\
-         <p class=lede>Set up access for your AI tools and manage their permissions.</p></header>\
-         <section class=panel><h2>Active grants</h2>\
-         <p class=muted>Connected means the session has a valid token or can refresh it. Changes apply on the next request. Write access can include saving, correcting and learning from memory. Project access and sensitivity stay the same.</p>{grants}</section>\
-         <section class=panel><h2>Browser authorization</h2>\
-         <p>Add <code>{endpoint}</code> as an MCP server in an OAuth app, then select Authenticate. Review the app and permissions in Orbit before allowing access.</p>\
-         <p class=muted>For Antigravity, select browser sign-in below to configure it automatically on this computer.</p></section>\
-         <section class=panel><h2>Connect AI clients</h2><p class=muted>{instructions}</p>\
-         <form method=post action=\"/ui/clients/setup\"><input type=hidden name=csrf value=\"{csrf}\">\
-         <div class=client-grid>{options}</div>\
-         <label>Claude Code sign-in <select name=claude><option value=browser>Browser OAuth</option><option value=direct>Direct access · select Claude Code alone</option></select></label>\
-         <label>Antigravity sign-in <select name=antigravity><option value=browser>Browser OAuth</option><option value=token>Scoped token</option></select></label>\
-         <fieldset><legend>Scoped tokens</legend><label>New token permissions <select name=profile><option value=read-only>Read-only</option><option value=coding-agent>Read and write</option></select></label>\
-         <p class=muted>New tokens cover general memory up to work sensitivity. Use Active grants above to change existing permissions.</p>\
-         <label><input type=checkbox name=replace value=yes> Replace saved tokens for selected token clients after revocation</label></fieldset>\
-         <button name=action value=preview>Review setup</button></form></section>"
+            "{}<header class=page-head><div class=page-head-main><p class=eyebrow>System</p><h1>Connected clients</h1>\
+             <p class=lede>Manage MCP client grants, write permissions, and one-click setup.</p></div></header>\
+             <section class=panel>\
+               <div class=panel-head><div><h2>Active grants</h2>\
+               <p class=panel-sub>Connected means the session has a valid or renewable token. Permission changes apply on the next request.</p></div></div>\
+               {grants}\
+             </section>\
+             <section class=panel>\
+               <div class=panel-head><div><h2>Connect AI clients</h2><p class=panel-sub>{instructions}</p></div></div>\
+               <form class=client-setup-form method=post action=\"/ui/clients/setup\"><input type=hidden name=csrf value=\"{csrf}\">\
+                 <div class=client-grid>{options}</div>\
+                 <div class=client-conditional-grid>\
+                   <div class=\"field opt-claude\"><label for=claude-mode>Claude Code sign-in</label>\
+                     <select id=claude-mode name=claude><option value=browser>Browser OAuth</option><option value=direct>Direct access · select Claude Code alone</option></select></div>\
+                   <div class=\"field opt-antigravity\"><label for=ag-mode>Antigravity sign-in</label>\
+                     <select id=ag-mode name=antigravity><option value=browser>Browser OAuth</option><option value=token>Scoped token</option></select></div>\
+                 </div>\
+                 <fieldset><legend>Scoped tokens</legend>\
+                   <div class=form-stack>\
+                     <div class=field><label for=token-profile>New token permissions</label>\
+                       <select id=token-profile name=profile><option value=read-only>Read-only</option><option value=coding-agent>Read and write</option></select>\
+                       <span class=field-hint>New tokens cover general memory up to work sensitivity. Use Active grants above to change existing permissions.</span></div>\
+                     <label><input type=checkbox name=replace value=yes> Replace saved tokens for selected token clients after revocation</label>\
+                   </div>\
+                 </fieldset>\
+                 <div class=actions><button name=action value=preview>Review setup</button></div>\
+               </form>\
+             </section>\
+             <section class=panel>\
+               <h2>Manual MCP / Browser authorization</h2>\
+               <p>Add <code>{endpoint}</code> as an MCP server in any OAuth-compatible app, then select Authenticate and review the requested scopes in Orbit.</p>\
+               <p class=muted style=\"font-size:.84rem\">For Antigravity, select Browser OAuth above to configure it automatically on this computer.</p>\
+             </section>",
+            system_subnav("clients"),
         ),
     )
+    .await
 }
 
 fn session_row(grant: &Grant, connection: &Connection, label: &str, csrf: &str) -> String {
@@ -250,6 +279,7 @@ fn session_row(grant: &Grant, connection: &Connection, label: &str, csrf: &str) 
     let read = Profile::ReadOnly.scopes();
     let writes = grant.scopes != grant.scopes.intersect(&read);
     let mode = if writes { "Write enabled" } else { "Read-only" };
+    let mode_cls = if writes { "tag warn" } else { "tag" };
     let auth = if connection.direct && grant.client_id == "orbit-setup-claude-code" {
         "Direct access"
     } else if grant.requested_scopes.is_some() || (!connection.direct && grant.client_id == "orbit-setup-claude-code") {
@@ -268,18 +298,19 @@ fn session_row(grant: &Grant, connection: &Connection, label: &str, csrf: &str) 
         let reads = limit.intersect(&read);
         if writes { reads.is_empty() } else { reads == *limit }
     }) {
-        "<span class=muted>Reconnect in the app to request different scopes.</span>".to_owned()
+        "<span class=muted style=\"font-size:.82rem\">Reconnect in the app to request different scopes.</span>"
+            .to_owned()
     } else {
         format!(
             "<form method=post action=\"/ui/clients/grants/{id}/permissions\">\
-                    <input type=hidden name=csrf value=\"{csrf}\">\
-                    <button name=profile value=\"{target}\">{action}</button></form>"
+             <input type=hidden name=csrf value=\"{csrf}\">\
+             <button class=\"secondary btn-sm\" name=profile value=\"{target}\">{action}</button></form>"
         )
     };
-    let status = if connection.connected {
-        "Connected"
+    let (status, status_cls) = if connection.connected {
+        ("Connected", "tag ok")
     } else {
-        "Reconnect required"
+        ("Reconnect required", "tag warn")
     };
     let suffix = &id[id.len() - 6..];
     let activity = connection.last_activity.format("%d %b %Y, %H:%M UTC");
@@ -289,12 +320,23 @@ fn session_row(grant: &Grant, connection: &Connection, label: &str, csrf: &str) 
         "token issued"
     };
     format!(
-        "<div class=grant-row><div><b>{status} · {mode}</b> · {auth} · <code>…{suffix}</code>\
-                <p>Last activity {activity} ({source})</p><p class=muted>{access} · {} · max sensitivity {} · through {}</p>\
-                <details><summary>Grant details</summary><p>{} · {id}</p><p>{}</p></details></div>\
-                <div class=actions>{change}\
-                <form method=post action=\"/ui/clients/grants/{id}/revoke\"><input type=hidden name=csrf value=\"{csrf}\">\
-                <button class=secondary aria-label=\"Revoke {label} session {suffix}\">Revoke</button></form></div></div>",
+        "<div class=grant-row><div>\
+           <div class=belief-meta style=\"margin-bottom:.35rem\">\
+             <span class=\"{status_cls}\"><span class=tag-dot aria-hidden=true></span>{status}</span>\
+             <span class=\"{mode_cls}\">{mode}</span>\
+             <span class=tag>{auth}</span>\
+             <code>…{suffix}</code>\
+           </div>\
+           <p>Last activity <span class=num>{activity}</span> ({source})</p>\
+           <p class=muted>{access} · {} · max sensitivity {} · through <span class=num>{}</span></p>\
+           <details style=\"margin-top:.35rem\"><summary>Grant details</summary>\
+             <p class=muted style=\"margin-top:.4rem\"><code>{}</code> · <code>{id}</code></p>\
+             <p class=muted>{}</p></details>\
+         </div>\
+         <div class=actions>{change}\
+           <form method=post action=\"/ui/clients/grants/{id}/revoke\"><input type=hidden name=csrf value=\"{csrf}\">\
+           <button class=\"btn-danger-soft btn-sm\" aria-label=\"Revoke {label} session {suffix}\">Revoke</button></form>\
+         </div></div>",
         if grant.include_general {
             "General memory included"
         } else {
@@ -316,16 +358,26 @@ fn same_origin(headers: &HeaderMap, issuer: &str) -> bool {
     }
 }
 
-fn setup_result(status: StatusCode, session: &super::Session, heading: &str, content: &str) -> Response {
-    workspace(
+async fn setup_result(
+    state: &AppState,
+    status: StatusCode,
+    session: &super::Session,
+    heading: &str,
+    content: &str,
+) -> Response {
+    render_workspace(
+        state,
         status,
         TITLE,
         session,
         &format!(
-            "<header class=page-head><p class=eyebrow>Connected clients</p><h1>{heading}</h1></header>\
-         <section class=panel>{content}</section><a href=\"{PATH}\">Back to connected clients</a>"
+            "{}<header class=page-head><div class=page-head-main><p class=eyebrow>Connected clients</p><h1>{heading}</h1></div></header>\
+             <section class=panel>{content}</section>\
+             <a class=\"button secondary\" href=\"{PATH}\">Back to connected clients</a>",
+            system_subnav("clients")
         ),
     )
+    .await
 }
 
 fn terminal_setup(issuer: &str, selection: &[&str], extra: &[&str]) -> String {
@@ -350,11 +402,13 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
             .any(|id| !CLIENTS.iter().any(|(allowed, _, _)| id == *allowed))
     {
         return setup_result(
+            &state,
             StatusCode::BAD_REQUEST,
             &session,
             "Choose your clients",
             "<p>Select at least one supported AI client.</p>",
-        );
+        )
+        .await;
     }
     let selection: Vec<_> = CLIENTS
         .iter()
@@ -379,11 +433,13 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
             .any(|g| g.client_id == "orbit-setup-claude-code" && g.is_active(chrono::Utc::now()))
         {
             return setup_result(
+                &state,
                 StatusCode::CONFLICT,
                 &session,
                 "Claude Code already has access",
                 "<p>Use the existing Claude Code grant in Active grants to connect directly or change permissions.</p>",
-            );
+            )
+            .await;
         }
         flags.push("--static-token");
     }
@@ -416,6 +472,7 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
             );
         }
         return setup_result(
+            &state,
             StatusCode::OK,
             &session,
             "Set up on your computer",
@@ -423,7 +480,8 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
                 "<p>Run this command on the computer running your AI clients. Set <code>ORBIT_TOKEN</code> there before applying setup.</p><pre>{}</pre>",
                 esc(&terminal_setup(&state.endpoint(&headers).issuer, &selection, &flags)),
             ),
-        );
+        )
+        .await;
     };
     if !session.fresh {
         return super::security::verify();
@@ -445,15 +503,16 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         Ok(output) => output,
         Err(error) => return internal(error),
     };
-    // Setup prints paths and grant IDs, while the issued static token goes directly into the client file.
     let stdout = esc(&String::from_utf8_lossy(&output.stdout));
     if !output.status.success() {
         return setup_result(
+            &state,
             StatusCode::UNPROCESSABLE_ENTITY,
             &session,
             "Setup needs attention",
-            &format!("<pre>{stdout}{}</pre>", esc(&String::from_utf8_lossy(&output.stderr)),),
-        );
+            &format!("<pre>{stdout}{}</pre>", esc(&String::from_utf8_lossy(&output.stderr))),
+        )
+        .await;
     }
     if apply {
         let oauth = if !direct_claude
@@ -464,14 +523,16 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
             ""
         };
         return setup_result(
+            &state,
             StatusCode::OK,
             &session,
             "Client setup saved",
             &format!(
                 "<p>Restart the selected clients.{oauth}</p>\
-             <details><summary>Setup details</summary><pre>{stdout}</pre></details>"
+                 <details><summary>Setup details</summary><pre>{stdout}</pre></details>"
             ),
-        );
+        )
+        .await;
     }
     let mut hidden = selection
         .iter()
@@ -490,20 +551,20 @@ async fn setup(State(state): State<Arc<AppState>>, peer: Peer, headers: HeaderMa
         hidden.push_str("<input type=hidden name=replace value=yes>");
     }
     setup_result(
+        &state,
         StatusCode::OK,
         &session,
         "Review client setup",
         &format!(
             "<p>Orbit will update the listed configuration files with the access shown below.</p><pre>{stdout}</pre>\
-         <form method=post action=\"/ui/clients/setup\">{hidden}<input type=hidden name=csrf value=\"{}\">\
-         <button name=action value=apply>Apply setup</button></form>",
+             <form method=post action=\"/ui/clients/setup\">{hidden}<input type=hidden name=csrf value=\"{}\">\
+             <div class=actions><button name=action value=apply>Apply setup</button></div></form>",
             esc(&session.csrf),
         ),
     )
+    .await
 }
 
-// Keep the existing grant, scope ceiling and expiry. The CLI receives only
-// this grant's credential, never the owner key or a token in its arguments.
 async fn direct(
     State(state): State<Arc<AppState>>,
     peer: Peer,
@@ -585,11 +646,13 @@ async fn direct(
         );
     }
     setup_result(
+        &state,
         StatusCode::OK,
         &session,
         "Claude Code configured",
         "<p>Open a new Claude Code session or reconnect Orbit in Claude. Your permissions and expiry are unchanged. You can change access or revoke it here.</p>",
     )
+    .await
 }
 
 async fn permissions(

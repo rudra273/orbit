@@ -31,10 +31,13 @@ impl Power {
         };
         let display = match self.external_display {
             Some(true) => "External display connected",
-            Some(false) => "No external display detected",
+            Some(false) => "No external display",
             None => "Display status unavailable",
         };
-        format!("<div><b>{battery}</b>Battery</div><div><strong>{source}</strong>{charge}<br>{lid}<br>{display}</div>")
+        format!(
+            "<div class=metric-card><span class=metric-label>Battery</span><b>{battery}</b><span class=metric-sub>{source}{charge}</span></div>\
+             <div class=metric-card><span class=metric-label>Hardware</span><b style=\"font-size:1.05rem\">{lid}</b><span class=metric-sub>{display}</span></div>"
+        )
     }
 }
 
@@ -102,18 +105,20 @@ pub(super) fn panel(s: &AppState, csrf: &str) -> String {
         })
         .collect::<String>();
     let action = if on { "off" } else { "on" };
+    let pill_cls = if on { "pill ok" } else { "pill" };
     let update = if on {
         "<button class=secondary name=action value=update>Apply and restart timer</button>"
     } else {
         ""
     };
     format!(
-        "<section id=awake class='panel mac-awake'><h2>Keep awake</h2><p>{status}</p>\
-        <form method=post action='/ui/mac/awake'><input type=hidden name=csrf value=\"{}\">\
-        <div class=mac-settings><label>Power mode<select name=mode>{options}</select></label>\
-        <label>Duration<select name=minutes>{durations}</select></label></div>\
-        <div class=actions><button role=switch aria-checked={on} aria-label='Keep awake' name=action value={action}>{toggle}</button>{update}</div></form>\
-        <p class=muted>For closed-lid use, connect power, an external display, a keyboard and a mouse. Closing the lid with only the charger attached can put the Mac to sleep.</p></section>",
+        "<section id=awake class='panel mac-awake'>\
+         <div class=panel-head><h2>Keep awake</h2><span class=\"{pill_cls}\">{status}</span></div>\
+         <form method=post action='/ui/mac/awake'><input type=hidden name=csrf value=\"{}\">\
+         <div class=mac-settings><label>Power mode<select name=mode>{options}</select></label>\
+         <label>Duration<select name=minutes>{durations}</select></label></div>\
+         <div class=actions><button role=switch aria-checked={on} aria-label='Keep awake' name=action value={action}>{toggle}</button>{update}</div></form>\
+         <p class=muted style=\"margin-top:.85rem;font-size:.82rem\">For standard clamshell use, connect power, an external display, keyboard, and mouse. Use Closed-lid mode for headless lid-closed operation.</p></section>",
         esc(csrf)
     )
 }

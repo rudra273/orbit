@@ -54,16 +54,25 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&config.bind)
         .await
         .with_context(|| format!("cannot bind {}", config.bind))?;
-    state.ui.local_port = listener.local_addr()?.port();
+    let local_addr = listener.local_addr()?;
+    state.ui.local_port = local_addr.port();
+    state.tailscale.configure_loopback(local_addr);
+    let mut allowed_hosts = config.allowed_hosts;
+    if local_addr.ip().is_loopback()
+        && let Some(ts_host) = orbit_server::tailscale::detect_tailnet_host().await
+        && !allowed_hosts.iter().any(|h| h == &ts_host)
+    {
+        allowed_hosts.push(ts_host);
+    }
     if std::env::var("ORBIT_LOCAL_MCP").as_deref() == Ok("1") {
-        state.enable_local_mcp(listener.local_addr()?)?;
+        state.enable_local_mcp(local_addr)?;
     }
     let setup_origin = if std::env::var("ORBIT_LOCAL_MCP").as_deref() == Ok("1") {
-        format!("http://{}", listener.local_addr()?)
+        format!("http://{local_addr}")
     } else {
         state.issuer.clone()
     };
-    state.ui_setup = orbit_server::ui::clients::LocalSetup::from_env(&setup_origin, listener.local_addr()?);
+    state.ui_setup = orbit_server::ui::clients::LocalSetup::from_env(&setup_origin, local_addr);
     state.backup = Some(orbit_server::backup::Backup::new(config.database_url, config.tenant_id));
     state.writes.load().await.context("could not load write pause")?;
     let auth = state.auth.clone();
@@ -88,14 +97,30 @@ async fn main() -> anyhow::Result<()> {
         state.writes.clone(),
         embeddings,
     ));
-    let router = routes::router(Arc::new(state), config.allowed_hosts);
+    let state = Arc::new(state);
+    let router = routes::router(state.clone(), allowed_hosts);
     tracing::info!("orbit listening on {} as {}", config.bind, config.public_url);
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async {
-            tokio::signal::ctrl_c().await.ok();
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await?;
+    state.tailscale.stop().await;
     Ok(())
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut term =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM signal handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await.ok();
+    }
 }
 
 fn embedding_choices(config: &config::Config) -> anyhow::Result<Vec<EmbeddingChoice>> {

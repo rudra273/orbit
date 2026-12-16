@@ -38,7 +38,7 @@ pub(crate) async fn issue_workspace(State(s): State<Arc<AppState>>) -> Response 
 }
 
 fn create(s: &AppState, workspace: bool) -> Response {
-    if !s.issuer.starts_with("https://") {
+    if !s.has_https() {
         return (StatusCode::CONFLICT, "Phone pairing requires an HTTPS origin.").into_response();
     }
     let code = Uuid::new_v4().simple().to_string()[..12].to_owned();
@@ -54,11 +54,22 @@ pub(super) async fn prompt() -> Response {
     page::html(
         StatusCode::OK,
         "Pair phone",
-        "<main class=standalone><h1>Connect to Orbit</h1>\
-         <p>In Security on your Mac, choose Pair device and scan the QR with your camera. Alternatively, use a temporary code from Terminal.</p><p>A workspace code gives this browser full owner access for 12 hours, including chats, memory, backups and settings.</p>\
-         <form method=post><label>Pairing code from your Mac <input name=code required autocomplete=one-time-code autocapitalize=none maxlength=14></label>\
-         <button>Connect phone</button></form><p>Run <code>make mobile-pair</code> on your Mac for a new code.</p>\
-         <p><a href='/ui/login'>Owner sign-in</a></p></main>",
+        &format!(
+            "<main class=auth-shell><div class=auth-card>\
+             <div class=auth-card-brand>{}<span class=pill>Tailscale pairing</span></div>\
+             <h1>Connect to Orbit</h1>\
+             <p class=muted>In <strong>Security</strong> on your Mac, choose <strong>Pair device</strong> and scan the QR with your camera — or enter a temporary code from Terminal.</p>\
+             <div class=callout>A workspace code grants this browser full owner access for 12 hours, including chats, memory, backups, and settings.</div>\
+             <form class=form-stack method=post>\
+               <div class=field><label for=pair-code>Pairing code from your Mac</label>\
+               <input id=pair-code class=mono name=code required autocomplete=one-time-code autocapitalize=none placeholder=\"xxxx-xxxx-xxxx\" maxlength=14></div>\
+               <button class=\"btn-lg btn-block\">Connect phone</button>\
+             </form>\
+             <p class=muted style=\"font-size:.82rem;margin-top:.85rem\">Run <code>make mobile-pair</code> on your Mac to generate a fresh code.</p>\
+             <div class=auth-footer><a href='/ui/login'>Owner sign-in</a></div>\
+             </div></main>",
+            page::BRAND
+        ),
     )
 }
 
