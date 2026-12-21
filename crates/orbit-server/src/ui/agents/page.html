@@ -1,0 +1,45 @@
+<style>{css}</style>
+<section id="agents">
+  <header class="page-head">
+    <div class="page-head-main"><p class="eyebrow">Agents · Mac</p><h1>Codex</h1></div>
+    <a class="button secondary" href="/ui/agents?new">New task</a>
+  </header>
+  <div id="agent-error" class="callout" role="alert" hidden></div>
+  <div id="agent-connection" class="muted" role="status"></div>
+  <div class="agent-grid">
+    <aside>
+      <label for="agent-history" class="eyebrow">Conversations</label>
+      <select id="agent-history"></select>
+      <a id="agent-active" class="callout" hidden></a>
+    </aside>
+    <div class="agent-main">
+      <div class="callout" id="agent-setup" hidden>
+        <strong>Choose projects on your Mac</strong>
+        <p>Set <code>ORBIT_CODEX_PROJECTS</code> in Orbit’s .env to the absolute path of a trusted project, then restart Orbit. Separate multiple paths with a colon. Sign in with <code>codex login</code> on the Mac.</p>
+      </div>
+      <div id="agent-context" class="muted"></div>
+      <div id="agent-feed" tabindex="0" aria-label="Task activity"></div>
+      <div id="agent-bar" hidden>
+        <strong id="agent-status" role="status"></strong>
+        <button id="agent-stop" class="secondary" type="button">Stop</button>
+      </div>
+      <div id="agent-requests"></div>
+      <form id="agent-compose" class="card form-stack" hidden>
+        <input type="hidden" name="csrf" value="{csrf}">
+        <div id="agent-settings">
+          <label class="field">Project<select name="project">{options}</select></label>
+          <label class="field">Sandbox<select name="mode">
+            <option value="read">Read only</option>
+            <option value="edit">Workspace write</option>
+          </select></label>
+          <p class="muted" id="agent-scope"></p>
+        </div>
+        <label class="field"><span id="agent-label">Task</span>
+          <textarea rows="4" name="prompt" required maxlength="16000" placeholder="What should Codex work on?"></textarea>
+        </label>
+        <div class="actions"><button id="agent-send">Start task</button></div>
+      </form>
+      <noscript>Enable JavaScript for live Codex tasks.</noscript>
+    </div>
+  </div>
+</section>

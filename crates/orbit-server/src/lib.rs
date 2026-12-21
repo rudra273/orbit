@@ -49,6 +49,7 @@ pub struct AppState {
     local_mcp: Option<oauth::Endpoint>,
     /// The owner's signed-in UI sessions.
     pub ui: ui::security::Owner,
+    pub agents: ui::agents::Agents,
     pub mac: ui::mac::Mac,
     pub tailscale: tailscale::MobileAccess,
     pub ui_setup: Option<ui::clients::LocalSetup>,
@@ -80,6 +81,7 @@ impl AppState {
             resource: format!("{issuer}/mcp"),
             issuer,
             ui: ui::security::Owner::new(pool, tenant),
+            agents: Default::default(),
             mac: Default::default(),
             tailscale: Default::default(),
             ui_setup: None,

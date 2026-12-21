@@ -61,13 +61,15 @@ fn html_full(
 ) -> Response {
     let (script, extra) = if matches!(
         title,
-        "Chat" | "Security" | "Sign in to Orbit" | "Pair device" | "Set up Orbit"
+        "Agents" | "Chat" | "Security" | "Sign in to Orbit" | "Pair device" | "Set up Orbit"
     ) {
         let nonce = orbit_auth::token::generate(orbit_auth::token::Kind::Session);
         (
             format!(
                 "<script nonce=\"{nonce}\">{}</script>",
-                if title == "Chat" {
+                if title == "Agents" {
+                    include_str!("agents/live.js")
+                } else if title == "Chat" {
                     include_str!("chat/live.js")
                 } else {
                     include_str!("security/access.js")

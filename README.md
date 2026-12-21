@@ -242,6 +242,22 @@ Send shows **Thinking** while Orbit fetches context and waits for the model. Bot
 
 PostgreSQL stores completed chats and their retrieved excerpts separately from long-term memory. They are included in backups. Chat cannot run commands or add beliefs. Each message accepts up to 4,000 characters and each chat holds up to 60 replies. Use **New chat** to start fresh or **Delete chat** to remove a conversation from the live database. Earlier backups retain their copies.
 
+## Control Codex from Orbit
+
+On the Mac, install Codex CLI on the Orbit service PATH and sign in with `codex login`. This integration was tested against CLI 0.171.0. To opt in, add trusted project directories to the Mac’s private `.env`, for example
+
+```sh
+ORBIT_CODEX_PROJECTS="/Users/you/projects/first:/Users/you/projects/second"
+```
+
+Restart with `make run` or rebuild an installed background service with `make service-install`. Use **Agents** on desktop or **More → Agents** from a full owner session over [Tailscale](#my-mac-over-tailscale). A limited My Mac pairing cannot start or view these conversations. Remove the setting and restart to disable access.
+
+1. Choose **New task**, a project and a sandbox. **Read only** starts with read-only shell access. **Workspace write** permits project edits without asking for every change. These choices set the working directory and Codex sandbox. They do not isolate all reads or limit connected tools to that directory. Only enable trusted repositories. All signed-in owners can use the Mac’s Codex account and configured tools.
+2. Send an instruction. You can close the page and return on another device. Open the running task to follow messages, commands and files. Review requests before choosing **Approve** or **Decline**. Command and file decisions are single-use. A permission grant lasts for the current turn. Approvals may expand sandbox access. Existing Codex hooks can also intercept requests separately, including the optional My Mac hook.
+3. Use **Stop** to interrupt a running turn. This does not undo edits. After the turn ends, send a follow-up in the same conversation. Orbit resumes the stored Codex thread with its original project and sandbox.
+
+Orbit runs one turn at a time, with a one-hour limit. Keep the service and Mac awake. Restarting interrupts a turn and drops pending approvals. Orbit keeps the latest 30 conversations locally in `~/.config/orbit/agents/`, outside database backups, with up to 250 activity entries or 256 KiB of text per conversation and 32 KiB per entry. Codex retains its own thread history. Only threads started here appear in Agents. Ordinary Orbit Chat remains separate.
+
 ## My Mac on this computer
 
 On macOS, start Orbit with `make run`, sign in locally and open **My Mac → Check performance**. Each click takes a one-second CPU sample and shows the busiest processes, macOS thermal state and the hottest available die sensor in °C. Hardware sensor availability varies by Mac and OS version. Process CPU uses 100% per core. The timestamp identifies the last snapshot, which stays in memory until the next check or server restart. Opening the page and refreshing approvals leave the sensors idle.

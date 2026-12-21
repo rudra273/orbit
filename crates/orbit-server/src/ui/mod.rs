@@ -7,6 +7,7 @@
 //! here is their own word: corrections and confirmations are `user_direct` evidence
 //! ([`orbit_memory::Memory::correct_as_owner`]), so a confirmed inference becomes `stated`.
 
+pub mod agents;
 mod assets;
 mod backups;
 pub mod brain;
@@ -41,6 +42,7 @@ use uuid::Uuid;
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .merge(assets::router())
+        .merge(agents::router())
         .merge(security::router())
         .merge(mac::router())
         .merge(chat::router())
@@ -158,6 +160,7 @@ pub(super) async fn render_workspace(
 /// Renders the signed-in desktop rail + mobile bottom tab bar + native popover sheets.
 pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta: &ShellMeta, body: &str) -> Response {
     let is_home = title == "Orbit";
+    let is_agents = title == "Agents";
     let is_chat = title == "Chat";
     let is_mac = title == "My Mac";
     let is_brain = title.starts_with("Brain");
@@ -167,6 +170,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
         || is_review
         || is_search
         || (!is_home
+            && !is_agents
             && !is_chat
             && !is_mac
             && !title.starts_with("Connected clients")
@@ -177,7 +181,8 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     let is_security = title == "Security";
     let is_embeddings = title.starts_with("Embeddings");
     let is_backups = title.starts_with("Backups");
-    let is_more_active = is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
+    let is_more_active =
+        is_agents || is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
 
     let review_badge = if meta.reviews > 0 {
         format!("<span class=\"nav-badge urgent\">{}</span>", meta.reviews)
@@ -210,6 +215,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     let workspace_links = [
         nav_link("/ui", icons::HOME, "Home", is_home, ""),
         nav_link("/ui/chat", icons::CHAT, "Chat", is_chat, ""),
+        nav_link("/ui/agents", icons::FOLDER, "Agents", is_agents, ""),
         nav_link("/ui/brain", icons::BRAIN, "Brain", is_brain, ""),
         nav_link("/ui/review", icons::REVIEW, "Review", is_review, &review_badge),
         nav_link("/ui/mac", icons::MAC, "My Mac", is_mac, mac_dot),
@@ -238,6 +244,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     };
 
     let more_items = [
+        sheet_link("/ui/agents", icons::FOLDER, "Agents", is_agents, ""),
         "<div class=sheet-section>Memory</div>".to_string(),
         sheet_link("/ui/review", icons::REVIEW, "Review queue", is_review, &review_badge),
         sheet_link("/ui/search", icons::SEARCH, "Search memory", is_search, ""),

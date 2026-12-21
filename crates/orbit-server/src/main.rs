@@ -36,6 +36,7 @@ async fn main() -> anyhow::Result<()> {
         &config.public_url,
         Some(embeddings.clone()),
     );
+    state.agents.configure(config.tenant_id)?;
     if let Some(path) = std::env::var_os("ORBIT_MAC_TOKEN_FILE") {
         let key = std::fs::read_to_string(path).context("reading ORBIT_MAC_TOKEN_FILE")?;
         state.mac.configure(key.trim())?;

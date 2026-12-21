@@ -741,6 +741,12 @@ async fn phone_pairing_is_single_use_and_scoped_to_my_mac() {
     let c = Some(set.split(';').next().unwrap());
     assert_eq!(send(&app, redeem(&code)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(send(&app, get("/ui/backups", c)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(send(&app, get("/ui/agents", c)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(send(&app, get("/ui/agents/state", c)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        send(&app, post("/ui/agents", c, &[("action", "send")])).await.0,
+        StatusCode::SEE_OTHER
+    );
     let (status, _, page) = send(&app, get("/ui/mac", c)).await;
     assert_eq!(status, StatusCode::OK);
     let csrf = field(&page, "csrf");
@@ -1267,6 +1273,7 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
     let (status, _, page) = send(&app, get("/ui/mac", cookie)).await;
     assert_eq!(status, StatusCode::OK);
     for path in [
+        "/ui/agents",
         "/ui/chat",
         "/ui/brain",
         "/ui/review",
@@ -1276,6 +1283,25 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
     ] {
         assert!(page.contains(&format!("href=\"{path}\"")));
     }
+    let (status, headers, agents) = send(&app, get("/ui/agents", cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(agents.contains("agent-compose") && agents.contains("script nonce="));
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("connect-src 'self'")
+    );
+    assert_eq!(send(&app, get("/ui/agents/state", cookie)).await.0, StatusCode::OK);
+    assert_eq!(
+        send(
+            &app,
+            post("/ui/agents", cookie, &[("action", "send"), ("csrf", "wrong")])
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     let csrf = field(&page, "csrf");
     assert_eq!(
         send(&app, post("/ui/logout", cookie, &[("csrf", &csrf)])).await.0,
