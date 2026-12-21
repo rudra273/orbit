@@ -1,7 +1,7 @@
 //! Owner-only Codex conversations. A turn belongs to the server, never to a browser connection.
 mod codex;
 
-use super::{checked, esc, render_layout, signed_in, to_login};
+use super::{checked, esc, icons, render_layout, signed_in, to_login};
 use crate::AppState;
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -69,6 +69,12 @@ enum Control {
 }
 
 impl Agents {
+    /// Live status for navigation indicators: `(has_active_turn, pending_approvals)`.
+    pub fn nav_status(&self) -> (bool, usize) {
+        let state = self.state.lock().unwrap();
+        (state.active.is_some(), state.pending.len())
+    }
+
     pub fn configure(&mut self, tenant: Uuid) -> Result<()> {
         let Some(paths) = std::env::var_os("ORBIT_CODEX_PROJECTS").filter(|s| !s.is_empty()) else {
             return Ok(());
@@ -260,6 +266,14 @@ struct View {
     revision: Option<u64>,
 }
 
+fn project_label(path: &std::path::Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| path.display().to_string())
+}
+
 async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view): Query<View>) -> Response {
     if signed_in(&s, &headers).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -271,7 +285,15 @@ async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view
     let chats: Vec<_> = state
         .chats
         .iter()
-        .map(|c| json!({"id":c.id,"title":c.title,"status":c.status}))
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "title": c.title,
+                "status": c.status,
+                "project": project_label(&c.project),
+                "edit": c.edit,
+            })
+        })
         .collect();
     let active = state.active.as_ref().map(|_| state.chats[0].id);
     let selected = state.chats.iter().find(|c| Some(c.id) == view.id);
@@ -291,13 +313,23 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
         .agents
         .projects
         .iter()
-        .map(|p| format!("<option>{}</option>", esc(&p.display().to_string())))
+        .map(|p| {
+            format!(
+                "<option value=\"{}\">{}</option>",
+                esc(&p.display().to_string()),
+                esc(&project_label(p))
+            )
+        })
         .collect::<String>();
     let body = format!(
         include_str!("page.html"),
         csrf = esc(&session.csrf),
         options = options,
-        css = include_str!("style.css")
+        css = include_str!("style.css"),
+        menu_ico = icons::MENU,
+        plus_ico = icons::PLUS,
+        close_ico = icons::CLOSE,
+        agents_ico = icons::AGENTS,
     );
     render_layout(&s, "Agents", &session, &body).await
 }

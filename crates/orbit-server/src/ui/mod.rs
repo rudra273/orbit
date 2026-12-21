@@ -91,6 +91,8 @@ fn to_login() -> Response {
 pub(super) struct ShellMeta {
     pub reviews: i64,
     pub approvals: usize,
+    pub agents_running: bool,
+    pub agents_approvals: usize,
     pub https: bool,
     pub body_class: &'static str,
     pub mobile_title: String,
@@ -105,6 +107,7 @@ impl ShellMeta {
 
     pub(super) fn with_reviews(state: &AppState, title: &str, reviews: i64) -> Self {
         let approvals = state.mac.pending_count();
+        let (agents_running, agents_approvals) = state.agents.nav_status();
         let mobile_title = title.split(" · ").next().unwrap_or(title).to_string();
         let mobile_action = if title == "My Mac" {
             format!(
@@ -116,6 +119,11 @@ impl ShellMeta {
                 "<a class=icon-btn href=\"/ui/chat\" aria-label=\"New chat\">{}</a>",
                 icons::PLUS
             )
+        } else if title == "Agents" {
+            format!(
+                "<a class=icon-btn href=\"/ui/agents?new\" aria-label=\"New task\">{}</a>",
+                icons::PLUS
+            )
         } else {
             format!(
                 "<button type=button class=icon-btn popovertarget=mobile-search-sheet aria-label=\"Search memory\">{}</button>",
@@ -125,9 +133,13 @@ impl ShellMeta {
         Self {
             reviews,
             approvals,
+            agents_running,
+            agents_approvals,
             https: state.has_https(),
             body_class: if title == "Chat" {
                 "is-chat"
+            } else if title == "Agents" {
+                "is-agents"
             } else if title.starts_with("Brain") {
                 "is-wide"
             } else {
@@ -182,12 +194,26 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     let is_embeddings = title.starts_with("Embeddings");
     let is_backups = title.starts_with("Backups");
     let is_more_active =
-        is_agents || is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
+        is_home || is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
 
     let review_badge = if meta.reviews > 0 {
         format!("<span class=\"nav-badge urgent\">{}</span>", meta.reviews)
     } else {
         String::new()
+    };
+    let agents_dot = if meta.agents_approvals > 0 {
+        "<span class=nav-dot title=\"Approval waiting\" aria-label=\"Approval waiting\"></span>"
+    } else if meta.agents_running {
+        "<span class=\"nav-dot live\" title=\"Task running\" aria-label=\"Task running\"></span>"
+    } else {
+        ""
+    };
+    let mobile_agents_dot = if meta.agents_approvals > 0 {
+        "<span class=tab-dot aria-hidden=true></span>"
+    } else if meta.agents_running {
+        "<span class=\"tab-dot live\" aria-hidden=true></span>"
+    } else {
+        ""
     };
     let mac_dot = if meta.approvals > 0 {
         "<span class=nav-dot title=\"Approval waiting\" aria-label=\"Approval waiting\"></span>"
@@ -215,7 +241,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     let workspace_links = [
         nav_link("/ui", icons::HOME, "Home", is_home, ""),
         nav_link("/ui/chat", icons::CHAT, "Chat", is_chat, ""),
-        nav_link("/ui/agents", icons::FOLDER, "Agents", is_agents, ""),
+        nav_link("/ui/agents", icons::AGENTS, "Agents", is_agents, agents_dot),
         nav_link("/ui/brain", icons::BRAIN, "Brain", is_brain, ""),
         nav_link("/ui/review", icons::REVIEW, "Review", is_review, &review_badge),
         nav_link("/ui/mac", icons::MAC, "My Mac", is_mac, mac_dot),
@@ -244,7 +270,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     };
 
     let more_items = [
-        sheet_link("/ui/agents", icons::FOLDER, "Agents", is_agents, ""),
+        sheet_link("/ui", icons::HOME, "Home", is_home, ""),
         "<div class=sheet-section>Memory</div>".to_string(),
         sheet_link("/ui/review", icons::REVIEW, "Review queue", is_review, &review_badge),
         sheet_link("/ui/search", icons::SEARCH, "Search memory", is_search, ""),
@@ -302,8 +328,8 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
                <main class=content id=main>{body}</main>\
              </div>\
              <nav class=mobile-tabs aria-label=\"Primary navigation\">\
-               <a class=tab-item href=\"/ui\"{home_cur}>{home_ico}<span>Home</span></a>\
                <a class=tab-item href=\"/ui/chat\"{chat_cur}>{chat_ico}<span>Chat</span></a>\
+               <a class=tab-item href=\"/ui/agents\"{agents_cur}>{agents_ico}{mobile_agents_dot}<span>Agents</span></a>\
                <a class=tab-item href=\"/ui/brain\"{brain_cur}>{brain_ico}<span>Brain</span></a>\
                <a class=tab-item href=\"/ui/mac\"{mac_cur}>{mac_ico}{mobile_mac_dot}<span>Mac</span></a>\
                <button type=button class=tab-item popovertarget=more-sheet{more_cur}>{more_ico}{mobile_more_badge}<span>More</span></button>\
@@ -333,16 +359,16 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
             brand_svg = icons::BRAND_SVG,
             search_ico = icons::SEARCH,
             logout_ico = icons::LOGOUT,
-            home_ico = icons::HOME,
             chat_ico = icons::CHAT,
+            agents_ico = icons::AGENTS,
             brain_ico = icons::BRAIN,
             mac_ico = icons::MAC,
             more_ico = icons::MORE,
             close_ico = icons::CLOSE,
             mobile_title = esc(&meta.mobile_title),
             mobile_action = meta.mobile_action,
-            home_cur = tab_cur(is_home),
             chat_cur = tab_cur(is_chat),
+            agents_cur = tab_cur(is_agents),
             brain_cur = tab_cur(is_memory_section),
             mac_cur = tab_cur(is_mac),
             more_cur = tab_cur(is_more_active),

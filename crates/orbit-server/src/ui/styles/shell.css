@@ -163,6 +163,11 @@
   animation: orbit-pulse 1.8s ease-in-out infinite;
 }
 
+.nav-dot.live {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+
 @keyframes orbit-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.55; transform: scale(0.88); }
@@ -508,6 +513,11 @@ body.is-wide .content {
     border-radius: 50%;
     background: var(--warn);
     border: 1.5px solid var(--bg-canvas);
+  }
+
+  .tab-dot.live {
+    background: var(--ok);
+    animation: orbit-pulse 1.8s ease-in-out infinite;
   }
 
   .tab-count {

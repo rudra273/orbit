@@ -1,45 +1,104 @@
 <style>{css}</style>
-<section id="agents">
-  <header class="page-head">
-    <div class="page-head-main"><p class="eyebrow">Agents · Mac</p><h1>Codex</h1></div>
-    <a class="button secondary" href="/ui/agents?new">New task</a>
-  </header>
-  <div id="agent-error" class="callout" role="alert" hidden></div>
-  <div id="agent-connection" class="muted" role="status"></div>
-  <div class="agent-grid">
-    <aside>
-      <label for="agent-history" class="eyebrow">Conversations</label>
-      <select id="agent-history"></select>
-      <a id="agent-active" class="callout" hidden></a>
-    </aside>
-    <div class="agent-main">
-      <div class="callout" id="agent-setup" hidden>
-        <strong>Choose projects on your Mac</strong>
-        <p>Set <code>ORBIT_CODEX_PROJECTS</code> in Orbit’s .env to the absolute path of a trusted project, then restart Orbit. Separate multiple paths with a colon. Sign in with <code>codex login</code> on the Mac.</p>
-      </div>
-      <div id="agent-context" class="muted"></div>
-      <div id="agent-feed" tabindex="0" aria-label="Task activity"></div>
-      <div id="agent-bar" hidden>
-        <strong id="agent-status" role="status"></strong>
-        <button id="agent-stop" class="secondary" type="button">Stop</button>
-      </div>
-      <div id="agent-requests"></div>
-      <form id="agent-compose" class="card form-stack" hidden>
-        <input type="hidden" name="csrf" value="{csrf}">
-        <div id="agent-settings">
-          <label class="field">Project<select name="project">{options}</select></label>
-          <label class="field">Sandbox<select name="mode">
-            <option value="read">Read only</option>
-            <option value="edit">Workspace write</option>
-          </select></label>
-          <p class="muted" id="agent-scope"></p>
+<section id="agents" class="agents">
+  <aside class="agents-sidebar" aria-label="Tasks">
+    <a class="button btn-block agents-new-btn" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
+    <div class="agents-list-label">Recent tasks</div>
+    <nav id="agent-list-desktop" class="agents-list" aria-label="Task history"></nav>
+  </aside>
+
+  <div class="agents-main">
+    <header class="agents-header">
+      <div class="agents-header-left">
+        <button type="button" class="icon-btn agents-drawer-btn" popovertarget="agents-drawer" aria-label="Open task history">{menu_ico}</button>
+        <div class="agents-header-title">
+          <h1 id="agent-heading">New task</h1>
+          <div id="agent-context" class="agents-context"></div>
         </div>
-        <label class="field"><span id="agent-label">Task</span>
-          <textarea rows="4" name="prompt" required maxlength="16000" placeholder="What should Codex work on?"></textarea>
-        </label>
-        <div class="actions"><button id="agent-send">Start task</button></div>
-      </form>
-      <noscript>Enable JavaScript for live Codex tasks.</noscript>
+      </div>
+      <div class="agents-header-right">
+        <span id="agent-connection" class="pill warn" role="status" hidden></span>
+        <span id="agent-status-pill" class="pill" hidden></span>
+      </div>
+    </header>
+
+    <div id="agent-stream" class="agents-stream" tabindex="0" aria-label="Task activity">
+      <div class="agents-stream-inner">
+        <div id="agent-error" class="callout danger" role="alert" hidden></div>
+
+        <div id="agent-setup" class="panel" hidden>
+          <h2>Choose projects on your Mac</h2>
+          <p>Set <code>ORBIT_CODEX_PROJECTS</code> in Orbit’s <code>.env</code> to the absolute path of a trusted project, then restart Orbit. Separate multiple paths with a colon, and sign in with <code>codex login</code> on your Mac.</p>
+          <pre><code>ORBIT_CODEX_PROJECTS=/Users/you/projects/my-app</code></pre>
+        </div>
+
+        <div id="agent-intro" class="agents-intro" hidden>
+          <span class="brand-mark" aria-hidden="true">{agents_ico}</span>
+          <h2>Run Codex on your Mac</h2>
+          <p class="muted">Start a coding task, watch live command and file progress, and approve actions from desktop or mobile.</p>
+          <div class="agents-starters">
+            <button type="button" class="chat-starter" data-prompt="Check git status and summarize recent commits and uncommitted changes.">Git status &amp; summary</button>
+            <button type="button" class="chat-starter" data-prompt="Run the test suite and explain any failures.">Run tests</button>
+            <button type="button" class="chat-starter" data-prompt="Review the current branch changes for bugs or edge cases.">Review changes</button>
+          </div>
+        </div>
+
+        <div id="agent-feed" class="agents-feed"></div>
+        <noscript><div class="callout warn">Enable JavaScript for live Codex tasks.</div></noscript>
+      </div>
+    </div>
+
+    <div class="agents-dock">
+      <div class="agents-dock-inner">
+        <a id="agent-active" class="attention-item agents-active-banner" hidden>
+          <span class="attention-item-left"><span class="agents-dot is-running" aria-hidden="true"></span><span id="agent-active-text"></span></span>
+          <span class="attention-cta">Open →</span>
+        </a>
+
+        <div id="agent-requests" class="agents-requests"></div>
+
+        <div id="agent-bar" class="agents-bar" hidden>
+          <div class="agents-bar-status">
+            <span class="agents-spinner" aria-hidden="true"></span>
+            <strong id="agent-status" role="status"></strong>
+          </div>
+          <button id="agent-stop" class="btn-danger-soft btn-sm" type="button">Stop</button>
+        </div>
+
+        <form id="agent-compose" class="composer agents-composer" hidden>
+          <input type="hidden" name="csrf" value="{csrf}">
+          <label class="sr-only" for="agent-prompt" id="agent-label">Task</label>
+          <textarea id="agent-prompt" rows="2" name="prompt" required maxlength="16000" placeholder="What should Codex work on?"></textarea>
+          <div class="composer-bar">
+            <div id="agent-settings" class="agents-settings">
+              <label class="composer-select">
+                <span>Project</span>
+                <select name="project" aria-label="Project">{options}</select>
+              </label>
+              <label class="composer-select">
+                <span>Sandbox</span>
+                <select name="mode" aria-label="Sandbox mode">
+                  <option value="read">Read only</option>
+                  <option value="edit">Workspace write</option>
+                </select>
+              </label>
+            </div>
+            <button id="agent-send" class="composer-send">Start task</button>
+          </div>
+        </form>
+        <p id="agent-scope" class="agents-footnote" hidden></p>
+      </div>
     </div>
   </div>
 </section>
+
+<div id="agents-drawer" popover class="sheet sheet-left">
+  <div class="sheet-panel">
+    <div class="sheet-head">
+      <strong>Tasks</strong>
+      <button type="button" class="sheet-close" popovertarget="agents-drawer" popovertargetaction="hide" aria-label="Close tasks">{close_ico}</button>
+    </div>
+    <a class="button btn-block" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
+    <div class="agents-list-label">Recent tasks</div>
+    <nav id="agent-list-mobile" class="agents-list" aria-label="Task history"></nav>
+  </div>
+</div>

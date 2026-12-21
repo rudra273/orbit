@@ -1285,7 +1285,13 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
     }
     let (status, headers, agents) = send(&app, get("/ui/agents", cookie)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(agents.contains("agent-compose") && agents.contains("script nonce="));
+    assert!(
+        agents.contains("class=\"is-agents\"")
+            && agents.contains("agent-compose")
+            && agents.contains("agents-drawer")
+            && agents.contains("href=\"/ui/agents\" aria-current=page")
+            && agents.contains("script nonce=")
+    );
     assert!(
         headers[header::CONTENT_SECURITY_POLICY]
             .to_str()
