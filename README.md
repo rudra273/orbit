@@ -300,6 +300,22 @@ The helper temporarily sets the system-wide macOS `SleepDisabled` flag via `pmse
 
 The helper also restores sleep on server disconnect or a missed heartbeat (6.5 seconds). Losing the phone connection alone does not end a session. A recovery marker in `/var/db/orbit-lid.active` tells the helper to restore sleep after a crash or restart. If restoration is uncertain, open the lid and check `pmset -g` for `SleepDisabled 0`. If Orbit left it at 1, stop the session and run `sudo pmset -a disablesleep 0` on the Mac, then verify again. Avoid changing this flag from other utilities during a session.
 
+## Orbit Live
+
+Orbit Live gives a fully signed-in owner control of the Mac’s main display. Anyone at the Mac can see the same screen and actions. Limited My Mac pairing does not grant desktop access.
+
+1. On macOS 14 or newer, run `make live-install` and open `~/Applications/Orbit Live.app`. Choose **Request permissions** and enable Orbit Live under both **Accessibility** and **Screen & System Audio Recording** in System Settings → Privacy & Security. Check these permissions again if you rebuild the locally signed app.
+2. Keep the Mac awake and unlocked. On your phone, use Orbit’s private HTTPS address and open **More → Orbit Live**. Verify your identity within five minutes of starting, then choose **Start live session**.
+3. Tap to click, double-tap to open, hold to right-click, or swipe to scroll. Pinch to zoom and swipe to pan. **Scroll** scrolls while zoomed. **Drag** moves an item with the next gesture. **Fit** resets zoom. Rotate for landscape. Full screen and automatic rotation depend on the browser.
+4. Tap the destination field, choose **Keyboard**, type, then tap **Send**. Sending an empty field presses Return. Use the shortcut row for arrows and Mac shortcuts.
+5. Tap **End**, click **Orbit Live · Stop** in the Mac menu bar, or press **Control–Option–Escape** on the Mac. End clears the phone display immediately and waits for the Mac helper to exit. If the phone cannot confirm shutdown, check the Mac menu bar. Leaving the page requests shutdown too. A lost connection expires after 15 seconds without frame requests. Only one browser can control the Mac at once, for up to 15 minutes.
+
+The shortcut bar uses the default macOS shortcuts. **Apps** switches to the previous app (⌘ Tab), **Windows** shows the current app’s windows (Control ↓), **Mission** opens Mission Control (Control ↑), and **Spotlight** opens search (⌘ Space). Tap the arrows to change desktops. Swipe three fingers left for the next desktop, right for the previous one, up for Mission Control, or down for app windows. Desktop switching needs another Space in that direction.
+
+The helper streams JPEG frames at up to 12 fps through the existing Orbit connection. Orbit keeps only the latest frame in memory and streams no audio. To test, open a blank TextEdit document on the Mac, tap inside it on your phone, send a short message, pinch, rotate and tap **End**. Confirm the menu bar indicator disappears.
+
+Run `node --test crates/orbit-server/tests/live.test.cjs` for the simulated phone gestures. The installer runs the Swift coordinate checks.
+
 ## My Mac over Tailscale
 
 On the Mac, install Rust, Xcode Command Line Tools (including Python 3), and Docker with Compose. Start Docker. Install Tailscale on both the Mac and phone and sign in to the same tailnet. Enable MagicDNS and allow HTTPS certificates when Tailscale prompts you. The phone needs access to this Mac on TCP port 8787 under your tailnet’s access rules. [Install Tailscale](https://tailscale.com/download) · [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)

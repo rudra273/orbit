@@ -50,6 +50,7 @@ pub struct AppState {
     /// The owner's signed-in UI sessions.
     pub ui: ui::security::Owner,
     pub agents: ui::agents::Agents,
+    pub live: ui::live::Live,
     pub mac: ui::mac::Mac,
     pub tailscale: tailscale::MobileAccess,
     pub ui_setup: Option<ui::clients::LocalSetup>,
@@ -82,6 +83,7 @@ impl AppState {
             issuer,
             ui: ui::security::Owner::new(pool, tenant),
             agents: Default::default(),
+            live: Default::default(),
             mac: Default::default(),
             tailscale: Default::default(),
             ui_setup: None,

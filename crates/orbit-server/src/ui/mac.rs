@@ -618,10 +618,15 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
         mobile_panel(&s, &headers, &session, "mac")
     };
 
+    let live = if mobile {
+        ""
+    } else {
+        "<a class=button href='/ui/live'>Orbit Live</a>"
+    };
     let body = format!(
         "<header class=page-head><div class=page-head-main><p class=eyebrow>Remote control</p><h1>My Mac</h1>\
          <p class=lede>Answer Codex tool approvals, check thermals, and manage Tailscale mobile access and sleep.</p></div>\
-         <form method=post action='/ui/mac/check'><input type=hidden name=csrf value=\"{csrf}\">\
+         {live}<form method=post action='/ui/mac/check'><input type=hidden name=csrf value=\"{csrf}\">\
          <button>{refresh_ico}<span>Check performance</span></button></form></header>\
          {approvals_block}\
          {mobile_section}\

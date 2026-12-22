@@ -16,6 +16,7 @@ pub mod clients;
 pub(crate) mod components;
 mod embeddings;
 pub(crate) mod icons;
+pub mod live;
 pub mod mac;
 pub(crate) mod mac_pair;
 pub mod page;
@@ -45,6 +46,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .merge(agents::router())
         .merge(security::router())
         .merge(mac::router())
+        .merge(live::router())
         .merge(chat::router())
         .merge(clients::router())
         .merge(backups::router())
@@ -246,6 +248,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
         nav_link("/ui/agents", icons::AGENTS, "Agents", is_agents, agents_dot),
         nav_link("/ui/brain", icons::BRAIN, "Brain", is_brain, ""),
         nav_link("/ui/review", icons::REVIEW, "Review", is_review, &review_badge),
+        nav_link("/ui/live", icons::MAC, "Orbit Live", false, ""),
         nav_link("/ui/mac", icons::MAC, "My Mac", is_mac, mac_dot),
     ]
     .concat();
@@ -273,6 +276,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     };
 
     let more_items = [
+        sheet_link("/ui/live", icons::MAC, "Orbit Live", false, ""),
         sheet_link("/ui", icons::HOME, "Home", is_home, ""),
         "<div class=sheet-section>Memory</div>".to_string(),
         sheet_link("/ui/review", icons::REVIEW, "Review queue", is_review, &review_badge),

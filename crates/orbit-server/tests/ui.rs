@@ -752,6 +752,11 @@ async fn phone_pairing_is_single_use_and_scoped_to_my_mac() {
         StatusCode::SEE_OTHER
     );
     assert_eq!(send(&app, get("/ui/agents", c)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(send(&app, get("/ui/live", c)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(
+        send(&app, post("/ui/live", c, &[("action", "start")])).await.0,
+        StatusCode::SEE_OTHER
+    );
     assert_eq!(send(&app, get("/ui/agents/state", c)).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(
         send(&app, post("/ui/agents/history", c, &[("action", "list")])).await.0,
@@ -1288,6 +1293,7 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     for path in [
         "/ui/agents",
+        "/ui/live",
         "/ui/chat",
         "/ui/brain",
         "/ui/review",
@@ -1676,6 +1682,22 @@ async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    let (_, _, page) = send(&app, get("/ui/live", cookie)).await;
+    assert!(page.contains(r#"id="start" hidden"#) && page.contains("/ui/login?verify=live"));
+    let (status, headers, _) = send(&app, post("/ui/live", cookie, &[("csrf", &csrf), ("action", "start")])).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(headers["x-orbit-verify"], "live");
+    let (_, _, login) = send(&app, get("/ui/login?verify=live", cookie)).await;
+    assert!(login.contains("name=destination value=live"));
+    let (_, headers, _) = send(
+        &app,
+        post("/ui/login", None, &[("owner_key", OWNER_KEY), ("destination", "live")]),
+    )
+    .await;
+    assert_eq!(headers[header::LOCATION], "/ui/live");
+    let fresh = headers[header::SET_COOKIE].to_str().unwrap().split(';').next();
+    let (_, _, live) = send(&app, get("/ui/live", fresh)).await;
+    assert!(live.contains(r#"id="verify" hidden"#) && !live.contains(r#"id="start" hidden"#));
     assert_eq!(
         send(
             &app,

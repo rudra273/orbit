@@ -1,0 +1,58 @@
+<style>{css}</style>
+<main id="live" data-csrf="{csrf}">
+  <section id="lobby">
+    <header>{brand}<a class="button secondary" href="/ui/mac">My Mac</a></header>
+    <article>
+      <div class="mark"><svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"><rect x="4" y="7" width="39" height="27" rx="4"/><path d="M19 34v6m-7 0h14M26 20l15 8-7 2 5 9-4 2-5-9-5 5z" fill="var(--accent-soft)"/></svg></div>
+      <p class="eyebrow">Remote desktop</p>
+      <h1>Orbit Live</h1>
+      <p>See and control your Mac’s main display. Keep the Mac awake and unlocked. Anyone nearby can see your actions.</p>
+      <button id="start" {start_hidden} class="btn-lg btn-block">Start live session</button>
+      <div id="notice" role="status"></div>
+      <div id="verify" {verify_hidden}>
+        <p>To control your Mac, verify your identity first. You’ll return here to start the session within five minutes.</p>
+        <a class="button btn-lg btn-block" href="/ui/login?verify=live">Verify to use Orbit Live</a>
+      </div>
+      <details><summary>Set up the Mac</summary>
+        <p>Open Orbit Live in your Mac’s Applications folder. Allow Accessibility and Screen &amp; System Audio Recording in Privacy &amp; Security. No audio is streamed.</p>
+      </details>
+      <details><summary>Touch controls</summary><p>Tap to click. Hold for right-click. Slide one finger to scroll, or pan when zoomed. Pinch to zoom. Choose Drag to move an item. Swipe three fingers left for the next desktop or right for the previous one. Swipe up for Mission Control or down for the current app’s windows. Rotate your phone for landscape.</p></details>
+      <p class="muted">Sessions end after 15 minutes or when you leave the page. On the Mac, click the red menu bar item or press Control–Option–Escape to stop.</p>
+    </article>
+    <noscript>Enable JavaScript to use Live.</noscript>
+  </section>
+  <section id="viewer" hidden>
+    <header><span class="signal"><i></i> Live</span><span id="quality" role="status">Connecting…</span>
+      <button id="expand">Full screen</button><button id="end">End</button>
+    </header>
+    <div id="stage"><canvas id="desktop" aria-label="Remote Mac desktop"></canvas><span id="waiting">Waiting for your Mac…</span></div>
+    <div id="tray">
+      <div id="shortcuts" class="tools" role="group" aria-label="Mac shortcuts">
+        <button data-key="Left" data-mod="ctrl" aria-label="Previous desktop" title="Previous desktop">←</button>
+        <button data-key="Tab" data-mod="cmd" title="Switch to previous app">Apps</button>
+        <button data-key="Down" data-mod="ctrl" title="Show this app’s windows">Windows</button>
+        <button data-key="Up" data-mod="ctrl" aria-label="Mission Control" title="Mission Control">Mission</button>
+        <button data-key="Space" data-mod="cmd">Spotlight</button>
+        <button data-key="Right" data-mod="ctrl" aria-label="Next desktop" title="Next desktop">→</button>
+      </div>
+      <div class="tools">
+        <button id="keyboard" aria-pressed="false">Keyboard</button>
+        <button id="drag" aria-pressed="false">Drag</button>
+        <button id="scroll" aria-pressed="false">Scroll</button>
+        <button id="minus" aria-label="Zoom out">−</button>
+        <button id="fit">Fit</button>
+        <button id="plus" aria-label="Zoom in">+</button>
+      </div>
+      <div id="keys" hidden>
+        <div class="tools">
+          <button data-key="Escape">Esc</button><button data-key="Tab">Tab</button>
+          <button data-key="Left">←</button><button data-key="Up">↑</button><button data-key="Down">↓</button><button data-key="Right">→</button>
+          <button data-key="Backspace">⌫</button><button data-key="Enter">Return</button>
+          <button data-key="a">⌘A</button><button data-key="c">⌘C</button><button data-key="v">⌘V</button><button data-key="z">⌘Z</button>
+          <button data-key="f">⌘F</button><button data-key="s">⌘S</button><button data-key="t">⌘T</button><button data-key="w">⌘W</button>
+        </div>
+        <form id="typing"><button id="hideKeys" type="button">Done</button><input id="words" aria-label="Type on Mac" placeholder="Type on Mac" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="1024"><button>Send</button></form>
+      </div>
+    </div>
+  </section>
+</main>

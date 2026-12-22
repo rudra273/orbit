@@ -70,3 +70,7 @@ lid-install: lid-test
 
 lid-uninstall:
 	sudo /bin/sh mac/lid-service.sh uninstall "$$(id -u)"
+
+.PHONY: live-install
+live-install:   ## build and install the optional Orbit Live app on this Mac
+	sh mac/live-install.sh

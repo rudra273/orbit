@@ -268,6 +268,20 @@ pub(super) async fn login_page(State(s): State<Arc<AppState>>, h: HeaderMap, Que
             keys::control(&s, &h, false),
         )
     };
+    let live = q.get("verify").is_some_and(|v| v == "live");
+    let destination = if live {
+        "<input type=hidden name=destination value=live>"
+    } else {
+        ""
+    };
+    let (heading, subtitle) = if live && !first {
+        (
+            "Verify for Orbit Live",
+            "After sign-in, you’ll return to Orbit Live to start sharing your Mac.",
+        )
+    } else {
+        (heading, subtitle)
+    };
     let remember = if first && password.is_empty() && recovery.is_empty() {
         String::new()
     } else {
@@ -289,7 +303,7 @@ pub(super) async fn login_page(State(s): State<Arc<AppState>>, h: HeaderMap, Que
              <h1>{heading}</h1>\
              <p class=muted style=\"font-size:.9rem\">{subtitle}</p>\
              <form method=post action='/ui/login' class=owner-login>\
-               {passkey}{remember}\
+               {destination}{passkey}{remember}\
                <p role=status id=feedback class=muted style=\"font-size:.86rem;margin:0\"></p>\
                {password}{recovery}\
              </form>\
@@ -340,7 +354,12 @@ pub(super) async fn login(State(s): State<Arc<AppState>>, h: HeaderMap, RawForm(
         f.contains_key("remember"),
         method,
         None,
-        Redirect::to("/ui").into_response(),
+        Redirect::to(if f.get("destination").is_some_and(|v| v == "live") {
+            "/ui/live"
+        } else {
+            "/ui"
+        })
+        .into_response(),
     )
     .await
 }

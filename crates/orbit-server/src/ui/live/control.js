@@ -1,0 +1,305 @@
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const stage = $("stage"), canvas = $("desktop"), ctx = canvas.getContext("2d");
+  const csrf = $("live").dataset.csrf;
+  const limit = (x,a,b) => Math.max(a,Math.min(b,x));
+  let live = null, zoom = 1, left = 0, top = 0, width = 0, height = 0;
+  let mode = "", gesture, pinch, swipe, lastTap, hold;
+  const fingers = new Map();
+
+  function layout(z = zoom, anchor, destination) {
+    if (!canvas.width || !stage.clientWidth || !stage.clientHeight) return;
+    const w = stage.clientWidth, h = stage.clientHeight;
+    const s = Math.min(w/canvas.width,h/canvas.height);
+    const center = {x:w/2,y:h/2};
+    const from = anchor || center, to = destination || from;
+    const u = width ? (from.x-left)/width : .5, v = height ? (from.y-top)/height : .5;
+    zoom = limit(z,1,6);
+    width = canvas.width*s*zoom;
+    height = canvas.height*s*zoom;
+    left = width <= w ? (w-width)/2 : limit(to.x-u*width,w-width,0);
+    top = height <= h ? (h-height)/2 : limit(to.y-v*height,h-height,0);
+    canvas.style.transform = 'translate('+left+'px,'+top+'px) scale('+(s*zoom)+')';
+    $("fit").textContent = zoom === 1 ? "Fit" : zoom.toFixed(1)+"×";
+  }
+  function remote(p, clamp=false) {
+    const x = (p.x-left)/width, y = (p.y-top)/height;
+    if (!width || !height || (!clamp && (x<0 || x>1 || y<0 || y>1))) return null;
+    return {x:limit(x,0,1),y:limit(y,0,1)};
+  }
+  const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+  function pair() {
+    const [a,b] = fingers.values();
+    return {size:Math.max(1,distance(a,b)),center:{x:(a.x+b.x)/2,y:(a.y+b.y)/2}};
+  }
+  function local(e) {
+    const r = stage.getBoundingClientRect();
+    return {x:e.clientX-r.left,y:e.clientY-r.top};
+  }
+  function request(action, data={}, signal, keepalive=false) {
+    return fetch("/ui/live",{method:"POST",cache:"no-store",keepalive,signal,
+      body:new URLSearchParams({csrf,action,...data})});
+  }
+  async function check(response) {
+    if (response.redirected) throw Error("Sign in again to start Live.");
+    if (!response.ok) {
+      if (response.headers.get("x-orbit-verify") === "live") {
+        $("start").hidden = true;
+        $("verify").hidden = false;
+        throw Error("Your verification expired.");
+      }
+      const text = await response.text();
+      throw Error(!text || text.startsWith("<") ? "Live session ended. Reconnect to try again." : text);
+    }
+    return response;
+  }
+  let closing, leftPage = false;
+  async function stopRemote(id, message) {
+    try {
+      const res = await request("end",{id},AbortSignal.timeout(5000),true);
+      if (res.status === 204 || res.status === 410) return message;
+    } catch { /* The server also expires sessions without frame requests. */ }
+    return "Disconnected. Mac shutdown unconfirmed. Check the Mac’s Stop button. Idle sessions expire after 15 seconds.";
+  }
+  function end(message="Session ended.") {
+    const session = live;
+    live = null;
+    if (session) {
+      session.abort.abort();
+      session.queue.length = 0;
+      closing = stopRemote(session.id, message).then(result => {
+        $("notice").textContent = result;
+        closing = null;
+        $("start").disabled = false;
+      });
+    }
+    clearTimeout(hold);
+    fingers.clear();
+    gesture = pinch = swipe = lastTap = null;
+    setMode("");
+    keyboard(false);
+    $("viewer").hidden = true;
+    $("lobby").hidden = false;
+    $("waiting").hidden = false;
+    $("quality").textContent = "Connecting…";
+    $("notice").textContent = session ? "Ending session…" : message;
+    canvas.width = canvas.height = width = height = 0;
+    zoom = 1;
+    if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+  }
+  async function frames(session) {
+    let after = "0", last = performance.now(), count = 0;
+    while (live === session) {
+      const res = await check(await request("frame",{id:session.id,after},
+        AbortSignal.any([session.abort.signal,AbortSignal.timeout(10000)])));
+      if (live !== session) return;
+      if (res.status === 204) {
+        if (!session.ready && performance.now()-last>9000) throw Error("No display frames. Check Screen Recording and wake your Mac.");
+        $("quality").textContent = "Connected";
+        continue;
+      }
+      after = res.headers.get("x-orbit-frame");
+      const image = await createImageBitmap(await res.blob());
+      if (live !== session) { image.close(); return; }
+      if (canvas.width !== image.width || canvas.height !== image.height) {
+        canvas.width = image.width;
+        canvas.height = image.height;
+        layout(1);
+      }
+      ctx.drawImage(image,0,0);
+      image.close();
+      session.ready = true;
+      $("waiting").hidden = true;
+      count++;
+      const now = performance.now();
+      if (now-last>=1000 || after === "1") {
+        $("quality").textContent = now-last>=1000 ? Math.round(count*1000/(now-last))+" fps" : "Connected";
+        last = now; count = 0;
+      }
+    }
+  }
+  $("start").onclick = async () => {
+    if (live || closing || $("start").disabled) return;
+    leftPage = false;
+    $("start").disabled = true;
+    $("verify").hidden = true;
+    $("notice").textContent = "Connecting to the Mac…";
+    let session;
+    try {
+      const res = await check(await request("start",{},AbortSignal.timeout(12000)));
+      const {id} = await res.json();
+      live = session = {id,abort:new AbortController(),ready:false,seq:0,queue:[],sending:false};
+      if (leftPage || document.hidden) {end();return;}
+      $("viewer").hidden = false;
+      $("lobby").hidden = true;
+      await frames(session);
+    } catch (err) {
+      if (!session || live === session) end(err.message);
+    } finally { if (!closing && !live) $("start").disabled = false; }
+  };
+  function leave() {
+    leftPage = true;
+    if (live) end();
+  }
+  $("end").onclick = leave;
+  window.addEventListener("pagehide",leave);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden) leave();});
+
+  // Serialize batches. Never replay a click or a keystroke after a network failure.
+  async function input(event) {
+    const s = live;
+    if (!s?.ready) return;
+    const tail = s.queue.at(-1);
+    if (tail?.kind === "move" && event.kind === "move") s.queue.pop();
+    if (tail?.kind === "scroll" && event.kind === "scroll") {
+      tail.dx = limit(tail.dx+event.dx,-800,800);
+      tail.dy = limit(tail.dy+event.dy,-800,800);
+    } else {
+      if (s.queue.length >= 64) { end("Connection too slow. Session stopped."); return; }
+      s.queue.push(event);
+    }
+    if (s.sending) return;
+    s.sending = true;
+    try {
+      while (live === s && s.queue.length) {
+        const events = s.queue.splice(0,Math.min(16,s.queue.length));
+        await check(await request("input",{id:s.id,seq:++s.seq,events:JSON.stringify(events)},
+          AbortSignal.any([s.abort.signal,AbortSignal.timeout(4000)])));
+      }
+    } catch(err) { if (live === s) end(err.message); }
+    finally { s.sending = false; }
+  }
+  function setMode(next) {
+    mode = next;
+    for (const name of ["scroll","drag"]) $(name).setAttribute("aria-pressed",String(mode===name));
+  }
+  for (const name of ["scroll","drag"]) $(name).onclick = () => setMode(mode===name ? "" : name);
+  // Reserve the entire contact sequence once a third finger joins. Never
+  // turn the remaining fingers into a pinch or a tap as they lift.
+  function finishSwipe() {
+    const deltas = Array.from(swipe, ([id, start]) => {
+      const p = fingers.get(id);
+      return {x:p.x-start.x, y:p.y-start.y};
+    });
+    const average = axis => deltas.reduce((sum,p)=>sum+p[axis],0)/3;
+    const x = average("x"), y = average("y");
+    const horizontal = Math.abs(x) > Math.abs(y);
+    const axis = horizontal ? "x" : "y", delta = horizontal ? x : y;
+    if (Math.abs(delta) < 48 || Math.abs(delta) < 1.6*Math.abs(horizontal ? y : x)) return;
+    if (!deltas.every(p => p[axis]*Math.sign(delta) >= 25)) return;
+    const key = horizontal ? (x<0 ? "Right" : "Left") : (y<0 ? "Up" : "Down");
+    input({kind:"key",key,modifiers:["ctrl"]});
+  }
+  stage.oncontextmenu = e => e.preventDefault();
+  stage.onpointerdown = e => {
+    if (!live?.ready) return;
+    e.preventDefault();
+    stage.setPointerCapture(e.pointerId);
+    const p = local(e), pos = remote(p);
+    fingers.set(e.pointerId,p);
+    clearTimeout(hold);
+    if (fingers.size > 1) {
+      if (gesture?.drag) {input({kind:"up"}); setMode("");}
+      gesture = lastTap = null;
+      if (swipe || fingers.size >= 3) {
+        swipe = !swipe && fingers.size === 3 ? new Map(fingers) : true;
+        pinch = null;
+      } else pinch = pair();
+      return;
+    }
+    if (!pos) return;
+    gesture = {start:p,prev:p,pos,drag:mode==="drag",moved:false};
+    if (e.button===2) { input({kind:"right",...pos}); gesture=null; return; }
+    if (gesture.drag) input({kind:"down",...pos});
+    else hold = setTimeout(()=>{
+      if (gesture && !gesture.moved) {input({kind:"right",...pos});gesture=null;}
+    },550);
+  };
+  stage.onpointermove = e => {
+    if (!fingers.has(e.pointerId)) return;
+    const p = local(e);
+    fingers.set(e.pointerId,p);
+    if (pinch && fingers.size>1) {
+      const next = pair();
+      layout(zoom*next.size/pinch.size,pinch.center,next.center);
+      pinch = next;
+      return;
+    }
+    if (!gesture) return;
+    const g = gesture;
+    if (!g.drag && !g.moved && distance(p,g.start)<6) return;
+    clearTimeout(hold);
+    g.moved = true;
+    if (g.drag) input({kind:"move",...remote(p,true)});
+    else if (mode==="scroll" || zoom===1) {
+      input({kind:"scroll",...g.pos,dx:limit(Math.round((p.x-g.prev.x)*2),-800,800),
+        dy:limit(Math.round((p.y-g.prev.y)*2),-800,800)});
+    } else layout(zoom,g.prev,p);
+    g.prev = p;
+  };
+  function finish(e) {
+    if (!fingers.has(e.pointerId)) return;
+    if (swipe) {
+      if (swipe !== true && e.type === "pointerup") finishSwipe();
+      fingers.delete(e.pointerId);
+      swipe = fingers.size ? true : null;
+      return;
+    }
+    fingers.delete(e.pointerId);
+    clearTimeout(hold);
+    if (fingers.size<2) pinch=null;
+    const g=gesture;
+    gesture=null;
+    if (!g) return;
+    if (g.drag) {input({kind:"up"}); setMode("");}
+    else if (!g.moved && e.type==="pointerup") {
+      const now=performance.now();
+      const twice=lastTap && now-lastTap.time<400 && distance(g.start,lastTap.p)<20;
+      input({kind:"click",...g.pos,count:twice?2:1});
+      lastTap=twice ? null : {time:now,p:g.start};
+    }
+  }
+  stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = finish;
+  $("plus").onclick = () => layout(zoom*1.5);
+  $("minus").onclick = () => layout(zoom/1.5);
+  $("fit").onclick = () => layout(1);
+  new ResizeObserver(()=>{if(live?.ready) layout(1);}).observe(stage);
+  $("expand").onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else {await $("viewer").requestFullscreen(); await screen.orientation?.lock?.("landscape");}
+    } catch { $("quality").textContent = "Rotate phone"; }
+  };
+  document.addEventListener("fullscreenchange",()=>{$("expand").textContent = document.fullscreenElement?"Exit full":"Full screen";});
+  function keyboard(on) {
+    $("keys").hidden = !on;
+    $("keyboard").setAttribute("aria-pressed",String(on));
+    if (on) $("words").focus();
+    else { $("words").blur(); $("words").value=""; }
+  }
+  $("keyboard").onclick = () => keyboard($("keys").hidden);
+  $("hideKeys").onclick = () => keyboard(false);
+  $("typing").onsubmit = e => {
+    e.preventDefault();
+    const text = $("words").value;
+    if (!live?.ready) return;
+    if (text) input({kind:"text",text});
+    else input({kind:"key",key:"Enter",modifiers:[]});
+    $("words").value="";
+    $("words").focus();
+  };
+  for (const button of document.querySelectorAll("[data-key]")) {
+    const key = button.dataset.key;
+    button.onpointerdown = e=>e.preventDefault();
+    const modifier = button.dataset.mod || (key.length===1 ? "cmd" : null);
+    button.onclick = ()=>input({kind:"key",key,modifiers:modifier?[modifier]:[]});
+  }
+  function viewport() {
+    $("viewer").style.height = (window.visualViewport?.height || window.innerHeight)+"px";
+    $("viewer").style.top = (window.visualViewport?.offsetTop || 0)+"px";
+  }
+  window.visualViewport?.addEventListener("resize",viewport);
+  window.visualViewport?.addEventListener("scroll",viewport);
+  viewport();
+})();
