@@ -2,7 +2,8 @@
 <section id="agents" class="agents">
   <aside class="agents-sidebar" aria-label="Tasks">
     <a class="button btn-block agents-new-btn" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
-    <div class="agents-list-label">Recent tasks</div>
+    <a class="button secondary" href="/ui/agents?history">Past chats</a>
+    <div class="agents-list-label">Tasks</div>
     <nav id="agent-list-desktop" class="agents-list" aria-label="Task history"></nav>
   </aside>
 
@@ -16,6 +17,8 @@
         </div>
       </div>
       <div class="agents-header-right">
+        <a class="tag" href="/ui/agents?history" id="agent-browse">Past chats</a>
+        <a href="/ui/settings/projects" class="tag" id="agent-manage">Projects</a>
         <span id="agent-connection" class="pill warn" role="status" hidden></span>
         <span id="agent-status-pill" class="pill" hidden></span>
       </div>
@@ -23,13 +26,22 @@
 
     <div id="agent-stream" class="agents-stream" tabindex="0" aria-label="Task activity">
       <div class="agents-stream-inner">
-        <div id="agent-error" class="callout danger" role="alert" hidden></div>
+
 
         <div id="agent-setup" class="panel" hidden>
-          <h2>Choose projects on your Mac</h2>
-          <p>Set <code>ORBIT_CODEX_PROJECTS</code> in Orbit’s <code>.env</code> to the absolute path of a trusted project, then restart Orbit. Separate multiple paths with a colon, and sign in to each agent on your Mac.</p>
-          <pre><code>ORBIT_CODEX_PROJECTS=/Users/you/projects/my-app</code></pre>
+          <h2>Choose a project</h2>
+          <p>Add a trusted Mac folder or enable this agent in <a href="/ui/settings/projects">Projects</a>.</p>
         </div>
+        <section id="agent-history" hidden>
+          <p class="muted" id="agent-history-hint"></p>
+          <input type="search" id="agent-filter" aria-label="Search chats" placeholder="Search by title" hidden>
+          <p id="agent-history-status" role="status" class="muted"></p>
+          <div id="agent-results"></div>
+        </section>
+        <section id="agent-dashboard" hidden>
+          <h2 class="agents-list-label">Active tasks</h2>
+          <nav id="agent-running" aria-label="Running tasks"></nav>
+        </section>
 
         <div id="agent-intro" class="agents-intro" hidden>
           <span class="brand-mark" aria-hidden="true">{agents_ico}</span>
@@ -54,6 +66,7 @@
           <span class="attention-cta">Open →</span>
         </a>
 
+        <div id="agent-error" class="callout danger" role="alert" hidden></div>
         <div id="agent-requests" class="agents-requests"></div>
 
         <div id="agent-bar" class="agents-bar" hidden>
@@ -71,16 +84,16 @@
           <div class="composer-bar">
             <div id="agent-settings" class="agents-settings">
               <label class="composer-select">
+                <span>Project</span>
+                <select name="project" aria-label="Project">{options}</select>
+              </label>
+              <label class="composer-select">
                 <span>Agent</span>
                 <select name="provider" aria-label="Coding agent">
                   <option value="codex">Codex</option>
                   <option value="claude">Claude Code</option>
                   <option value="antigravity">Antigravity</option>
                 </select>
-              </label>
-              <label class="composer-select">
-                <span>Project</span>
-                <select name="project" aria-label="Project">{options}</select>
               </label>
               <label class="composer-select">
                 <span>Mode</span>
@@ -106,7 +119,9 @@
       <button type="button" class="sheet-close" popovertarget="agents-drawer" popovertargetaction="hide" aria-label="Close tasks">{close_ico}</button>
     </div>
     <a class="button btn-block" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
-    <div class="agents-list-label">Recent tasks</div>
+    <a class="button secondary" href="/ui/settings/projects">Manage projects</a>
+    <a class="button secondary" href="/ui/agents?history">Past chats</a>
+    <div class="agents-list-label">Tasks</div>
     <nav id="agent-list-mobile" class="agents-list" aria-label="Task history"></nav>
   </div>
 </div>

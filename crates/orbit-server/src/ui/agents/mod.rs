@@ -1,6 +1,9 @@
 //! Owner-only agent conversations. A turn belongs to the server, never to a browser connection.
 mod codex;
+mod history;
 mod interactive;
+mod projects;
+use projects::Project;
 
 use super::{checked, esc, icons, render_layout, signed_in, to_login};
 use crate::AppState;
@@ -15,6 +18,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -23,19 +27,24 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub struct Agents {
-    projects: Vec<PathBuf>,
+    home: PathBuf,
     file: Option<PathBuf>,
     state: Mutex<Registry>,
 }
 
 #[derive(Default)]
 struct Registry {
-    // Newest first. Only the first conversation may have an active turn.
+    projects: Vec<Project>,
     chats: Vec<Chat>,
-    active: Option<mpsc::UnboundedSender<Control>>,
-    pending: Vec<Approval>,
+    active: HashMap<Uuid, Active>,
     revision: u64,
     save_failed: bool,
+}
+
+struct Active {
+    tx: mpsc::UnboundedSender<Control>,
+    pending: Vec<Approval>,
+    writer: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,30 +104,29 @@ impl Agents {
     /// Live status for navigation indicators: `(has_active_turn, pending_approvals)`.
     pub fn nav_status(&self) -> (bool, usize) {
         let state = self.state.lock().unwrap();
-        (state.active.is_some(), state.pending.len())
+        (
+            !state.active.is_empty(),
+            state.active.values().map(|a| a.pending.len()).sum(),
+        )
     }
 
     pub fn configure(&mut self, tenant: Uuid) -> Result<()> {
-        let Some(paths) = std::env::var_os("ORBIT_CODEX_PROJECTS").filter(|s| !s.is_empty()) else {
+        let Some(home) = std::env::var_os("HOME") else {
             return Ok(());
         };
-        let home = PathBuf::from(std::env::var_os("HOME").context("Missing HOME")?);
-        for path in std::env::split_paths(&paths) {
-            ensure!(
-                path.is_absolute() && path.is_dir(),
-                "Invalid ORBIT_CODEX_PROJECTS folder {}",
-                path.display()
-            );
-            let dir = path.canonicalize()?;
-            ensure!(
-                dir.parent().is_some() && dir != home,
-                "Choose individual project folders"
-            );
-            self.projects.push(dir);
-        }
-        let dir = home.join(".config/orbit/agents");
-        std::fs::create_dir_all(&dir)?;
+        self.home = PathBuf::from(home).canonicalize()?;
+        let dir = self.home.join(".config/orbit/agents");
         let file = dir.join(format!("{tenant}.json"));
+        let paths = std::env::var_os("ORBIT_CODEX_PROJECTS").unwrap_or_default();
+        let projects = projects::load(
+            &file,
+            &self.home,
+            std::env::split_paths(&paths).filter(|p| !p.as_os_str().is_empty()),
+        )?;
+        if !projects.is_empty() {
+            std::fs::create_dir_all(&dir)?;
+        }
+        self.state.get_mut().unwrap().projects = projects;
         if file.try_exists()? {
             let state = self.state.get_mut().unwrap();
             state.chats = serde_json::from_reader(std::fs::File::open(&file)?)?;
@@ -143,17 +151,51 @@ impl Agents {
         state.save_failed = write().is_err();
     }
 
-    fn update(&self, f: impl FnOnce(&mut Registry)) {
+    // Ignore late callbacks after cancellation or a newer turn in this chat.
+    fn update(&self, run: Uuid, f: impl FnOnce(&mut Chat, &mut Vec<Approval>)) {
         let mut state = self.state.lock().unwrap();
-        f(&mut state);
+        let Registry { active, chats, .. } = &mut *state;
+        let Some(task) = active.get_mut(&run) else { return };
+        if let Some(chat) = chats.iter_mut().find(|c| c.run == run) {
+            f(chat, &mut task.pending);
+            if chat.status == "Stopping" {
+                task.pending.clear();
+            }
+            state.revision += 1;
+        }
+    }
+
+    fn remember(&self, run: Uuid, thread: String) {
+        let mut state = self.state.lock().unwrap();
+        if state.active.contains_key(&run)
+            && let Some(chat) = state.chats.iter_mut().find(|c| c.run == run)
+        {
+            chat.thread = Some(thread);
+            state.revision += 1;
+            self.save(&mut state);
+        }
+    }
+
+    fn finish(&self, run: Uuid, status: &str, error: Option<String>) {
+        let mut state = self.state.lock().unwrap();
+        if state.active.remove(&run).is_none() {
+            return;
+        }
+        if let Some(chat) = state.chats.iter_mut().find(|c| c.run == run) {
+            if let Some(message) = error {
+                chat.add("Error", &message, None);
+            }
+            chat.status = status.into();
+        }
         state.revision += 1;
+        self.save(&mut state);
     }
 
     fn launch(&self, fields: &super::Form) -> Result<(Chat, String, mpsc::UnboundedReceiver<Control>)> {
         let prompt = fields.get("prompt").context("Enter a task")?.trim();
         ensure!(!prompt.is_empty() && prompt.len() <= 16000, "Enter a task up to 16 KB.");
         let mut state = self.state.lock().unwrap();
-        ensure!(state.active.is_none(), "Another turn is running. Refresh to see it.");
+        ensure!(state.active.len() < 30, "All 30 task slots are in use.");
         let mut chat = if let Some(id) = fields.get("id").filter(|id| !id.is_empty()) {
             let old = state
                 .chats
@@ -164,17 +206,21 @@ impl Agents {
                 fields.get("run") == Some(&old.run.to_string()),
                 "Conversation changed. Reload before replying."
             );
+            ensure!(
+                !state.active.contains_key(&old.run),
+                "This conversation is already running."
+            );
             old.clone()
         } else {
             let project = fields
                 .get("project")
-                .and_then(|p| self.projects.iter().find(|d| d.to_str() == Some(p)))
+                .map(PathBuf::from)
                 .context("Choose an enabled project")?;
             Chat {
                 provider: Provider::parse(fields.get("provider"))?,
                 id: Uuid::new_v4(),
                 run: Uuid::new_v4(),
-                project: project.clone(),
+                project,
                 edit: fields.get("mode").is_some_and(|m| m == "edit"),
                 thread: None,
                 title: prompt.chars().take(72).collect(),
@@ -182,18 +228,37 @@ impl Agents {
                 events: vec![],
             }
         };
+        let project = state
+            .projects
+            .iter()
+            .find(|p| p.path == chat.project && p.enabled)
+            .context("Choose an enabled project")?;
         ensure!(
-            self.projects.contains(&chat.project) && chat.project.canonicalize()? == chat.project,
+            project.allowed.contains(&chat.provider),
+            "Agent disabled for this project."
+        );
+        ensure!(
+            chat.project.is_dir() && chat.project.canonicalize()? == chat.project,
             "Project unavailable"
         );
+        // Antigravity default mode can write under the user's local rules.
+        let writer = chat.edit || chat.provider == Provider::Antigravity;
+        if writer {
+            state.check_writer(&chat)?;
+        }
         chat.run = Uuid::new_v4();
         chat.status = "Running".into();
         chat.add("You", prompt, None);
-        state.chats.retain(|c| c.id != chat.id);
-        state.chats.insert(0, chat.clone());
-        state.chats.truncate(30);
+        state.insert_chat(chat.clone())?;
         let (tx, rx) = mpsc::unbounded_channel();
-        state.active = Some(tx);
+        state.active.insert(
+            chat.run,
+            Active {
+                tx,
+                pending: vec![],
+                writer,
+            },
+        );
         state.revision += 1;
         self.save(&mut state);
         Ok((chat, prompt.to_owned(), rx))
@@ -228,32 +293,72 @@ impl Chat {
 }
 
 impl Registry {
-    fn control(&mut self, fields: &super::Form) -> Result<()> {
-        let tx = self.active.as_ref().context("This turn has ended.")?;
-        let current = &mut self.chats[0];
+    fn insert_chat(&mut self, chat: Chat) -> Result<()> {
+        if let Some(index) = self.chats.iter().position(|c| c.id == chat.id) {
+            ensure!(
+                !self.active.contains_key(&self.chats[index].run),
+                "Conversation running"
+            );
+            self.chats.remove(index);
+        } else if self.chats.len() >= 30 {
+            let index = self
+                .chats
+                .iter()
+                .rposition(|c| !self.active.contains_key(&c.run))
+                .context("All task slots are in use.")?;
+            self.chats.remove(index);
+        }
+        self.chats.insert(0, chat);
+        Ok(())
+    }
+
+    fn check_writer(&self, chat: &Chat) -> Result<()> {
         ensure!(
-            fields.get("run") == Some(&current.run.to_string()) && current.status == "Running",
-            "Stale turn"
+            !self.chats.iter().any(|c| c.id != chat.id
+                && self.active.get(&c.run).is_some_and(|a| a.writer)
+                && (chat.project.starts_with(&c.project) || c.project.starts_with(&chat.project))),
+            "Another agent can edit this folder. Wait for it to finish or use a read-only task."
         );
+        Ok(())
+    }
+
+    fn control(&mut self, fields: &super::Form) -> Result<()> {
+        let run = fields
+            .get("run")
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .context("Missing turn")?;
+        let index = self
+            .chats
+            .iter()
+            .position(|c| c.run == run && c.status == "Running")
+            .context("Stale turn")?;
+        let promote =
+            fields.get("action").is_some_and(|a| a == "approve") && self.chats[index].provider == Provider::Codex;
+        if promote {
+            self.check_writer(&self.chats[index])?;
+        }
+        let current = &mut self.chats[index];
+        let active = self.active.get_mut(&run).context("This turn has ended.")?;
         let control = match fields.get("action").map(String::as_str) {
             Some("stop") => {
                 current.status = "Stopping".into();
-                self.pending.clear();
+                active.pending.clear();
                 Control::Stop
             }
             Some(action @ ("approve" | "decline")) => {
-                let index = self
+                let index = active
                     .pending
                     .iter()
                     .position(|a| fields.get("approval") == Some(&a.id.to_string()))
                     .context("Request has expired or was already answered.")?;
-                let approval = self.pending.remove(index);
+                let approval = active.pending.remove(index);
+                active.writer |= promote;
                 Control::Decide(approval.request, action == "approve")
             }
             _ => anyhow::bail!("Unknown action"),
         };
         self.revision += 1;
-        tx.send(control).map_err(|_| anyhow::anyhow!("Turn ended"))
+        active.tx.send(control).map_err(|_| anyhow::anyhow!("Turn ended"))
     }
 }
 
@@ -261,6 +366,8 @@ pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/ui/agents", get(screen).post(action))
         .route("/ui/agents/state", get(snapshot))
+        .route("/ui/agents/history", axum::routing::post(history::handle))
+        .route("/ui/settings/projects", get(projects::screen).post(projects::change))
         .layer(DefaultBodyLimit::max(65536))
 }
 
@@ -306,26 +413,37 @@ async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view
     if view.revision == Some(state.revision) {
         return StatusCode::NO_CONTENT.into_response();
     }
-    let chats: Vec<_> = state
+    let mut chats: Vec<_> = state
         .chats
         .iter()
         .map(|c| {
-            json!({
-                "id": c.id,
-                "title": c.title,
-                "status": c.status,
-                "project": project_label(&c.project),
-                "provider": c.provider,
-                "edit": c.edit,
-            })
+            let active = state.active.get(&c.run);
+            let project = state.projects.iter().find(|p| p.path == c.project);
+            json!({"id":c.id,"title":c.title,"status":c.status,
+            "project":project.map(|p|p.name.clone()).unwrap_or_else(||project_label(&c.project)),
+            "provider":c.provider,"edit":c.edit,"active":active.is_some(),
+            "pending":active.map_or(0,|a|a.pending.len()),
+            "available":project.is_some_and(|p|p.enabled && p.allowed.contains(&c.provider))})
         })
         .collect();
-    let active = state.active.as_ref().map(|_| state.chats[0].id);
+    chats.sort_by_key(|row| (row["active"] != true, row["pending"] == 0));
     let selected = state.chats.iter().find(|c| Some(c.id) == view.id);
+    let pending = selected
+        .and_then(|c| state.active.get(&c.run))
+        .map(|a| a.pending.as_slice())
+        .unwrap_or_default();
+    let projects = state.projects.iter().filter(|p| p.enabled).collect::<Vec<_>>();
+    let active = chats
+        .iter()
+        .filter(|c| c["active"] == true)
+        .map(|c| &c["id"])
+        .collect::<Vec<_>>();
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({"revision":state.revision,"chats":chats,"active":active,
-        "chat":selected,"pending":state.pending,"saveFailed":state.save_failed})),
+        Json(
+            json!({"revision":state.revision,"chats":chats,"active":active.first(),"running":active,"projects":projects,
+        "chat":selected,"pending":pending,"saveFailed":state.save_failed}),
+        ),
     )
         .into_response()
 }
@@ -336,13 +454,17 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
     };
     let options = s
         .agents
+        .state
+        .lock()
+        .unwrap()
         .projects
         .iter()
+        .filter(|p| p.enabled)
         .map(|p| {
             format!(
                 "<option value=\"{}\">{}</option>",
-                esc(&p.display().to_string()),
-                esc(&project_label(p))
+                esc(&p.path.display().to_string()),
+                esc(&p.name)
             )
         })
         .collect::<String>();
@@ -367,22 +489,116 @@ async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedRe
         }
     };
     let result = tokio::time::timeout(std::time::Duration::from_secs(3600), work).await;
-    s.agents.update(|state| {
-        state.pending.clear();
-        state.active = None;
-        let chat = &mut state.chats[0];
-        chat.status = match result {
-            Ok(Ok(status)) => status,
-            Ok(Err(e)) => {
-                chat.add("Error", &format!("{e:#}"), None);
-                "Failed"
-            }
-            Err(_) => {
-                chat.add("Error", "Turn exceeded one hour.", None);
-                "Timed out"
-            }
+    let (status, error) = match result {
+        Ok(Ok(status)) => (status, None),
+        Ok(Err(e)) => ("Failed", Some(format!("{e:#}"))),
+        Err(_) => ("Timed out", Some("Turn exceeded one hour.".into())),
+    };
+    s.agents.finish(chat.run, status, error);
+}
+
+#[cfg(test)]
+mod parallel_tests {
+    use super::*;
+    use crate::ui::{Form, form};
+
+    fn task(dir: &std::path::Path, provider: &str, mode: &str) -> Form {
+        let mut fields = form(b"prompt=Test");
+        fields.insert("project".into(), dir.to_string_lossy().into_owned());
+        fields.insert("provider".into(), provider.to_owned());
+        fields.insert("mode".into(), mode.to_owned());
+        fields
+    }
+
+    fn request(agents: &Agents, run: Uuid, marker: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        agents.update(run, |chat, pending| {
+            chat.add("Progress", marker, None);
+            pending.push(Approval {
+                id,
+                kind: "Test".into(),
+                details: marker.into(),
+                request: json!({"id":1,"marker":marker}),
+            });
+        });
+        id
+    }
+
+    #[tokio::test]
+    async fn parallel_progress_decisions_stop_and_completion_are_independent() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let a = root.join("orbit");
+        let b = root.join("vidyalaya");
+        for path in [&a, &b] {
+            std::fs::create_dir(path).unwrap();
         }
-        .into();
-        s.agents.save(state);
-    });
+        let agents = Agents::default();
+        agents.state.lock().unwrap().projects = vec![Project::new(a.clone()), Project::new(b.clone())];
+        let (first, _, mut rx1) = agents.launch(&task(&a, "codex", "edit")).unwrap();
+        let (second, _, mut rx2) = agents.launch(&task(&b, "claude", "edit")).unwrap();
+        let (third, _, _rx3) = agents.launch(&task(&a, "codex", "read")).unwrap();
+        let (fourth, _, _rx4) = agents.launch(&task(&a, "claude", "read")).unwrap();
+        assert!(agents.launch(&task(&a, "antigravity", "read")).is_err());
+        let one = request(&agents, first.run, "first");
+        let two = request(&agents, second.run, "second");
+        agents.remember(first.run, "thread-a".into());
+        agents.remember(second.run, "thread-b".into());
+        assert_eq!(agents.nav_status(), (true, 2));
+        let decide = |run: Uuid, id: Uuid| {
+            agents
+                .state
+                .lock()
+                .unwrap()
+                .control(&form(format!("action=approve&run={run}&approval={id}").as_bytes()))
+        };
+        assert!(decide(first.run, two).is_err());
+        decide(second.run, two).unwrap();
+        assert!(matches!(rx2.try_recv(),Ok(Control::Decide(v,true)) if v["marker"]=="second"));
+        assert!(rx1.try_recv().is_err());
+        assert!(decide(second.run, two).is_err());
+        agents
+            .state
+            .lock()
+            .unwrap()
+            .control(&form(format!("action=stop&run={}", first.run).as_bytes()))
+            .unwrap();
+        assert!(matches!(rx1.try_recv(), Ok(Control::Stop)));
+        assert!(rx2.try_recv().is_err());
+        assert!(decide(first.run, one).is_err());
+        assert!(agents.launch(&task(&a, "claude", "edit")).is_err());
+        agents.finish(first.run, "Stopped", None);
+        agents.finish(fourth.run, "Completed", None);
+        agents.finish(third.run, "Completed", None);
+        agents.update(first.run, |_, _| panic!("late notification"));
+        assert_eq!(agents.nav_status(), (true, 0));
+        {
+            let s = agents.state.lock().unwrap();
+            assert_eq!(s.active.len(), 1);
+            let other = s.chats.iter().find(|c| c.id == second.id).unwrap();
+            assert_eq!(other.thread.as_deref(), Some("thread-b"));
+            assert_eq!(other.events.last().unwrap().text, "second");
+            assert_eq!(other.status, "Running");
+        }
+        let (next, _, _) = agents.launch(&task(&a, "claude", "edit")).unwrap();
+        agents.finish(second.run, "Completed", None);
+        agents.finish(next.run, "Completed", None);
+        assert_eq!(agents.nav_status(), (false, 0));
+    }
+
+    #[test]
+    fn active_conversations_survive_history_rotation() {
+        let agents = Agents::default();
+        let dir = std::env::current_dir().unwrap().canonicalize().unwrap();
+        agents.state.lock().unwrap().projects.push(Project::new(dir.clone()));
+        let fields = task(&dir, "codex", "read");
+        let (original, _, _rx) = agents.launch(&fields).unwrap();
+        for _ in 0..34 {
+            let (other, _, _) = agents.launch(&fields).unwrap();
+            agents.finish(other.run, "Completed", None);
+        }
+        let s = agents.state.lock().unwrap();
+        assert_eq!(s.chats.len(), 30);
+        assert!(s.chats.iter().any(|c| c.id == original.id));
+    }
 }

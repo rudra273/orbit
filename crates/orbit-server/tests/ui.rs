@@ -741,8 +741,22 @@ async fn phone_pairing_is_single_use_and_scoped_to_my_mac() {
     let c = Some(set.split(';').next().unwrap());
     assert_eq!(send(&app, redeem(&code)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(send(&app, get("/ui/backups", c)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(
+        send(&app, get("/ui/settings/projects", c)).await.0,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        send(&app, post("/ui/settings/projects", c, &[("action", "add")]))
+            .await
+            .0,
+        StatusCode::SEE_OTHER
+    );
     assert_eq!(send(&app, get("/ui/agents", c)).await.0, StatusCode::SEE_OTHER);
     assert_eq!(send(&app, get("/ui/agents/state", c)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        send(&app, post("/ui/agents/history", c, &[("action", "list")])).await.0,
+        StatusCode::SEE_OTHER
+    );
     assert_eq!(
         send(&app, post("/ui/agents", c, &[("action", "send")])).await.0,
         StatusCode::SEE_OTHER
@@ -1283,12 +1297,26 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
     ] {
         assert!(page.contains(&format!("href=\"{path}\"")));
     }
+    let (status, _, projects) = send(&app, get("/ui/settings/projects", cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(projects.contains("Add project") && projects.contains("Allowed agents"));
+    assert_eq!(
+        send(
+            &app,
+            post("/ui/settings/projects", cookie, &[("action", "add"), ("csrf", "bad")])
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     let (status, headers, agents) = send(&app, get("/ui/agents", cookie)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         agents.contains("class=\"is-agents\"")
             && agents.contains("agent-compose")
             && agents.contains("agents-drawer")
+            && agents.contains("Past chats")
+            && agents.contains("agent-results")
             && agents.contains("href=\"/ui/agents\" aria-current=page")
             && agents.contains("script nonce=")
     );
@@ -1299,6 +1327,15 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
             .contains("connect-src 'self'")
     );
     assert_eq!(send(&app, get("/ui/agents/state", cookie)).await.0, StatusCode::OK);
+    assert_eq!(
+        send(
+            &app,
+            post("/ui/agents/history", cookie, &[("action", "list"), ("csrf", "wrong")])
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         send(
             &app,

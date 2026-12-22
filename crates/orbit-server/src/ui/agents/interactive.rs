@@ -9,7 +9,7 @@ use tokio::{
     time::timeout,
 };
 
-fn command(chat: &Chat) -> Command {
+pub(super) fn command(chat: &Chat) -> Command {
     let mut cmd = match chat.provider {
         Provider::Claude => {
             let mut c = Command::new("claude");
@@ -88,17 +88,14 @@ impl Turn<'_> {
         );
         if self.session.is_none() {
             self.session = Some(id.to_owned());
-            self.agents.update(|s| {
-                s.chats[0].thread = self.session.clone();
-                self.agents.save(s);
-            });
+            self.agents.remember(self.chat.run, id.to_owned());
         }
         Ok(())
     }
 
     fn activity(&self, kind: &str, text: &str, item: Option<&str>) {
         let key = item.map(|id| format!("{}:{id}", self.chat.run));
-        self.agents.update(|s| s.chats[0].add(kind, text, key));
+        self.agents.update(self.chat.run, |c, _| c.add(kind, text, key));
     }
 
     fn text(&mut self, delta: &str) {
@@ -128,8 +125,8 @@ impl Turn<'_> {
             details.len() <= 256 * 1024,
             "Approval details too large to display safely"
         );
-        self.agents.update(|s| {
-            s.pending.push(Approval {
+        self.agents.update(self.chat.run, |_, pending| {
+            pending.push(Approval {
                 id: Uuid::new_v4(),
                 kind: kind.into(),
                 details,
@@ -186,9 +183,9 @@ impl Turn<'_> {
                     m.clone(),
                 );
             }
-            Some("control_cancel_request") => self
-                .agents
-                .update(|s| s.pending.retain(|a| a.request["request_id"] != m["request_id"])),
+            Some("control_cancel_request") => self.agents.update(self.chat.run, |_, pending| {
+                pending.retain(|a| a.request["request_id"] != m["request_id"])
+            }),
             Some("result") => {
                 let text = m["result"].as_str().unwrap_or_default();
                 if m["is_error"] == true || m["subtype"] != "success" {
@@ -401,7 +398,10 @@ mod tests {
     fn fixture(provider: &str, mode: &str) -> (Agents, Chat) {
         let project = std::env::current_dir().unwrap().canonicalize().unwrap();
         let agents = Agents {
-            projects: vec![project.clone()],
+            state: Mutex::new(Registry {
+                projects: vec![Project::new(project.clone())],
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let mut fields = crate::ui::form(b"prompt=Review");
@@ -434,7 +434,7 @@ mod tests {
         let mut first = turn(&agents, &chat);
         first.remember(&json!("session-1")).unwrap();
         assert!(first.remember(&json!("session-2")).is_err());
-        agents.update(|s| s.active = None);
+        agents.finish(chat.run, "Completed", None);
         let fields = crate::ui::form(
             format!(
                 "prompt=More&id={}&run={}&provider=antigravity&mode=edit",
@@ -469,13 +469,13 @@ mod tests {
             Step::Done("Completed")
         ));
         let s = agents.state.lock().unwrap();
-        assert!(s.pending.is_empty());
+        assert!(s.active[&chat.run].pending.is_empty());
         assert_eq!(s.chats[0].events.len(), 2);
         assert_eq!(s.chats[0].events[1].text, "Hello");
         let (writer, write_chat) = fixture("claude", "edit");
         turn(&writer, &write_chat).claude(&req).unwrap();
         let w = writer.state.lock().unwrap();
-        let response = decision(Provider::Claude, &w.pending[0].request, true).unwrap();
+        let response = decision(Provider::Claude, &w.active[&write_chat.run].pending[0].request, true).unwrap();
         assert_eq!(
             response["response"]["response"]["updatedInput"],
             req["request"]["input"]
@@ -495,7 +495,7 @@ mod tests {
         req["params"]["sessionId"] = json!("s");
         t.agy(&req).unwrap();
         let s = agents.state.lock().unwrap();
-        let answer = decision(Provider::Antigravity, &s.pending[0].request, true).unwrap();
+        let answer = decision(Provider::Antigravity, &s.active[&chat.run].pending[0].request, true).unwrap();
         assert_eq!(answer["result"]["outcome"]["optionId"], "once");
         assert_eq!(answer["id"], 23);
         assert_eq!(

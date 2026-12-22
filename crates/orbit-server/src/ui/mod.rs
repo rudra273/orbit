@@ -188,12 +188,15 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
             && !title.starts_with("Connected clients")
             && !title.starts_with("Backups")
             && !title.starts_with("Embeddings")
+            && title != "Projects"
             && title != "Security");
     let is_clients = title.starts_with("Connected clients");
+    let is_projects = title == "Projects";
     let is_security = title == "Security";
     let is_embeddings = title.starts_with("Embeddings");
     let is_backups = title.starts_with("Backups");
-    let is_more_active = is_home || is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
+    let is_more_active =
+        is_projects || is_home || is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
 
     let review_badge = if meta.reviews > 0 {
         format!("<span class=\"nav-badge urgent\">{}</span>", meta.reviews)
@@ -248,6 +251,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     .concat();
 
     let system_links = [
+        nav_link("/ui/settings/projects", icons::FOLDER, "Projects", is_projects, ""),
         nav_link("/ui/clients", icons::CLIENTS, "Clients", is_clients, ""),
         nav_link("/ui/settings/security", icons::SECURITY, "Security", is_security, ""),
         nav_link(
@@ -274,6 +278,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
         sheet_link("/ui/review", icons::REVIEW, "Review queue", is_review, &review_badge),
         sheet_link("/ui/search", icons::SEARCH, "Search memory", is_search, ""),
         "<div class=sheet-divider></div><div class=sheet-section>System</div>".to_string(),
+        sheet_link("/ui/settings/projects", icons::FOLDER, "Projects", is_projects, ""),
         sheet_link("/ui/clients", icons::CLIENTS, "Connected clients", is_clients, ""),
         sheet_link("/ui/settings/security", icons::SECURITY, "Security", is_security, ""),
         sheet_link(

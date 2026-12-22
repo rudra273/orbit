@@ -252,19 +252,31 @@ Install the agents you want on the Mac and sign in there. Orbit uses each CLI’
 | Claude Code | `claude auth login` | Read only limits tools to Read, Glob and Grep. Review edits adds Edit, Write and Bash with manual permissions. Orbit uses restricted mode without external MCP servers. |
 | Antigravity | `~/.local/bin/agy login` or `agy login` | Review uses the default ACP permission policy. Accept edits allows workspace file edits automatically. Both use terminal sandboxing and honor configured CLI permission rules. Review does not guarantee read-only access. |
 
-The server looks for executables on its PATH and also checks `~/.local/bin/agy`. Tested CLI versions include Codex 0.171.0, Claude Code 2.1.284 and Antigravity 1.6.2. The existing `ORBIT_CODEX_PROJECTS` setting selects trusted projects for all three agents. To opt in, add trusted project directories to the Mac’s private `.env`, for example
+The server looks for executables on its PATH and also checks `~/.local/bin/agy`. Tested CLI versions include Codex 0.171.0, Claude Code 2.1.284 and Antigravity 1.6.2.
 
-```sh
-ORBIT_CODEX_PROJECTS="/Users/you/projects/first:/Users/you/projects/second"
-```
+### Manage projects
 
-Restart with `make run` or rebuild an installed background service with `make service-install`. Use **Agents** on desktop or **More → Agents** from a full owner session over [Tailscale](#my-mac-over-tailscale). A limited My Mac pairing cannot start or view these conversations. Remove the setting and restart to disable access.
+Open **Projects** from Agents or **More → Projects** on your phone. In **Discover projects**, check the trusted repositories to enable and choose **Add selected projects**. The list includes direct Git folders under `~/projects` that are not already enabled. Orbit validates the full selection before saving. The batch enables all three agents with Codex in read-only mode by default. Use **Manage** to change those settings or **Add project** for an individual folder with a custom name, allowed agents, default agent and starting mode. Save after signing in or verifying within five minutes. Mobile registration accepts folders beneath `~/projects` and suggests immediate Git repositories. Open Orbit directly on the Mac to add other folders. The project selection refers to the agent’s working directory, independent of memory search.
+
+Changes apply without restarting. Settings are stored locally under `~/.config/orbit/agents/`. Removing a project disables launches and follow-ups for that folder and preserves files and past conversations. Finish its running tasks first. The optional colon-separated `ORBIT_CODEX_PROJECTS` variable still supplies initial folders on startup. A folder removed in the UI stays disabled across restarts until you add it again.
+
+### Manage concurrent tasks
+
+Use **Agents** from a full owner session over [Tailscale](#my-mac-over-tailscale). A limited My Mac pairing cannot start or view these conversations.
 
 1. Choose **New task**, an agent, a project and a mode. Only enable trusted repositories. All signed-in owners can use the configured agents. A project selects the working directory and may not limit all file reads or connected tools.
 2. Send an instruction. You can close the page and return on another device. Open the running task to follow messages, commands and files. Review requests before choosing **Approve** or **Decline**. Command and file decisions are single-use. A Codex permission grant lasts for the current turn. Orbit never selects permanent approval options. Approvals may expand sandbox access. Existing Codex hooks can also intercept requests separately, including the optional My Mac hook.
 3. Use **Stop** to interrupt a running turn. This does not undo edits. After the turn ends, send a follow-up in the same conversation. Orbit resumes the stored thread with its original agent, project and mode.
 
-Orbit runs one turn at a time, with a one-hour limit. Keep the service and Mac awake. Restarting interrupts a turn and drops pending approvals. Orbit keeps the latest 30 conversations locally in `~/.config/orbit/agents/`, outside database backups, with up to 250 activity entries or 256 KiB of text per conversation and 32 KiB per entry. Each CLI retains its own session history. Only threads started here appear in Agents. Ordinary Orbit Chat remains separate.
+Start a second task while the first runs. The Agents dashboard shows active tasks with pending approvals first. Each conversation has independent progress, decisions and Stop. One turn can run per conversation. Multiple read-only tasks may share a folder. Orbit reserves one writer per folder, including nested folders, until the turn finishes. Antigravity Review and approved Codex escalations count as writers because they can change files. These checks coordinate Orbit tasks and do not protect against external processes.
+
+Each turn has a one-hour limit. Keep the service and Mac awake. Restarting interrupts a turn and drops pending approvals. Orbit keeps the latest 30 conversations locally in `~/.config/orbit/agents/`, outside database backups, with up to 250 activity entries or 256 KiB of text per conversation and 32 KiB per entry. Each CLI retains its own session history. Ordinary Orbit Chat remains separate.
+
+### Continue existing conversations
+
+Choose **Agents → Past chats** on desktop or phone. Select a project and agent, then search by title. Choose the desired permission mode before opening an external chat. Opening it saves a recent text preview locally in Orbit without sending a prompt. Send a follow-up to resume the original provider session. A chat marked **In Orbit** opens its existing local conversation and keeps its previous mode. Avoid sending turns from two clients to the same session at once.
+
+History is limited to enabled project folders and allowed agents. Orbit reads matching non-archived Codex threads via the app server, Claude Code project transcripts under `~/.claude/projects`, and sessions listed by Antigravity CLI over ACP. Antigravity App and IDE-only chats and Claude web chats do not appear. The preview can omit older messages and non-text activity. The provider retains the underlying thread and must still have it available to resume.
 
 ## My Mac on this computer
 

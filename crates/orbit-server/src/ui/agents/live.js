@@ -7,12 +7,106 @@
   const drawer = document.getElementById("agents-drawer");
   const params = new URLSearchParams(location.search);
   const id = params.get("id");
-  const enabled = form.elements.project.options.length > 0;
+  const browsing = !id && params.has("history");
+  if (browsing) {
+    promptField.required = false;
+    promptField.hidden = true;
+    el("browse").href = "/ui/agents?new";
+    el("browse").textContent = "New task";
+  }
+  let enabled = false, projects = [], running = 0;
   let revision, run, timer, busy = false, loading = false, refresh = false;
 
   const link = taskId => "/ui/agents?" + (taskId ? "id=" + encodeURIComponent(taskId) : "new");
 
-  el("setup").hidden = enabled;
+  function chooseProject() {
+    const selected = projects.find(p => p.path === form.elements.project.value);
+    if (!selected) return;
+    for (const option of form.elements.provider.options) {
+      option.disabled = !selected.allowed.includes(option.value);
+    }
+    form.elements.provider.value = selected.default;
+    form.elements.mode.value = selected.edit ? "edit" : "read";
+    updateScopeHint();
+    if (browsing) loadSessions();
+  }
+  form.elements.project.onchange = chooseProject;
+  let sessions = [], lookup = 0;
+  function showMatches() {
+    const q = el("filter").value.trim().toLowerCase();
+    const visible = sessions.filter(row => row.title.toLowerCase().includes(q));
+    el("history-status").textContent = visible.length
+      ? visible.length + (visible.length === 1 ? " conversation" : " conversations")
+      : q ? "No matching chats." : "No saved chats here. Try a different agent or project.";
+    el("results").replaceChildren(...visible.map(row => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "history-row";
+      const title = document.createElement("strong");
+      title.textContent = row.title;
+      const subtitle = document.createElement("span");
+      const date = row.updated ? new Date(row.updated * 1000).toLocaleString() : "";
+      subtitle.textContent = [date, row.linked ? "In Orbit" : "Open chat"].filter(Boolean).join(" · ");
+      button.append(title, subtitle);
+      button.onclick = () => row.linked ? location.assign(link(row.linked)) : loadSessions(row.thread);
+      return button;
+    }));
+  }
+  el("filter").oninput = showMatches;
+
+  async function loadSessions(thread = null) {
+    const token = ++lookup;
+    const provider = form.elements.provider.value;
+    const project = form.elements.project;
+    if (!project.value) return;
+    const hint = provider === "antigravity" ? "CLI and ACP sessions only. " : "";
+    el("history-hint").textContent = project.selectedOptions[0].textContent + " · " + names[provider] +
+      ". " + hint + "Opening saves a recent preview in Orbit. Only Send starts a turn. Existing Orbit chats keep their mode.";
+    el("history-status").textContent = thread ? "Opening conversation…" : "Looking for chats on your Mac…";
+    el("error").hidden = true;
+    if (!thread) {
+      el("filter").value = "";
+      el("filter").hidden = true;
+      el("results").replaceChildren();
+    }
+    const body = new URLSearchParams(new FormData(form));
+    body.delete("prompt");
+    body.set("action", thread ? "open" : "list");
+    if (thread) body.set("thread", thread);
+    el("send").disabled = true;
+    el("results").inert = true;
+    try {
+      const response = await fetch("/ui/agents/history", {method:"POST",body,signal:AbortSignal.timeout(50000)});
+      if (token !== lookup) return;
+      if (response.redirected) return location.assign("/ui/login");
+      if (!response.ok) throw Error(await response.text());
+      const result = await response.json();
+      if (token !== lookup) return;
+      if (result.id) return location.assign(link(result.id));
+      sessions = result.sessions;
+      el("filter").hidden = !sessions.length;
+      showMatches();
+    } catch (error) {
+      if (token === lookup) el("history-status").textContent = error.message + " Tap Refresh to retry.";
+    } finally {
+      if (token === lookup) {
+        el("send").disabled = false;
+        el("results").inert = false;
+      }
+    }
+  }
+
+  function syncProjects(next) {
+    if (JSON.stringify(next) === JSON.stringify(projects)) return;
+    const select = form.elements.project;
+    const previous = select.value;
+    const old = projects.find(p => p.path === previous);
+    projects = next;
+    select.replaceChildren(...projects.map(p => new Option(p.name, p.path)));
+    const kept = projects.find(p => p.path === previous);
+    if (kept) select.value = previous;
+    if (!kept || JSON.stringify(kept) !== JSON.stringify(old)) chooseProject();
+  }
 
   function resizePrompt() {
     if (!promptField) return;
@@ -43,6 +137,7 @@
   form.elements.provider.onchange = () => {
     form.elements.mode.value = "read";
     updateScopeHint();
+    if (browsing) loadSessions();
   };
   form.elements.mode.onchange = updateScopeHint;
   updateScopeHint();
@@ -87,8 +182,11 @@
     return parts[parts.length - 1] || path;
   }
 
-  function renderTaskList(container, chats, activeId, pendingCount) {
+  function renderTaskList(container, chats) {
     if (!container) return;
+    const key = JSON.stringify(chats);
+    if (container.dataset.key === key) return;
+    container.dataset.key = key;
     if (!chats.length) {
       const empty = document.createElement("p");
       empty.className = "agents-list-empty";
@@ -104,7 +202,8 @@
       a.onclick = () => { if (drawer?.matches(":popover-open")) drawer.hidePopover(); };
 
       const dot = document.createElement("span");
-      const isRowActive = row.id === activeId;
+      const isRowActive = row.active;
+      const pendingCount = row.pending;
       dot.className = dotClass(row.status, isRowActive, pendingCount > 0);
       dot.setAttribute("aria-hidden", "true");
 
@@ -118,7 +217,7 @@
       const meta = document.createElement("span");
       meta.className = "agent-item-meta";
       const statusText = isRowActive && pendingCount > 0 ? "Approval needed" : row.status;
-      meta.textContent = [names[row.provider], row.project, modeName(row.provider, row.edit), statusText].filter(Boolean).join(" · ");
+      meta.textContent = [statusText, names[row.provider], row.project, modeName(row.provider, row.edit)].filter(Boolean).join(" · ");
 
       body.append(title, meta);
       a.append(dot, body);
@@ -224,12 +323,28 @@
   }
 
   function render(data) {
-    if (!id && !params.has("new") && data.active) return location.replace(link(data.active));
     const c = data.chat;
+    const selected = data.chats.find(row => row.id === id);
+    const active = data.chats.filter(row => row.active);
+    running = active.length;
     const pendingCount = data.pending.length;
-
-    renderTaskList(listDesktop, data.chats, data.active, pendingCount);
-    renderTaskList(listMobile, data.chats, data.active, pendingCount);
+    enabled = c ? !!selected?.available : data.projects.length > 0;
+    el("setup").hidden = enabled;
+    if (!id) syncProjects(data.projects);
+    el("manage").hidden = !!c;
+    el("browse").hidden = !!c;
+    renderTaskList(listDesktop, data.chats);
+    renderTaskList(listMobile, data.chats);
+    if (browsing) {
+      el("heading").textContent = "Past chats";
+      el("history").hidden = !enabled;
+      form.hidden = !enabled;
+      el("scope").hidden = !enabled;
+      el("send").textContent = "Refresh";
+      return;
+    }
+    el("dashboard").hidden = !!id || !running;
+    if (!id) renderTaskList(el("running"), active);
 
     if (id && !c) {
       form.hidden = true;
@@ -245,7 +360,7 @@
     }
     if (data.saveFailed) showError("Could not save history on the Mac. Keep Orbit running.");
 
-    const current = !!c && c.id === data.active;
+    const current = !!selected?.active;
     const waitingHere = current && pendingCount > 0;
     run = c?.run;
 
@@ -256,7 +371,7 @@
       const proj = document.createElement("span");
       proj.className = "tag";
       proj.title = c.project;
-      proj.textContent = names[c.provider] + " · " + shortProject(c.project);
+      proj.textContent = names[c.provider] + " · " + (selected?.project || shortProject(c.project));
       const mode = document.createElement("span");
       mode.className = c.edit ? "tag warn" : "tag";
       mode.textContent = modeName(c.provider, c.edit);
@@ -276,21 +391,24 @@
 
     // Active-elsewhere banner
     const activeBanner = el("active");
-    activeBanner.hidden = !data.active || current;
+    const others = active.filter(row => row.id !== id);
+    activeBanner.hidden = !id || !others.length;
     if (!activeBanner.hidden) {
-      activeBanner.href = link(data.active);
-      el("active-text").textContent = pendingCount
-        ? "Approval waiting on another task"
-        : "Another task is currently running";
+      const first = others[0];
+      activeBanner.href = first.pending || others.length === 1 ? link(first.id) : "/ui/agents";
+      el("active-text").textContent = first.pending
+        ? names[first.provider] + " · " + first.project + " needs approval"
+        : others.length === 1 ? names[first.provider] + " · " + first.project + " is running"
+        : others.length + " other tasks running";
     }
 
     // Intro vs Feed
-    el("intro").hidden = !enabled || !!c;
+    el("intro").hidden = !enabled || !!c || running > 0;
     const previousTop = stream.scrollTop;
     const follow = !feed.childElementCount || stream.scrollHeight - stream.clientHeight - stream.scrollTop < 72;
     const entries = (c?.events || []).map(renderEvent);
     feed.replaceChildren(...entries);
-    stream.scrollTop = follow ? stream.scrollHeight : previousTop;
+    if (c) stream.scrollTop = follow ? stream.scrollHeight : previousTop;
 
     // Running status bar
     const bar = el("bar");
@@ -370,7 +488,7 @@
     }
 
     // Composer visibility & labels
-    form.hidden = !enabled || !!data.active;
+    form.hidden = !enabled || current;
     el("settings").hidden = !!c;
     el("scope").hidden = form.hidden || !!c;
     el("label").textContent = c ? "Follow-up" : "Task";
@@ -408,7 +526,7 @@
     } finally {
       loading = false;
       if (refresh) { refresh = false; poll(true); }
-      else if (!document.hidden) timer = setTimeout(poll, form.hidden && enabled ? 1000 : 5000);
+      else if (!document.hidden) timer = setTimeout(poll, running ? 1000 : 5000);
     }
   }
 
@@ -429,6 +547,7 @@
         if (!id) return location.assign(link(result.id));
       }
     } catch (error) {
+      el("requests").dataset.key = "";
       showError(error.message + " Check the task before retrying.");
     } finally {
       busy = false;
@@ -439,6 +558,7 @@
 
   form.onsubmit = event => {
     event.preventDefault();
+    if (browsing) return loadSessions();
     if (!promptField.value.trim()) { promptField.focus(); return; }
     post({action: "send", ...Object.fromEntries(new FormData(form)), id: id || "", run: run || ""});
   };

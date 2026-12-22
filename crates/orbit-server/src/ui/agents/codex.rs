@@ -1,4 +1,4 @@
-//! One stdio app-server per turn. Only Orbit-created thread IDs can be resumed.
+//! One stdio app-server per turn. Only locally verified thread IDs can be resumed.
 use super::*;
 use anyhow::bail;
 use std::{process::Stdio, time::Duration};
@@ -14,21 +14,7 @@ pub(super) async fn execute(
     prompt: &str,
     rx: mpsc::UnboundedReceiver<Control>,
 ) -> Result<&'static str> {
-    let mut cmd = Command::new("codex");
-    // Do not pass Orbit's database credentials, tokens or configured model keys to the child.
-    cmd.env_clear();
-    for key in ["HOME", "USER", "PATH", "TMPDIR", "LANG", "CODEX_HOME"] {
-        if let Some(value) = std::env::var_os(key) {
-            cmd.env(key, value);
-        }
-    }
-    let mut child = cmd
-        .arg("app-server")
-        .current_dir(&chat.project)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
+    let mut child = command(&chat.project)
         .spawn()
         .context("Cannot start codex app-server. Check the Mac's PATH and Codex installation")?;
     let input = child.stdin.take().unwrap();
@@ -108,7 +94,7 @@ async fn drive(
                         json!({"decision":if allow{"accept"}else{"decline"}})
                     };
                     send(&mut input,json!({"id":request["id"],"result":result})).await?;
-                    agents.update(|s|s.chats[0].add("Decision",if allow{"Approved"}else{"Declined"},None));
+                    agents.update(chat.run,|c,_|c.add("Decision",if allow{"Approved"}else{"Declined"},None));
                     continue;
                 }
             },
@@ -141,10 +127,7 @@ async fn drive(
                         chat.thread.as_ref().is_none_or(|id| *id == thread),
                         "Codex returned a different thread"
                     );
-                    agents.update(|s| {
-                        s.chats[0].thread = Some(thread.clone());
-                        agents.save(s);
-                    });
+                    agents.remember(chat.run, thread.clone());
                     let params = json!({"threadId":thread,"input":[{"type":"text","text":prompt}]});
                     send(&mut input, json!({"method":"turn/start","id":3,"params":params})).await?;
                 }
@@ -178,8 +161,8 @@ async fn drive(
                     details.len() <= 256 * 1024,
                     "Approval details too large to display safely"
                 );
-                agents.update(|s| {
-                    s.pending.push(Approval {
+                agents.update(chat.run, |_, pending| {
+                    pending.push(Approval {
                         id: Uuid::new_v4(),
                         kind: kind.into(),
                         details,
@@ -192,7 +175,7 @@ async fn drive(
                     json!({"id":msg["id"],"error":{"code":-32601,"message":"Unsupported or stale request"}}),
                 )
                 .await?;
-                agents.update(|s| s.chats[0].add("Unavailable", method, None));
+                agents.update(chat.run, |c, _| c.add("Unavailable", method, None));
             }
             continue;
         }
@@ -200,7 +183,9 @@ async fn drive(
             continue;
         }
         if method == "serverRequest/resolved" {
-            agents.update(|s| s.pending.retain(|a| a.request["id"] != p["requestId"]));
+            agents.update(chat.run, |_, pending| {
+                pending.retain(|a| a.request["id"] != p["requestId"])
+            });
         }
         if method == "turn/completed" && p["turn"]["id"] == turn {
             return match p["turn"]["status"].as_str() {
@@ -216,8 +201,7 @@ async fn drive(
             continue;
         }
         match method {
-            "item/agentMessage/delta" => agents.update(|s| {
-                let chat = &mut s.chats[0];
+            "item/agentMessage/delta" => agents.update(chat.run, |chat, _| {
                 let id = p["itemId"].as_str().map(str::to_owned);
                 let mut text = chat
                     .events
@@ -265,11 +249,29 @@ async fn drive(
                     Some("webSearch") => ("Search", item["query"].as_str().unwrap_or_default().to_string()),
                     _ => continue,
                 };
-                agents.update(|s| s.chats[0].add(kind, &text, Some(id.to_owned())));
+                agents.update(chat.run, |c, _| c.add(kind, &text, Some(id.to_owned())));
             }
             _ => {}
         }
     }
+}
+
+pub(super) fn command(project: &std::path::Path) -> Command {
+    let mut cmd = Command::new("codex");
+    // Do not pass Orbit's database credentials, tokens or configured model keys to the child.
+    cmd.env_clear();
+    for key in ["HOME", "USER", "PATH", "TMPDIR", "LANG", "CODEX_HOME"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    cmd.arg("app-server")
+        .current_dir(project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    cmd
 }
 
 #[cfg(test)]
@@ -283,7 +285,10 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let project = folder.path().canonicalize().unwrap();
         let agents = Agents {
-            projects: vec![project.clone()],
+            state: Mutex::new(Registry {
+                projects: vec![Project::new(project.clone())],
+                ..Default::default()
+            }),
             file: Some(project.join("state.json")),
             ..Default::default()
         };
@@ -291,6 +296,7 @@ mod tests {
         assert!(agents.launch(&fields).is_err());
         fields.insert("project".into(), project.display().to_string());
         let (chat, prompt, rx) = agents.launch(&fields).unwrap();
+        fields.insert("id".into(), chat.id.to_string());
         assert!(agents.launch(&fields).is_err());
         let (client, server) = duplex(8192);
         let (read, write) = split(client);
@@ -314,7 +320,7 @@ mod tests {
             emit!({"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"t","itemId":"a","delta":"Reading"}});
             emit!({"method":"item/commandExecution/requestApproval","id":9,"params":{"threadId":"th","turnId":"t","itemId":"b","command":"ls"}});
             loop {
-                if !agents.state.lock().unwrap().pending.is_empty() {
+                if !agents.state.lock().unwrap().active[&chat.run].pending.is_empty() {
                     break;
                 }
                 tokio::task::yield_now().await;
@@ -322,9 +328,9 @@ mod tests {
             {
                 let mut state = agents.state.lock().unwrap();
                 assert_eq!(state.chats[0].events[1].text, "Reading");
-                assert!(state.pending[0].details.contains("ls"));
+                assert!(state.active[&chat.run].pending[0].details.contains("ls"));
                 let mut decision = form(b"action=approve");
-                decision.insert("approval".into(), state.pending[0].id.to_string());
+                decision.insert("approval".into(), state.active[&chat.run].pending[0].id.to_string());
                 assert!(state.control(&decision).is_err());
                 decision.insert("run".into(), chat.run.to_string());
                 state.control(&decision).unwrap();
@@ -340,10 +346,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result.unwrap(), "Completed");
-        agents.update(|s| {
-            s.active = None;
-            assert_eq!(s.chats[0].events[1].text, "Done")
-        });
+        agents.finish(chat.run, "Completed", None);
+        assert_eq!(agents.state.lock().unwrap().chats[0].events[1].text, "Done");
         fields.insert("id".into(), chat.id.to_string());
         assert!(agents.launch(&fields).is_err());
         fields.insert("run".into(), chat.run.to_string());
