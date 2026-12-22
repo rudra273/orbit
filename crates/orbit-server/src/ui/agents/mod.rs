@@ -1,5 +1,6 @@
-//! Owner-only Codex conversations. A turn belongs to the server, never to a browser connection.
+//! Owner-only agent conversations. A turn belongs to the server, never to a browser connection.
 mod codex;
+mod interactive;
 
 use super::{checked, esc, icons, render_layout, signed_in, to_login};
 use crate::AppState;
@@ -37,8 +38,30 @@ struct Registry {
     save_failed: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Provider {
+    #[default]
+    Codex,
+    Claude,
+    Antigravity,
+}
+
+impl Provider {
+    fn parse(value: Option<&String>) -> Result<Self> {
+        match value.map(String::as_str) {
+            None | Some("codex") => Ok(Self::Codex),
+            Some("claude") => Ok(Self::Claude),
+            Some("antigravity") => Ok(Self::Antigravity),
+            _ => anyhow::bail!("Unknown agent"),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct Chat {
+    #[serde(default)]
+    provider: Provider,
     id: Uuid,
     run: Uuid,
     project: PathBuf,
@@ -148,6 +171,7 @@ impl Agents {
                 .and_then(|p| self.projects.iter().find(|d| d.to_str() == Some(p)))
                 .context("Choose an enabled project")?;
             Chat {
+                provider: Provider::parse(fields.get("provider"))?,
                 id: Uuid::new_v4(),
                 run: Uuid::new_v4(),
                 project: project.clone(),
@@ -248,7 +272,7 @@ async fn action(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body
     let result = if fields.get("action").is_some_and(|v| v == "send") {
         s.agents.launch(&fields).map(|(chat, prompt, rx)| {
             let id = chat.id;
-            tokio::spawn(codex::run(s.clone(), chat, prompt, rx));
+            tokio::spawn(run(s.clone(), chat, prompt, rx));
             json!({"id":id})
         })
     } else {
@@ -291,6 +315,7 @@ async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view
                 "title": c.title,
                 "status": c.status,
                 "project": project_label(&c.project),
+                "provider": c.provider,
                 "edit": c.edit,
             })
         })
@@ -332,4 +357,32 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
         agents_ico = icons::AGENTS,
     );
     render_layout(&s, "Agents", &session, &body).await
+}
+
+async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedReceiver<Control>) {
+    let work = async {
+        match chat.provider {
+            Provider::Codex => codex::execute(&s.agents, &chat, &prompt, rx).await,
+            Provider::Claude | Provider::Antigravity => interactive::execute(&s.agents, &chat, &prompt, rx).await,
+        }
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(3600), work).await;
+    s.agents.update(|state| {
+        state.pending.clear();
+        state.active = None;
+        let chat = &mut state.chats[0];
+        chat.status = match result {
+            Ok(Ok(status)) => status,
+            Ok(Err(e)) => {
+                chat.add("Error", &format!("{e:#}"), None);
+                "Failed"
+            }
+            Err(_) => {
+                chat.add("Error", "Turn exceeded one hour.", None);
+                "Timed out"
+            }
+        }
+        .into();
+        s.agents.save(state);
+    });
 }

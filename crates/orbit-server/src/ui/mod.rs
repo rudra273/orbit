@@ -193,8 +193,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     let is_security = title == "Security";
     let is_embeddings = title.starts_with("Embeddings");
     let is_backups = title.starts_with("Backups");
-    let is_more_active =
-        is_home || is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
+    let is_more_active = is_home || is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
 
     let review_badge = if meta.reviews > 0 {
         format!("<span class=\"nav-badge urgent\">{}</span>", meta.reviews)

@@ -27,13 +27,13 @@
 
         <div id="agent-setup" class="panel" hidden>
           <h2>Choose projects on your Mac</h2>
-          <p>Set <code>ORBIT_CODEX_PROJECTS</code> in Orbit’s <code>.env</code> to the absolute path of a trusted project, then restart Orbit. Separate multiple paths with a colon, and sign in with <code>codex login</code> on your Mac.</p>
+          <p>Set <code>ORBIT_CODEX_PROJECTS</code> in Orbit’s <code>.env</code> to the absolute path of a trusted project, then restart Orbit. Separate multiple paths with a colon, and sign in to each agent on your Mac.</p>
           <pre><code>ORBIT_CODEX_PROJECTS=/Users/you/projects/my-app</code></pre>
         </div>
 
         <div id="agent-intro" class="agents-intro" hidden>
           <span class="brand-mark" aria-hidden="true">{agents_ico}</span>
-          <h2>Run Codex on your Mac</h2>
+          <h2>Run an agent on your Mac</h2>
           <p class="muted">Start a coding task, watch live command and file progress, and approve actions from desktop or mobile.</p>
           <div class="agents-starters">
             <button type="button" class="chat-starter" data-prompt="Check git status and summarize recent commits and uncommitted changes.">Git status &amp; summary</button>
@@ -43,7 +43,7 @@
         </div>
 
         <div id="agent-feed" class="agents-feed"></div>
-        <noscript><div class="callout warn">Enable JavaScript for live Codex tasks.</div></noscript>
+        <noscript><div class="callout warn">Enable JavaScript for live agent tasks.</div></noscript>
       </div>
     </div>
 
@@ -67,16 +67,24 @@
         <form id="agent-compose" class="composer agents-composer" hidden>
           <input type="hidden" name="csrf" value="{csrf}">
           <label class="sr-only" for="agent-prompt" id="agent-label">Task</label>
-          <textarea id="agent-prompt" rows="2" name="prompt" required maxlength="16000" placeholder="What should Codex work on?"></textarea>
+          <textarea id="agent-prompt" rows="2" name="prompt" required maxlength="16000" placeholder="What should the agent work on?"></textarea>
           <div class="composer-bar">
             <div id="agent-settings" class="agents-settings">
+              <label class="composer-select">
+                <span>Agent</span>
+                <select name="provider" aria-label="Coding agent">
+                  <option value="codex">Codex</option>
+                  <option value="claude">Claude Code</option>
+                  <option value="antigravity">Antigravity</option>
+                </select>
+              </label>
               <label class="composer-select">
                 <span>Project</span>
                 <select name="project" aria-label="Project">{options}</select>
               </label>
               <label class="composer-select">
-                <span>Sandbox</span>
-                <select name="mode" aria-label="Sandbox mode">
+                <span>Mode</span>
+                <select name="mode" aria-label="Permission mode">
                   <option value="read">Read only</option>
                   <option value="edit">Workspace write</option>
                 </select>

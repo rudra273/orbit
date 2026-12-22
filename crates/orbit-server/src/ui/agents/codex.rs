@@ -8,29 +8,7 @@ use tokio::{
     time::timeout,
 };
 
-pub(super) async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedReceiver<Control>) {
-    let result = timeout(Duration::from_secs(3600), execute(&s.agents, &chat, &prompt, rx)).await;
-    s.agents.update(|state| {
-        state.pending.clear();
-        state.active = None;
-        let chat = &mut state.chats[0];
-        chat.status = match result {
-            Ok(Ok(status)) => status,
-            Ok(Err(e)) => {
-                chat.add("Error", &format!("{e:#}"), None);
-                "Failed"
-            }
-            Err(_) => {
-                chat.add("Error", "Turn exceeded one hour.", None);
-                "Timed out"
-            }
-        }
-        .into();
-        s.agents.save(state);
-    });
-}
-
-async fn execute(
+pub(super) async fn execute(
     agents: &Agents,
     chat: &Chat,
     prompt: &str,

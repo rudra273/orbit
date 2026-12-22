@@ -673,3 +673,8 @@ body.is-agents .content {
     text-align: left;
   }
 }
+
+@media (max-width: 860px) {
+  .agents-settings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .agents-settings .composer-select:first-child { grid-column:1 / -1; }
+}

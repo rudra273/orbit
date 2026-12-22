@@ -20,12 +20,30 @@
     promptField.style.height = Math.min(promptField.scrollHeight, 176) + "px";
   }
 
-  function updateScopeHint() {
-    el("scope").textContent = (form.elements.mode.value === "edit"
-      ? "Workspace write: Codex can edit this project without asking for each change."
-      : "Read only: Codex starts with read-only shell access and asks before making changes.") +
-      " Uses your Mac’s Codex account.";
+  const names = {codex: "Codex", claude: "Claude Code", antigravity: "Antigravity"};
+  function modeName(provider, edit) {
+    if (provider === "antigravity") return edit ? "Accept edits" : "Review";
+    if (provider === "claude" && edit) return "Review edits";
+    return edit ? "Workspace write" : "Read only";
   }
+  function updateScopeHint() {
+    const provider = form.elements.provider.value;
+    const edit = form.elements.mode.value === "edit";
+    for (const option of form.elements.mode.options) {
+      option.textContent = modeName(provider, option.value === "edit");
+    }
+    const hints = {
+      codex: edit ? "Codex can edit this project without asking for each change." : "Codex starts with read-only shell access and asks before making changes.",
+      claude: edit ? "Claude Code requests approval for edits and commands under its manual permission rules." : "Claude Code can read, search and list files. Shell and editing tools are off.",
+      antigravity: edit ? "Antigravity can edit workspace files automatically. Your CLI rules also apply." : "Antigravity asks before edits and commands unless your CLI rules already allow them."
+    };
+    el("scope").textContent = hints[provider];
+    promptField.placeholder = "What should " + names[provider] + " work on?";
+  }
+  form.elements.provider.onchange = () => {
+    form.elements.mode.value = "read";
+    updateScopeHint();
+  };
   form.elements.mode.onchange = updateScopeHint;
   updateScopeHint();
 
@@ -100,7 +118,7 @@
       const meta = document.createElement("span");
       meta.className = "agent-item-meta";
       const statusText = isRowActive && pendingCount > 0 ? "Approval needed" : row.status;
-      meta.textContent = [row.project, row.edit ? "Write" : "Read", statusText].filter(Boolean).join(" · ");
+      meta.textContent = [names[row.provider], row.project, modeName(row.provider, row.edit), statusText].filter(Boolean).join(" · ");
 
       body.append(title, meta);
       a.append(dot, body);
@@ -167,13 +185,13 @@
       box.textContent = ev.text;
       return box;
     }
-    if (ev.kind === "Codex") {
+    if (Object.values(names).includes(ev.kind)) {
       const box = document.createElement("article");
       box.className = "agent-ev-codex";
       box.dataset.kind = ev.kind;
       const head = document.createElement("div");
       head.className = "agent-ev-codex-head";
-      head.textContent = "Codex";
+      head.textContent = ev.kind;
       box.append(head, renderRichText(ev.text));
       return box;
     }
@@ -232,16 +250,16 @@
     run = c?.run;
 
     // Header
-    el("heading").textContent = c ? (c.title || "Codex task") : "New task";
+    el("heading").textContent = c ? (c.title || "Agent task") : "New task";
     const ctx = el("context");
     if (c) {
       const proj = document.createElement("span");
       proj.className = "tag";
       proj.title = c.project;
-      proj.textContent = shortProject(c.project);
+      proj.textContent = names[c.provider] + " · " + shortProject(c.project);
       const mode = document.createElement("span");
       mode.className = c.edit ? "tag warn" : "tag";
-      mode.textContent = c.edit ? "Workspace write" : "Read only";
+      mode.textContent = modeName(c.provider, c.edit);
       ctx.replaceChildren(proj, mode);
     } else {
       ctx.replaceChildren();
@@ -282,7 +300,7 @@
     if (isRunning) {
       el("status").textContent = waitingHere
         ? "Waiting for your approval"
-        : c.status === "Stopping" ? "Stopping task…" : "Codex is working…";
+        : c.status === "Stopping" ? "Stopping task…" : names[c.provider] + " is working…";
       el("stop").hidden = c.status !== "Running";
     }
 
@@ -356,7 +374,8 @@
     el("settings").hidden = !!c;
     el("scope").hidden = form.hidden || !!c;
     el("label").textContent = c ? "Follow-up" : "Task";
-    promptField.placeholder = c ? "Send a follow-up to Codex…" : "What should Codex work on?";
+    if (c) promptField.placeholder = "Send a follow-up to " + names[c.provider] + "…";
+    else updateScopeHint();
     el("send").textContent = c ? "Send" : "Start task";
   }
 

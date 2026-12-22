@@ -242,9 +242,17 @@ Send shows **Thinking** while Orbit fetches context and waits for the model. Bot
 
 PostgreSQL stores completed chats and their retrieved excerpts separately from long-term memory. They are included in backups. Chat cannot run commands or add beliefs. Each message accepts up to 4,000 characters and each chat holds up to 60 replies. Use **New chat** to start fresh or **Delete chat** to remove a conversation from the live database. Earlier backups retain their copies.
 
-## Control Codex from Orbit
+## Control coding agents from Orbit
 
-On the Mac, install Codex CLI on the Orbit service PATH and sign in with `codex login`. This integration was tested against CLI 0.171.0. To opt in, add trusted project directories to the Mac’s private `.env`, for example
+Install the agents you want on the Mac and sign in there. Orbit uses each CLI’s local account. Select an agent when starting a task. Follow-ups retain the agent, project and mode. Conversations from before the agent picker open as Codex.
+
+| Agent | Mac setup | Available modes |
+|---|---|---|
+| Codex | `codex login` | Read only or Workspace write using the Codex sandbox |
+| Claude Code | `claude auth login` | Read only limits tools to Read, Glob and Grep. Review edits adds Edit, Write and Bash with manual permissions. Orbit uses restricted mode without external MCP servers. |
+| Antigravity | `~/.local/bin/agy login` or `agy login` | Review uses the default ACP permission policy. Accept edits allows workspace file edits automatically. Both use terminal sandboxing and honor configured CLI permission rules. Review does not guarantee read-only access. |
+
+The server looks for executables on its PATH and also checks `~/.local/bin/agy`. Tested CLI versions include Codex 0.171.0, Claude Code 2.1.284 and Antigravity 1.6.2. The existing `ORBIT_CODEX_PROJECTS` setting selects trusted projects for all three agents. To opt in, add trusted project directories to the Mac’s private `.env`, for example
 
 ```sh
 ORBIT_CODEX_PROJECTS="/Users/you/projects/first:/Users/you/projects/second"
@@ -252,11 +260,11 @@ ORBIT_CODEX_PROJECTS="/Users/you/projects/first:/Users/you/projects/second"
 
 Restart with `make run` or rebuild an installed background service with `make service-install`. Use **Agents** on desktop or **More → Agents** from a full owner session over [Tailscale](#my-mac-over-tailscale). A limited My Mac pairing cannot start or view these conversations. Remove the setting and restart to disable access.
 
-1. Choose **New task**, a project and a sandbox. **Read only** starts with read-only shell access. **Workspace write** permits project edits without asking for every change. These choices set the working directory and Codex sandbox. They do not isolate all reads or limit connected tools to that directory. Only enable trusted repositories. All signed-in owners can use the Mac’s Codex account and configured tools.
-2. Send an instruction. You can close the page and return on another device. Open the running task to follow messages, commands and files. Review requests before choosing **Approve** or **Decline**. Command and file decisions are single-use. A permission grant lasts for the current turn. Approvals may expand sandbox access. Existing Codex hooks can also intercept requests separately, including the optional My Mac hook.
-3. Use **Stop** to interrupt a running turn. This does not undo edits. After the turn ends, send a follow-up in the same conversation. Orbit resumes the stored Codex thread with its original project and sandbox.
+1. Choose **New task**, an agent, a project and a mode. Only enable trusted repositories. All signed-in owners can use the configured agents. A project selects the working directory and may not limit all file reads or connected tools.
+2. Send an instruction. You can close the page and return on another device. Open the running task to follow messages, commands and files. Review requests before choosing **Approve** or **Decline**. Command and file decisions are single-use. A Codex permission grant lasts for the current turn. Orbit never selects permanent approval options. Approvals may expand sandbox access. Existing Codex hooks can also intercept requests separately, including the optional My Mac hook.
+3. Use **Stop** to interrupt a running turn. This does not undo edits. After the turn ends, send a follow-up in the same conversation. Orbit resumes the stored thread with its original agent, project and mode.
 
-Orbit runs one turn at a time, with a one-hour limit. Keep the service and Mac awake. Restarting interrupts a turn and drops pending approvals. Orbit keeps the latest 30 conversations locally in `~/.config/orbit/agents/`, outside database backups, with up to 250 activity entries or 256 KiB of text per conversation and 32 KiB per entry. Codex retains its own thread history. Only threads started here appear in Agents. Ordinary Orbit Chat remains separate.
+Orbit runs one turn at a time, with a one-hour limit. Keep the service and Mac awake. Restarting interrupts a turn and drops pending approvals. Orbit keeps the latest 30 conversations locally in `~/.config/orbit/agents/`, outside database backups, with up to 250 activity entries or 256 KiB of text per conversation and 32 KiB per entry. Each CLI retains its own session history. Only threads started here appear in Agents. Ordinary Orbit Chat remains separate.
 
 ## My Mac on this computer
 
