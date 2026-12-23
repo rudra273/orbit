@@ -228,6 +228,7 @@ async fn drive(
                 );
                 agents.update(chat.run, |_, pending| {
                     pending.push(Approval {
+                        lifetime: Default::default(),
                         id: Uuid::new_v4(),
                         kind: kind.into(),
                         details,

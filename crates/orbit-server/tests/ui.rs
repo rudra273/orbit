@@ -1332,6 +1332,26 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
             .unwrap()
             .contains("connect-src 'self'")
     );
+    assert!(agents.contains("data-notifications"));
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("worker-src 'self'")
+    );
+    let (status, headers, worker) = send(&app, get("/ui/agent-worker.js", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/javascript");
+    assert!(worker.contains("notificationclick"));
+    assert_eq!(
+        send(
+            &app,
+            post("/ui/agents/push", cookie, &[("action", "key"), ("csrf", "wrong")])
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(send(&app, get("/ui/agents/state", cookie)).await.0, StatusCode::OK);
     assert_eq!(
         send(

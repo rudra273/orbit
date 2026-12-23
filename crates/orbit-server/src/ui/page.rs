@@ -70,14 +70,21 @@ fn html_full(
                 if title == "Orbit Live" {
                     include_str!("live/control.js")
                 } else if title == "Agents" {
-                    include_str!("agents/live.js")
+                    concat!(
+                        include_str!("agents/live.js"),
+                        "\n",
+                        include_str!("agents/notifications.js")
+                    )
                 } else if title == "Chat" {
                     include_str!("chat/live.js")
                 } else {
                     include_str!("security/access.js")
                 }
             ),
-            format!("; script-src 'nonce-{nonce}'; connect-src 'self'"),
+            format!(
+                "; script-src 'nonce-{nonce}'; connect-src 'self'{}",
+                if title == "Agents" { "; worker-src 'self'" } else { "" }
+            ),
         )
     } else {
         (String::new(), String::new())

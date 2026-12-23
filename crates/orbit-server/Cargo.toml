@@ -34,10 +34,13 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 webauthn-rs = "0.5"
+web-push = { version = "0.11", default-features = false }
+p256 = "0.13"
 argon2 = "0.5"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
+ece = "2.4"
 http-body-util.workspace = true
 sha2.workspace = true
 tower.workspace = true

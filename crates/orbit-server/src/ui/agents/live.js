@@ -617,6 +617,7 @@
     el("error").textContent = message;
   }
 
+  let failures = 0;
   async function poll(force = false) {
     clearTimeout(timer);
     if (loading) { refresh = true; return; }
@@ -633,15 +634,20 @@
         render(data);
         revision = data.revision;
       }
+      failures = 0;
       el("connection").hidden = true;
       el("connection").textContent = "";
     } catch (error) {
+      failures = Math.min(5, failures + 1);
       el("connection").hidden = false;
       el("connection").textContent = "Reconnecting…";
     } finally {
       loading = false;
       if (refresh) { refresh = false; poll(true); }
-      else if (!document.hidden) timer = setTimeout(poll, running ? 1000 : 5000);
+      else if (!document.hidden) {
+        const delay = failures ? Math.min(30000, 1000 * 2 ** failures) : (running ? 1000 : 5000);
+        timer = setTimeout(poll, delay);
+      }
     }
   }
 
@@ -708,7 +714,12 @@
     el("stop").disabled = true;
     post({action: "stop", run}).finally(() => { el("stop").disabled = false; });
   };
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(true); });
+  // Reconcile with the Mac after reconnecting. Only retry reads, never task actions.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clearTimeout(timer);
+    else poll(true);
+  });
+  window.addEventListener("online", () => { if (!document.hidden) poll(true); });
   window.addEventListener("pageshow", e => { if (e.persisted) poll(true); });
   poll();
 })();

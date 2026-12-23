@@ -5,6 +5,7 @@ mod images;
 use images::Images;
 mod interactive;
 mod projects;
+mod push;
 use projects::Project;
 
 use super::{checked, esc, icons, render_layout, signed_in, to_login};
@@ -32,6 +33,7 @@ pub struct Agents {
     home: PathBuf,
     file: Option<PathBuf>,
     state: Mutex<Registry>,
+    push: Option<Arc<push::Push>>,
 }
 
 #[derive(Default)]
@@ -41,6 +43,7 @@ struct Registry {
     active: HashMap<Uuid, Active>,
     revision: u64,
     save_failed: bool,
+    saved_revision: u64,
 }
 
 struct Active {
@@ -91,6 +94,8 @@ struct Event {
 
 #[derive(Serialize)]
 struct Approval {
+    #[serde(skip)]
+    lifetime: Arc<()>,
     id: Uuid,
     kind: String,
     details: String,
@@ -132,14 +137,47 @@ impl Agents {
         if file.try_exists()? {
             let state = self.state.get_mut().unwrap();
             state.chats = serde_json::from_reader(std::fs::File::open(&file)?)?;
-            for chat in &mut state.chats {
-                if matches!(chat.status.as_str(), "Running" | "Stopping") {
-                    chat.status = "Interrupted".into();
+        }
+        self.push = push::Push::start(file.with_extension("push.json"))
+            .map_err(|_| tracing::warn!("Agent push unavailable"))
+            .ok();
+        self.file = Some(file);
+        self.recover();
+        Ok(())
+    }
+
+    fn recover(&self) {
+        let mut state = self.state.lock().unwrap();
+        let mut alerts = vec![];
+        for chat in &mut state.chats {
+            if matches!(chat.status.as_str(), "Running" | "Stopping") {
+                chat.status = "Interrupted".into();
+                chat.add(
+                    "Error",
+                    "Orbit restarted. Check the last changes before continuing. Previous approvals have expired.",
+                    None,
+                );
+                alerts.push(push::Alert::new(chat, "interrupted"));
+            }
+        }
+        if !alerts.is_empty() {
+            state.revision += 1;
+            self.save(&mut state);
+            if !state.save_failed
+                && let Some(push) = &self.push
+            {
+                for alert in alerts {
+                    push.notify(alert);
                 }
             }
         }
-        self.file = Some(file);
-        Ok(())
+    }
+
+    fn checkpoint(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.saved_revision != state.revision || state.save_failed {
+            self.save(&mut state);
+        }
     }
 
     fn save(&self, state: &mut Registry) {
@@ -151,6 +189,9 @@ impl Agents {
             Ok(())
         };
         state.save_failed = write().is_err();
+        if !state.save_failed {
+            state.saved_revision = state.revision;
+        }
     }
 
     // Ignore late callbacks after cancellation or a newer turn in this chat.
@@ -159,9 +200,16 @@ impl Agents {
         let Registry { active, chats, .. } = &mut *state;
         let Some(task) = active.get_mut(&run) else { return };
         if let Some(chat) = chats.iter_mut().find(|c| c.run == run) {
+            let previous = task.pending.len();
             f(chat, &mut task.pending);
             if chat.status == "Stopping" {
                 task.pending.clear();
+            } else if task.pending.len() > previous
+                && let Some(push) = &self.push
+            {
+                for approval in &task.pending[previous..] {
+                    push.notify(push::Alert::approval(chat, approval));
+                }
             }
             state.revision += 1;
         }
@@ -188,6 +236,14 @@ impl Agents {
                 chat.add("Error", &message, None);
             }
             chat.status = status.into();
+            if let Some(push) = &self.push
+                && status != "Stopped"
+            {
+                push.notify(push::Alert::new(
+                    chat,
+                    if status == "Completed" { "completed" } else { "failed" },
+                ));
+            }
         }
         state.revision += 1;
         self.save(&mut state);
@@ -401,6 +457,20 @@ pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/ui/agents", get(screen).post(action))
         .route("/ui/agents/state", get(snapshot))
+        .route("/ui/agents/push", axum::routing::post(push::handle))
+        .route(
+            "/ui/agent-worker.js",
+            get(async || {
+                (
+                    [
+                        (header::CONTENT_TYPE, "text/javascript"),
+                        (header::CACHE_CONTROL, "no-cache"),
+                        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                    ],
+                    include_str!("worker.js"),
+                )
+            }),
+        )
         .route("/ui/agents/history", axum::routing::post(history::handle))
         .route("/ui/settings/projects", get(projects::screen).post(projects::change))
         .layer(DefaultBodyLimit::max(65536))
@@ -413,7 +483,18 @@ pub(super) fn router() -> Router<Arc<AppState>> {
 fn launch_turn(s: &Arc<AppState>, fields: &super::Form, images: Images) -> Result<Value> {
     let (chat, prompt, rx) = s.agents.launch_with_count(fields, images.len())?;
     let id = chat.id;
-    tokio::spawn(run(s.clone(), chat, prompt, rx, images));
+    let turn = chat.run;
+    let worker = tokio::spawn(run(s.clone(), chat, prompt, rx, images));
+    let state = s.clone();
+    tokio::spawn(async move {
+        if worker.await.is_err() {
+            state.agents.finish(
+                turn,
+                "Failed",
+                Some("Agent worker stopped unexpectedly. Review changes before retrying.".into()),
+            );
+        }
+    });
     Ok(json!({"id":id}))
 }
 
@@ -551,7 +632,14 @@ async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedRe
             }
         }
     };
-    let result = tokio::time::timeout(std::time::Duration::from_secs(3600), work).await;
+    let timed = tokio::time::timeout(std::time::Duration::from_secs(3600), work);
+    tokio::pin!(timed);
+    let result = loop {
+        tokio::select! {
+            result=&mut timed => break result,
+            _=tokio::time::sleep(std::time::Duration::from_secs(15))=>s.agents.checkpoint()
+        }
+    };
     let (status, error) = match result {
         Ok(Ok(status)) => (status, None),
         Ok(Err(_)) if with_images => (
@@ -602,6 +690,7 @@ mod parallel_tests {
         agents.update(run, |chat, pending| {
             chat.add("Progress", marker, None);
             pending.push(Approval {
+                lifetime: Default::default(),
                 id,
                 kind: "Test".into(),
                 details: marker.into(),

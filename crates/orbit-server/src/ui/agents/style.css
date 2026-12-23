@@ -838,3 +838,20 @@ body.is-agents .content {
   .agents-header { grid-column:1/-1; }
   .agents-dock { align-self:end; max-height:100%; }
 }
+
+#push-panel {
+  width:min(25rem,calc(100vw - 2rem));
+  max-height:85dvh;
+  margin:auto;
+  padding:1.25rem;
+  background:var(--bg-surface);
+  color:var(--ink);
+  border:1px solid var(--border);
+  border-radius:var(--r-lg);
+}
+#push-panel::backdrop { background:rgba(8,20,16,.45); }
+#push-panel h2 { margin:0; font-size:1.15rem; }
+#push-panel p { margin:.8rem 0; line-height:1.5; font-size:.92rem; }
+#push-panel button, [data-notifications] { min-height:44px; }
+#push-panel [hidden] { display:none; }
+#push-status { font-weight:600; }

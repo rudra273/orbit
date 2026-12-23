@@ -3,6 +3,7 @@
   <aside class="agents-sidebar" aria-label="Tasks">
     <a class="button btn-block agents-new-btn" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
     <a class="button secondary" href="/ui/agents?history">Past chats</a>
+    <button type="button" class="secondary" data-notifications>Notifications</button>
     <div class="agents-list-label">Tasks</div>
     <nav id="agent-list-desktop" class="agents-list" aria-label="Task history"></nav>
   </aside>
@@ -145,7 +146,22 @@
     <a class="button btn-block" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
     <a class="button secondary" href="/ui/settings/projects">Manage projects</a>
     <a class="button secondary" href="/ui/agents?history">Past chats</a>
+    <button type="button" class="secondary" data-notifications>Notifications</button>
     <div class="agents-list-label">Tasks</div>
     <nav id="agent-list-mobile" class="agents-list" aria-label="Task history"></nav>
   </div>
 </div>
+
+<dialog id="push-panel" aria-labelledby="push-title">
+  <div class="sheet-head">
+    <h2 id="push-title">Agent notifications</h2>
+    <button type="button" class="sheet-close" id="push-close" aria-label="Close">{close_ico}</button>
+  </div>
+  <p>Get an alert on this device when an agent needs approval, finishes, or stops unexpectedly.</p>
+  <p class="muted">Alerts show the agent and status. Open Orbit to review the task. Alerts stay on after sign-out until you turn them off.</p>
+  <p id="push-status" role="status"></p>
+  <div class="actions">
+    <button type="button" id="push-toggle" hidden>Enable notifications</button>
+    <button type="button" id="push-test" class="secondary" hidden>Send test</button>
+  </div>
+</dialog>
