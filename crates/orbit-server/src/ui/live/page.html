@@ -16,16 +16,16 @@
       <details><summary>Set up the Mac</summary>
         <p>Open Orbit Live in your Mac’s Applications folder. Allow Accessibility and Screen &amp; System Audio Recording in Privacy &amp; Security. No audio is streamed.</p>
       </details>
-      <details><summary>Touch controls</summary><p>Tap to click. Hold for right-click. Slide one finger to scroll, or pan when zoomed. Pinch to zoom. Choose Drag to move an item. Swipe three fingers left for the next desktop or right for the previous one. Swipe up for Mission Control or down for the current app’s windows. Rotate your phone for landscape.</p></details>
+      <details><summary>Touch controls</summary><p>Touch taps the screen directly. Trackpad moves a pointer with one finger and taps at the pointer. In either mode, hold for right-click and slide two fingers to scroll. Slide one finger to scroll, or pan when zoomed. Pinch to zoom. Choose Drag to move an item. Swipe three fingers left for the next desktop or right for the previous one. Swipe up for Mission Control or down for the current app’s windows. Rotate your phone for landscape.</p></details>
       <p class="muted">Sessions end after 15 minutes or when you leave the page. On the Mac, click the red menu bar item or press Control–Option–Escape to stop.</p>
     </article>
     <noscript>Enable JavaScript to use Live.</noscript>
   </section>
   <section id="viewer" hidden>
-    <header><span class="signal"><i></i> Live</span><span id="quality" role="status">Connecting…</span>
+    <header><div id="pointerModes" role="group" aria-label="Pointer mode"><button id="touch" aria-pressed="true">Touch</button><button id="trackpad" aria-pressed="false">Trackpad</button></div><span id="quality" role="status">Connecting…</span>
       <button id="expand">Full screen</button><button id="end">End</button>
     </header>
-    <div id="stage"><canvas id="desktop" aria-label="Remote Mac desktop"></canvas><span id="waiting">Waiting for your Mac…</span></div>
+    <div id="stage"><canvas id="desktop" aria-label="Remote Mac desktop"></canvas><span id="gestureHint" role="status" hidden></span><span id="pointer" hidden></span><span id="waiting">Waiting for your Mac…</span></div>
     <div id="tray">
       <div id="shortcuts" class="tools" role="group" aria-label="Mac shortcuts">
         <button data-key="Left" data-mod="ctrl" aria-label="Previous desktop" title="Previous desktop">←</button>

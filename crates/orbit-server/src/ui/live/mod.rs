@@ -36,7 +36,7 @@ struct Lease {
     started: Instant,
     heartbeat: Instant,
     frames: watch::Receiver<(u64, Bytes)>,
-    commands: mpsc::Sender<Vec<u8>>,
+    commands: mpsc::Sender<Vec<Input>>,
     last_input: u64,
     // Taking this channel revokes access before waiting for the helper to exit.
     stop: Option<oneshot::Sender<oneshot::Sender<bool>>>,
@@ -112,6 +112,42 @@ impl Input {
             | Self::Scroll { x, y, .. } => (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y),
         }
     }
+}
+
+// Use LaunchServices for both the toolbar and vertical swipes. These views
+// remain available when the corresponding keyboard shortcuts are disabled.
+fn overview_mode(event: &Input) -> Option<&'static str> {
+    let Input::Key { key, modifiers } = event else {
+        return None;
+    };
+    if modifiers != &["ctrl"] {
+        return None;
+    }
+    match key.as_str() {
+        "Up" => Some("0"),   // Mission Control
+        "Down" => Some("2"), // App Exposé
+        _ => None,
+    }
+}
+
+async fn forward_inputs(input: &mut (impl tokio::io::AsyncWrite + Unpin), events: Vec<Input>) -> std::io::Result<()> {
+    let mut data = Vec::new();
+    for event in events {
+        if let Some(mode) = overview_mode(&event).filter(|_| cfg!(target_os = "macos")) {
+            input.write_all(&data).await?;
+            data.clear();
+            let mut cmd = tokio::process::Command::new("/usr/bin/open");
+            cmd.env_clear()
+                .args(["-n", "-g", "/System/Applications/Mission Control.app", "--args", mode])
+                .kill_on_drop(true);
+            if matches!(timeout(Duration::from_secs(2), cmd.status()).await, Ok(Ok(status)) if status.success()) {
+                continue;
+            }
+        }
+        serde_json::to_writer(&mut data, &event)?;
+        data.push(b'\n');
+    }
+    input.write_all(&data).await
 }
 
 pub(super) fn router() -> Router<Arc<AppState>> {
@@ -243,7 +279,7 @@ async fn start(s: &Arc<AppState>, owner: Uuid) -> Result<Uuid, &'static str> {
     }
     let id = Uuid::new_v4();
     let (frames, rx) = watch::channel((0u64, Bytes::new()));
-    let (commands, mut actions) = mpsc::channel::<Vec<u8>>(16);
+    let (commands, mut actions) = mpsc::channel::<Vec<Input>>(16);
     let (stop, stopping) = oneshot::channel();
     *slot = Some(Lease {
         stop: Some(stop),
@@ -274,8 +310,8 @@ async fn start(s: &Arc<AppState>, owner: Uuid) -> Result<Uuid, &'static str> {
             }
         };
         let forward = async {
-            while let Some(data) = actions.recv().await {
-                if input.write_all(&data).await.is_err() {
+            while let Some(events) = actions.recv().await {
+                if forward_inputs(&mut input, events).await.is_err() {
                     break;
                 }
             }
@@ -413,12 +449,7 @@ async fn control(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(bod
             if events.is_empty() || events.len() > 32 || !events.iter().all(Input::valid) {
                 return StatusCode::BAD_REQUEST.into_response();
             }
-            let mut data = vec![];
-            for e in events {
-                serde_json::to_writer(&mut data, &e).unwrap();
-                data.push(b'\n');
-            }
-            if lease.commands.try_send(data).is_err() {
+            if lease.commands.try_send(events).is_err() {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
             lease.last_input = seq;
@@ -431,6 +462,19 @@ async fn control(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(bod
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_vertical_control_arrows_open_overviews() {
+        let key = |k: &str, mods: &[&str]| Input::Key {
+            key: k.into(),
+            modifiers: mods.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(overview_mode(&key("Down", &["ctrl"])), Some("2"));
+        assert_eq!(overview_mode(&key("Up", &["ctrl"])), Some("0"));
+        assert_eq!(overview_mode(&key("Right", &["ctrl"])), None);
+        assert_eq!(overview_mode(&key("Down", &[])), None);
+        assert_eq!(overview_mode(&key("Down", &["cmd"])), None);
+    }
 
     #[test]
     fn rejects_unbounded_input() {
@@ -499,7 +543,9 @@ mod tests {
         assert_eq!(frame.headers()["x-orbit-frame"], "1");
         let action = r#"input&seq=1&events=[{"kind":"click","x":0.5,"y":0.25,"count":1}]"#;
         assert_eq!(post(action).await.status(), StatusCode::NO_CONTENT);
-        assert!(rx.try_recv().unwrap().ends_with(b"\n"));
+        let mut output = Vec::new();
+        forward_inputs(&mut output, rx.try_recv().unwrap()).await.unwrap();
+        assert!(output.ends_with(b"\n"));
         assert_eq!(post(action).await.status(), StatusCode::CONFLICT);
         let shutdown = async {
             let ack = stopping.await.unwrap();

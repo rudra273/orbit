@@ -7,6 +7,36 @@
   let live = null, zoom = 1, left = 0, top = 0, width = 0, height = 0;
   let mode = "", gesture, pinch, swipe, lastTap, hold;
   const fingers = new Map();
+  let trackpad = false, cursor = {x:.5,y:.5};
+  function showPointer() {
+    $("pointer").hidden = !trackpad;
+    if (!trackpad) return;
+    $("pointer").style.left = left+width*cursor.x+"px";
+    $("pointer").style.top = top+height*cursor.y+"px";
+  }
+  function selectPointer(pad) {
+    if (fingers.size || !live?.ready || pad === trackpad) return;
+    trackpad = pad;
+    setMode("");
+    lastTap = null;
+    $("touch").setAttribute("aria-pressed",String(!pad));
+    $("trackpad").setAttribute("aria-pressed",String(pad));
+    if (pad) {
+      cursor = remote({x:stage.clientWidth/2,y:stage.clientHeight/2},true);
+      input({kind:"move",...cursor});
+    }
+    showPointer();
+  }
+  $("touch").onclick = () => selectPointer(false);
+  $("trackpad").onclick = () => selectPointer(true);
+  function movePointer(p,prev) {
+    const dx=p.x-prev.x, dy=p.y-prev.y;
+    const gain=limit(.8+Math.hypot(dx,dy)/16,.8,2.2);
+    cursor = {x:limit(cursor.x+dx*gain/width,0,1), y:limit(cursor.y+dy*gain/height,0,1)};
+    const x=left+width*cursor.x, y=top+height*cursor.y;
+    layout(zoom,{x,y},{x:limit(x,10,stage.clientWidth-10),y:limit(y,10,stage.clientHeight-10)});
+    input({kind:"move",...cursor});
+  }
 
   function layout(z = zoom, anchor, destination) {
     if (!canvas.width || !stage.clientWidth || !stage.clientHeight) return;
@@ -21,6 +51,7 @@
     left = width <= w ? (w-width)/2 : limit(to.x-u*width,w-width,0);
     top = height <= h ? (h-height)/2 : limit(to.y-v*height,h-height,0);
     canvas.style.transform = 'translate('+left+'px,'+top+'px) scale('+(s*zoom)+')';
+    showPointer();
     $("fit").textContent = zoom === 1 ? "Fit" : zoom.toFixed(1)+"×";
   }
   function remote(p, clamp=false) {
@@ -75,7 +106,13 @@
       });
     }
     clearTimeout(hold);
+    clearTimeout(hintTimer);
+    $("gestureHint").hidden = true;
     fingers.clear();
+    trackpad = false;
+    $("touch").setAttribute("aria-pressed","true");
+    $("trackpad").setAttribute("aria-pressed","false");
+    showPointer();
     gesture = pinch = swipe = lastTap = null;
     setMode("");
     keyboard(false);
@@ -177,18 +214,29 @@
   for (const name of ["scroll","drag"]) $(name).onclick = () => setMode(mode===name ? "" : name);
   // Reserve the entire contact sequence once a third finger joins. Never
   // turn the remaining fingers into a pinch or a tap as they lift.
-  function finishSwipe() {
-    const deltas = Array.from(swipe, ([id, start]) => {
-      const p = fingers.get(id);
+  let hintTimer;
+  function hint(label) {
+    clearTimeout(hintTimer);
+    $("gestureHint").textContent = label;
+    $("gestureHint").hidden = false;
+    hintTimer = setTimeout(()=>{ $("gestureHint").hidden = true; },1100);
+  }
+  // Recognize while moving. Some browsers deliver the final coordinates
+  // only on pointerup, and individual fingers may lift at different times.
+  function recognizeSwipe() {
+    const deltas = Array.from(swipe.starts, ([id, start]) => {
+      const p = swipe.ends.get(id) || fingers.get(id);
       return {x:p.x-start.x, y:p.y-start.y};
     });
     const average = axis => deltas.reduce((sum,p)=>sum+p[axis],0)/3;
     const x = average("x"), y = average("y");
     const horizontal = Math.abs(x) > Math.abs(y);
     const axis = horizontal ? "x" : "y", delta = horizontal ? x : y;
-    if (Math.abs(delta) < 48 || Math.abs(delta) < 1.6*Math.abs(horizontal ? y : x)) return;
-    if (!deltas.every(p => p[axis]*Math.sign(delta) >= 25)) return;
+    if (Math.abs(delta) < 32 || Math.abs(delta) < 1.35*Math.abs(horizontal ? y : x)) return;
+    if (!deltas.every(p => p[axis]*Math.sign(delta) >= 10)) return;
     const key = horizontal ? (x<0 ? "Right" : "Left") : (y<0 ? "Up" : "Down");
+    swipe.done = true;
+    hint({Right:"Next desktop",Left:"Previous desktop",Up:"Mission Control",Down:"App windows"}[key]);
     input({kind:"key",key,modifiers:["ctrl"]});
   }
   stage.oncontextmenu = e => e.preventDefault();
@@ -196,16 +244,23 @@
     if (!live?.ready) return;
     e.preventDefault();
     stage.setPointerCapture(e.pointerId);
-    const p = local(e), pos = remote(p);
+    const p = local(e), pos = trackpad ? cursor : remote(p);
     fingers.set(e.pointerId,p);
     clearTimeout(hold);
     if (fingers.size > 1) {
       if (gesture?.drag) {input({kind:"up"}); setMode("");}
       gesture = lastTap = null;
       if (swipe || fingers.size >= 3) {
-        swipe = !swipe && fingers.size === 3 ? new Map(fingers) : true;
+        if (swipe) swipe.done = true;
+        else {
+          swipe = {starts:new Map(fingers),ends:new Map(),done:false};
+          hint("3 fingers");
+        }
         pinch = null;
-      } else pinch = pair();
+      } else {
+        const start = pair();
+        pinch = {start,prev:start,kind:null,pos:trackpad ? cursor : remote(start.center,true)};
+      }
       return;
     }
     if (!pos) return;
@@ -220,10 +275,27 @@
     if (!fingers.has(e.pointerId)) return;
     const p = local(e);
     fingers.set(e.pointerId,p);
+    if (swipe) {
+      if (!swipe.done) recognizeSwipe();
+      return;
+    }
     if (pinch && fingers.size>1) {
       const next = pair();
-      layout(zoom*next.size/pinch.size,pinch.center,next.center);
-      pinch = next;
+      const {start,prev,pos} = pinch;
+      if (!pinch.kind) {
+        const spread = Math.abs(next.size-start.size);
+        const travel = distance(next.center,start.center);
+        if (Math.max(spread,travel)<10) return;
+        pinch.kind = spread > travel*1.4 ? "zoom" : "scroll";
+      }
+      if (pinch.kind==="zoom") {
+        const anchor = trackpad ? {x:left+width*cursor.x,y:top+height*cursor.y} : prev.center;
+        layout(zoom*next.size/prev.size,anchor,trackpad ? anchor : next.center);
+      } else {
+        input({kind:"scroll",...pos,dx:limit(Math.round((next.center.x-prev.center.x)*2),-800,800),
+          dy:limit(Math.round((next.center.y-prev.center.y)*2),-800,800)});
+      }
+      pinch.prev = next;
       return;
     }
     if (!gesture) return;
@@ -231,7 +303,8 @@
     if (!g.drag && !g.moved && distance(p,g.start)<6) return;
     clearTimeout(hold);
     g.moved = true;
-    if (g.drag) input({kind:"move",...remote(p,true)});
+    if (trackpad && mode!=="scroll") movePointer(p,g.prev);
+    else if (g.drag) input({kind:"move",...remote(p,true)});
     else if (mode==="scroll" || zoom===1) {
       input({kind:"scroll",...g.pos,dx:limit(Math.round((p.x-g.prev.x)*2),-800,800),
         dy:limit(Math.round((p.y-g.prev.y)*2),-800,800)});
@@ -241,9 +314,17 @@
   function finish(e) {
     if (!fingers.has(e.pointerId)) return;
     if (swipe) {
-      if (swipe !== true && e.type === "pointerup") finishSwipe();
+      if (!swipe.done) {
+        if (e.type === "pointerup") {
+          swipe.ends.set(e.pointerId,local(e));
+          recognizeSwipe();
+        } else {
+          swipe.done = true;
+          hint("Swipe cancelled · use shortcut bar");
+        }
+      }
       fingers.delete(e.pointerId);
-      swipe = fingers.size ? true : null;
+      if (!fingers.size) swipe = null;
       return;
     }
     fingers.delete(e.pointerId);

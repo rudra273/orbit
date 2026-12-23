@@ -45,3 +45,14 @@
   #shortcuts { margin-bottom:0; }
   #viewer #tray>.tools button { padding:.2rem .32rem; font-size:12px; }
 }
+#pointerModes {display:flex;gap:2px;background:#0c1515;padding:2px;border-radius:11px}
+#viewer #pointerModes button {font-size:13px;min-height:34px;padding:.28rem .45rem;border:0;border-radius:9px}
+#viewer #pointerModes button[aria-pressed=false] {background:transparent;color:#c6d6d2}
+#pointer {position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:18px;height:18px;border-radius:50%;border:2px solid #63fac0;box-shadow:0 0 0 1px #111,inset 0 0 0 1px #111}
+@media(max-width:430px){
+  #viewer header{gap:.3rem;padding:.3rem}
+  #viewer header button {font-size:12px;padding:.25rem .4rem}
+  #quality {font-size:11px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:350px){#quality{display:none}}
+#gestureHint { position:absolute; top:8%; left:50%; transform:translateX(-50%); pointer-events:none; background:#102520ed; color:#a5ebcf; border-radius:20px; padding:.42rem .85rem; white-space:nowrap; font-size:13px; }

@@ -78,11 +78,20 @@ final class Controls {
         default: return
         }
       }
-      for down in [true, false] {
-        let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
-        event?.flags = flags
+      func postKey(_ key: CGKeyCode, _ down: Bool, _ modifiers: CGEventFlags) {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
+        event?.flags = modifiers
         event?.post(tap: .cghidEventTap)
       }
+      // Match the extended arrow-key flags used by macOS Spaces shortcuts.
+      let switchSpace = (code == 123 || code == 124) && flags == .maskControl
+      if switchSpace {
+        postKey(59, true, .maskControl)
+        flags.formUnion([.maskNumericPad, .maskSecondaryFn])
+      }
+      postKey(code, true, flags)
+      postKey(code, false, flags)
+      if switchSpace { postKey(59, false, []) }
     case "up": release()
     default:
       guard let p = point(input) else { return }
