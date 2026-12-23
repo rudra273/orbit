@@ -34,7 +34,9 @@
     const gain=limit(.8+Math.hypot(dx,dy)/16,.8,2.2);
     cursor = {x:limit(cursor.x+dx*gain/width,0,1), y:limit(cursor.y+dy*gain/height,0,1)};
     const x=left+width*cursor.x, y=top+height*cursor.y;
-    layout(zoom,{x,y},{x:limit(x,10,stage.clientWidth-10),y:limit(y,10,stage.clientHeight-10)});
+    const to = {x:limit(x,10,stage.clientWidth-10),y:limit(y,10,stage.clientHeight-10)};
+    if (x !== to.x || y !== to.y) layout(zoom,{x,y},to);
+    else showPointer();
     input({kind:"move",...cursor});
   }
 
@@ -85,6 +87,81 @@
     }
     return response;
   }
+  const device = window.navigator;
+  $("buzzOption").hidden = !device?.vibrate;
+  function vibrate() {
+    if (!$("buzz").checked) return;
+    try { device?.vibrate?.(12); } catch { /* Optional device feature. */ }
+  }
+
+  // No background sync. Loading and replacing a clipboard are separate taps.
+  let panel;
+  const clip = $("clipText");
+  const actions = ["fromMac","fromPhone","toMac","toPhone"];
+  function clipBusy(busy) {
+    for (const id of actions) $(id).disabled = busy;
+    clip.readOnly = busy;
+  }
+  function closePanel() {
+    panel?.abort();
+    panel = null;
+    clip.blur();
+    clip.value = "";
+    $("clipStatus").textContent = "";
+    $("clipPanel").hidden = true;
+  }
+  $("clipboard").onclick = () => {
+    if (!live?.ready || fingers.size || panel) return;
+    keyboard(false);
+    panel = new AbortController();
+    clipBusy(false);
+    $("clipStatus").textContent = "Plain text up to 32 KiB. Copy replaces the destination clipboard.";
+    $("clipPanel").hidden = false;
+  };
+  $("clipClose").onclick = closePanel;
+  function validateText(text) {
+    if (!text || text.includes("\0")) throw Error("Load or paste plain text first.");
+    if (text.length > 32768 || new TextEncoder().encode(text).length > 32768)
+      throw Error("Text exceeds 32 KiB. Select a shorter excerpt.");
+    return text;
+  }
+  async function transfer(action) {
+    const current = panel, session = live;
+    if (!current || !session?.ready || clip.readOnly) return;
+    const status = $("clipStatus");
+    const loading = action.startsWith("from");
+    const phone = action.endsWith("Phone");
+    clipBusy(true);
+    status.textContent = loading ? "Loading…" : "Copying…";
+    try {
+      const text = loading ? undefined : validateText(clip.value);
+      let result;
+      if (phone) {
+        if (loading) result = await device.clipboard.readText();
+        else await device.clipboard.writeText(text);
+      } else {
+        const res = await check(await request(loading ? "clip-read" : "clip-write",
+          loading ? {id:session.id} : {id:session.id,text},
+          AbortSignal.any([current.signal,AbortSignal.timeout(5000)])));
+        if (loading) result = (await res.json()).text;
+      }
+      if (current !== panel || live !== session) return;
+      if (loading) clip.value = validateText(result);
+      status.textContent = loading ? "Review the text, then choose where to copy it." :
+        phone ? "Copied to phone." : "Copied to Mac. Use ⌘V to paste.";
+      vibrate();
+    } catch (err) {
+      if (current !== panel) return;
+      if (phone && (err.name === "NotAllowedError" || err.name === "SecurityError" || err instanceof TypeError)) {
+        status.textContent = loading ? "Touch and hold the text box to paste manually." :
+          "Select the text and use your phone’s Copy command.";
+      } else status.textContent = err.message || "Clipboard unavailable.";
+    } finally {
+      if (panel === current) clipBusy(false);
+    }
+  }
+  for (const action of actions) $(action).onclick = () => transfer(action);
+
   let closing, leftPage = false;
   async function stopRemote(id, message) {
     try {
@@ -96,7 +173,9 @@
   function end(message="Session ended.") {
     const session = live;
     live = null;
+    closePanel();
     if (session) {
+      session.wake?.();
       session.abort.abort();
       session.queue.length = 0;
       closing = stopRemote(session.id, message).then(result => {
@@ -125,9 +204,30 @@
     zoom = 1;
     if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   }
+  // One outstanding frame at most. Wait only the unused part of the budget.
+  // Input interrupts the idle wait so we immediately fetch the newest frame.
+  async function pace(session, started, transferMs) {
+    if (live !== session) return;
+    const now = performance.now();
+    session.slow = limit((session.slow || 0) + (transferMs > 140 ? 1 : -1),0,3);
+    const idle = now-session.activeAt > 3000 || Boolean(panel);
+    const interval = idle ? 250 : device?.connection?.saveData ? 200 : session.slow >= 2 ? 167 : 0;
+    const delay = interval-(now-started);
+    if (delay <= 0) return;
+    await new Promise(resolve => {
+      const timer = setTimeout(finish,delay);
+      function finish() {
+        clearTimeout(timer);
+        session.wake = null;
+        resolve();
+      }
+      session.wake = finish;
+    });
+  }
   async function frames(session) {
     let after = "0", last = performance.now(), count = 0;
     while (live === session) {
+      const started = performance.now();
       const res = await check(await request("frame",{id:session.id,after},
         AbortSignal.any([session.abort.signal,AbortSignal.timeout(10000)])));
       if (live !== session) return;
@@ -137,15 +237,19 @@
         continue;
       }
       after = res.headers.get("x-orbit-frame");
-      const image = await createImageBitmap(await res.blob());
-      if (live !== session) { image.close(); return; }
-      if (canvas.width !== image.width || canvas.height !== image.height) {
-        canvas.width = image.width;
-        canvas.height = image.height;
-        layout(1);
-      }
-      ctx.drawImage(image,0,0);
-      image.close();
+      const received = performance.now();
+      const blob = await res.blob();
+      if (live !== session) return;
+      const image = await createImageBitmap(blob);
+      try {
+        if (live !== session) return;
+        if (canvas.width !== image.width || canvas.height !== image.height) {
+          canvas.width = image.width;
+          canvas.height = image.height;
+          layout(1);
+        }
+        ctx.drawImage(image,0,0);
+      } finally { image.close(); }
       session.ready = true;
       $("waiting").hidden = true;
       count++;
@@ -154,6 +258,7 @@
         $("quality").textContent = now-last>=1000 ? Math.round(count*1000/(now-last))+" fps" : "Connected";
         last = now; count = 0;
       }
+      await pace(session,started,now-received);
     }
   }
   $("start").onclick = async () => {
@@ -166,7 +271,7 @@
     try {
       const res = await check(await request("start",{},AbortSignal.timeout(12000)));
       const {id} = await res.json();
-      live = session = {id,abort:new AbortController(),ready:false,seq:0,queue:[],sending:false};
+      live = session = {id,activeAt:performance.now(),abort:new AbortController(),ready:false,seq:0,queue:[],sending:false};
       if (leftPage || document.hidden) {end();return;}
       $("viewer").hidden = false;
       $("lobby").hidden = true;
@@ -187,6 +292,10 @@
   async function input(event) {
     const s = live;
     if (!s?.ready) return;
+    if (panel) return;
+    s.activeAt = performance.now();
+    s.wake?.();
+    if (["click","right","key","down"].includes(event.kind)) vibrate();
     const tail = s.queue.at(-1);
     if (tail?.kind === "move" && event.kind === "move") s.queue.pop();
     if (tail?.kind === "scroll" && event.kind === "scroll") {
@@ -200,7 +309,9 @@
     s.sending = true;
     try {
       while (live === s && s.queue.length) {
-        const events = s.queue.splice(0,Math.min(16,s.queue.length));
+        // Isolate large Unicode text so a batch cannot exceed the form limit.
+        const nextText = s.queue.findIndex(e=>e.kind==="text");
+        const events = s.queue.splice(0,nextText===0 ? 1 : nextText<0 ? 16 : Math.min(16,nextText));
         await check(await request("input",{id:s.id,seq:++s.seq,events:JSON.stringify(events)},
           AbortSignal.any([s.abort.signal,AbortSignal.timeout(4000)])));
       }
@@ -241,7 +352,7 @@
   }
   stage.oncontextmenu = e => e.preventDefault();
   stage.onpointerdown = e => {
-    if (!live?.ready) return;
+    if (!live?.ready || panel) return;
     e.preventDefault();
     stage.setPointerCapture(e.pointerId);
     const p = local(e), pos = trackpad ? cursor : remote(p);

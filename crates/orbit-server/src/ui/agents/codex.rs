@@ -13,13 +13,14 @@ pub(super) async fn execute(
     chat: &Chat,
     prompt: &str,
     rx: mpsc::UnboundedReceiver<Control>,
+    images: Images,
 ) -> Result<&'static str> {
     let mut child = command(&chat.project)
         .spawn()
         .context("Cannot start codex app-server. Check the Mac's PATH and Codex installation")?;
     let input = child.stdin.take().unwrap();
     let output = child.stdout.take().unwrap();
-    let result = drive(agents, chat, prompt, rx, input, output).await;
+    let result = drive(agents, chat, prompt, rx, input, output, images).await;
     // Give the server a chance to flush thread history on stdin EOF.
     if timeout(Duration::from_secs(3), child.wait()).await.is_err() {
         let _ = child.kill().await;
@@ -29,6 +30,7 @@ pub(super) async fn execute(
 
 async fn send(input: &mut (impl AsyncWrite + Unpin), msg: Value) -> Result<()> {
     let mut line = serde_json::to_vec(&msg)?;
+    drop(msg);
     line.push(b'\n');
     timeout(Duration::from_secs(10), async {
         input.write_all(&line).await?;
@@ -39,7 +41,52 @@ async fn send(input: &mut (impl AsyncWrite + Unpin), msg: Value) -> Result<()> {
     Ok(())
 }
 
-fn thread_request(chat: &Chat) -> Value {
+// Project IDs belong to this Codex host. Match only a unique, exact root
+// across all pages. Never infer membership from a project name or ancestor.
+#[derive(Default)]
+struct ProjectLookup {
+    pages: usize,
+    matched: Option<String>,
+}
+
+impl ProjectLookup {
+    fn list(cursor: &Value) -> Value {
+        json!({"id":5,"method":"project/list","params":{"limit":100,"cursor":cursor}})
+    }
+
+    fn next(&mut self, chat: &Chat, result: &Value) -> Value {
+        self.pages += 1;
+        let Some(projects) = result["data"].as_array() else {
+            // Older app servers may not implement project/list.
+            return thread_request(chat, None);
+        };
+        for project in projects {
+            let matches = project["roots"].as_array().is_some_and(|roots| {
+                roots.iter().any(|root| {
+                    root["path"]
+                        .as_str()
+                        .is_some_and(|path| std::path::Path::new(path) == chat.project)
+                })
+            });
+            if matches {
+                let Some(id) = project["id"].as_str().filter(|id| !id.is_empty()) else {
+                    return thread_request(chat, None);
+                };
+                if self.matched.as_deref().is_some_and(|other| other != id) {
+                    return thread_request(chat, None);
+                }
+                self.matched = Some(id.into());
+            }
+        }
+        match &result["nextCursor"] {
+            Value::Null => thread_request(chat, self.matched.as_deref()),
+            cursor @ Value::String(s) if !s.is_empty() && self.pages < 100 => Self::list(cursor),
+            _ => thread_request(chat, None),
+        }
+    }
+}
+
+fn thread_request(chat: &Chat, project: Option<&str>) -> Value {
     let mut params = json!({"cwd":chat.project,"sandbox":if chat.edit{"workspace-write"}else{"read-only"},
         "approvalPolicy":"on-request","approvalsReviewer":"user"});
     let method = if let Some(id) = &chat.thread {
@@ -47,6 +94,9 @@ fn thread_request(chat: &Chat) -> Value {
         params["excludeTurns"] = json!(true);
         "thread/resume"
     } else {
+        if let Some(id) = project {
+            params["projectId"] = json!(id);
+        }
         "thread/start"
     };
     json!({"method":method,"id":2,"params":params})
@@ -59,21 +109,25 @@ async fn drive(
     mut rx: mpsc::UnboundedReceiver<Control>,
     mut input: impl AsyncWrite + Unpin,
     output: impl AsyncRead + Unpin,
+    mut images: Images,
 ) -> Result<&'static str> {
     let mut lines = BufReader::new(output).lines();
     let client = json!({"name":"orbit","title":"Orbit","version":env!("CARGO_PKG_VERSION")});
+    let mut lookup = ProjectLookup::default();
     send(
         &mut input,
-        json!({"method":"initialize","id":1,"params":{"clientInfo":client}}),
+        json!({"method":"initialize","id":1,"params":{"clientInfo":client,"capabilities":{"experimentalApi":chat.thread.is_none()}}}),
     )
     .await?;
     let mut thread = String::new();
     let mut turn = String::new();
     let mut stop_deadline = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let mut patches = std::collections::HashMap::<String, Value>::new();
     loop {
         let line = tokio::select! {
             biased;
+            _=tokio::time::sleep_until(deadline), if images.pending()=>bail!("Image handoff timed out"),
             _ = async {
                 if let Some(deadline) = stop_deadline { tokio::time::sleep_until(deadline).await; }
                 else { std::future::pending::<()>().await; }
@@ -104,6 +158,10 @@ async fn drive(
         let p = &msg["params"];
         let method = msg["method"].as_str().unwrap_or_default();
         if method.is_empty() {
+            if msg["id"] == 5 && chat.thread.is_none() {
+                send(&mut input, lookup.next(chat, &msg["result"])).await?;
+                continue;
+            }
             if let Some(error) = msg["error"]["message"].as_str() {
                 bail!("{error}")
             }
@@ -111,7 +169,12 @@ async fn drive(
             match msg["id"].as_i64() {
                 Some(1) => {
                     send(&mut input, json!({"method":"initialized","params":{}})).await?;
-                    send(&mut input, thread_request(chat)).await?;
+                    let request = if chat.thread.is_some() {
+                        thread_request(chat, None)
+                    } else {
+                        ProjectLookup::list(&Value::Null)
+                    };
+                    send(&mut input, request).await?;
                 }
                 Some(2) => {
                     let sandbox = if chat.edit { "workspaceWrite" } else { "readOnly" };
@@ -128,8 +191,10 @@ async fn drive(
                         "Codex returned a different thread"
                     );
                     agents.remember(chat.run, thread.clone());
-                    let params = json!({"threadId":thread,"input":[{"type":"text","text":prompt}]});
-                    send(&mut input, json!({"method":"turn/start","id":3,"params":params})).await?;
+                    let mut request = json!({"method":"turn/start","id":3,"params":{"threadId":thread}});
+                    request["params"]["input"] = images.blocks(Provider::Codex, prompt);
+                    send(&mut input, request).await?;
+                    images.handed_off();
                 }
                 Some(3) => turn = r["turn"]["id"].as_str().context("Missing turn ID")?.into(),
                 _ => {}
@@ -298,6 +363,17 @@ mod tests {
         let (chat, prompt, rx) = agents.launch(&fields).unwrap();
         fields.insert("id".into(), chat.id.to_string());
         assert!(agents.launch(&fields).is_err());
+        for result in [
+            Value::Null,
+            json!({"data":[]}),
+            json!({"data":[
+                {"id":"a","roots":[{"path":project}]},{"id":"b","roots":[{"path":project}]}
+            ]}),
+        ] {
+            let request = ProjectLookup::default().next(&chat, &result);
+            assert_eq!(request["method"], "thread/start");
+            assert!(request["params"].get("projectId").is_none());
+        }
         let (client, server) = duplex(8192);
         let (read, write) = split(client);
         let (server_read, mut server_write) = split(server);
@@ -312,7 +388,12 @@ mod tests {
             assert_eq!(read!()["method"], "initialize");
             emit!({"id":1,"result":{}});
             assert_eq!(read!()["method"], "initialized");
+            assert_eq!(read!()["method"], "project/list");
+            emit!({"id":5,"result":{"data":[{"id":"other","roots":[{"path":"/unrelated"}]}],"nextCursor":"page2"}});
+            assert_eq!(read!()["params"]["cursor"], "page2");
+            emit!({"id":5,"result":{"data":[{"id":"desktop-project","roots":[{"path":project}]}],"nextCursor":null}});
             let start = read!();
+            assert_eq!(start["params"]["projectId"], "desktop-project");
             assert_eq!(start["params"]["sandbox"], "read-only");
             emit!({"id":2,"result":{"thread":{"id":"th"},"cwd":project,"sandbox":{"type":"readOnly"},"approvalPolicy":"on-request","approvalsReviewer":"user"}});
             assert_eq!(read!()["params"]["input"][0]["text"], "Review");
@@ -341,7 +422,10 @@ mod tests {
             emit!({"method":"turn/completed","params":{"threadId":"th","turn":{"id":"t","status":"completed"}}});
         };
         let (result, ()) = timeout(Duration::from_secs(3), async {
-            tokio::join!(drive(&agents, &chat, &prompt, rx, write, read), simulate)
+            tokio::join!(
+                drive(&agents, &chat, &prompt, rx, write, read, Images::default()),
+                simulate
+            )
         })
         .await
         .unwrap();
@@ -353,7 +437,8 @@ mod tests {
         fields.insert("run".into(), chat.run.to_string());
         fields.insert("mode".into(), "edit".into());
         let (next, _, mut rx) = agents.launch(&fields).unwrap();
-        let resume = thread_request(&next);
+        let resume = thread_request(&next, Some("other-project"));
+        assert!(resume["params"].get("projectId").is_none());
         assert_eq!(resume["method"], "thread/resume");
         assert_eq!(resume["params"]["threadId"], "th");
         assert_eq!(resume["params"]["sandbox"], "read-only");

@@ -21,25 +21,49 @@ test("phone input, pinch, rotation and disconnect with a simulated Mac", async (
   const events = [], listeners = {};
   const buttons = Array.from(read("page.html").matchAll(/data-key="(\w+)"(?: data-mod="(\w+)")?/g),
     ([,key,mod]) => ({dataset:{key,mod}}));
+  const transfers = [], vibrations = [];
+  let bitmaps = 0, released = 0;
+  let phone = "Hello 🌍\n+ & %", mac = "", pending, now = 0;
+  const navigator = {
+    clipboard: { readText: async () => phone, writeText: async text => {phone = text;} },
+    vibrate: ms => vibrations.push(ms)
+  };
   const document = {
+    navigator,
     getElementById: id => elements[id], querySelectorAll: selector => selector === "[data-key]" ? buttons : [],
     addEventListener: (name, fn) => { listeners[name] = fn; }
   };
   vm.runInNewContext(read("control.js"), {
     document, window: document, AbortSignal, AbortController, URLSearchParams,
-    performance, setTimeout, clearTimeout,
+    performance:{now:()=>now}, setTimeout, clearTimeout, TextEncoder,
     ResizeObserver: class { observe() {} constructor(fn) { resize = fn; } },
-    createImageBitmap: async () => ({ width: 1000, height: 500, close() {} }),
+    createImageBitmap: async () => {
+      bitmaps++;
+      return { width: 1000, height: 500, close() {released++;} };
+    },
     fetch: async (_, { body, signal }) => {
       const data = Object.fromEntries(body);
       switch (data.action) {
         case "start": starts++; return Response.json({ id: "session" });
         case "input": events.push(...JSON.parse(data.events)); break;
+        case "clip-read":
+          transfers.push("read");
+          if (pending) return pending;
+          return Response.json({text:mac});
+        case "clip-write":
+          transfers.push("write");
+          mac = data.text;
+          return Response.json({text:""});
         case "end":
           stops++;
           return new Promise(resolve => { confirmStop = resolve; });
         case "frame":
           frames++;
+          if (starts===2 && data.after==="1") {
+            now += 4000; // long poll for a still desktop
+            return new Response("frame", {headers: {"x-orbit-frame":"2"}});
+          }
+          if (starts===2 && data.after==="2") return new Response("frame", {headers: {"x-orbit-frame":"3"}});
           if (data.after === "0") return new Response("frame", { headers: {"x-orbit-frame":"1"} });
           return new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error())));
       }
@@ -48,6 +72,29 @@ test("phone input, pinch, rotation and disconnect with a simulated Mac", async (
   });
   const running = start.onclick();
   await tick();
+  const {clipboard,clipClose,clipText,fromPhone,fromMac,toPhone,toMac,clipStatus} = elements;
+  clipboard.onclick();
+  assert.equal(transfers.length,0);
+  await fromPhone.onclick();
+  assert.equal(clipText.value,phone);
+  await toMac.onclick();
+  assert.equal(mac,phone);
+  mac="back to phone";
+  await fromMac.onclick();
+  assert.equal(clipText.value,mac);
+  await toPhone.onclick();
+  assert.equal(phone,mac);
+  clipText.value="🌍".repeat(8193);
+  await toMac.onclick();
+  assert.match(clipStatus.textContent,/32 KiB/);
+  assert.deepEqual(transfers,["write","read"]);
+  navigator.clipboard.readText=async()=>{throw new DOMException("Denied","NotAllowedError")};
+  await fromPhone.onclick();
+  assert.match(clipStatus.textContent,/manually/);
+  clipClose.onclick();
+  assert.equal(clipText.value,"");
+  assert.equal(vibrations.length,0);
+  elements.buzz.checked = true;
   const touch = (type, x, y, id = 1) => stage["onpointer" + type]({
     pointerId: id, clientX: x, clientY: y, type: "pointer" + type, preventDefault() {}
   });
@@ -56,6 +103,8 @@ test("phone input, pinch, rotation and disconnect with a simulated Mac", async (
     touch("up", 200, y);
   }
   await tick();
+  assert.deepEqual(vibrations,[12]);
+  navigator.vibrate=()=>{throw Error("Unavailable")};
   assert.deepEqual(events, [{ kind: "click", x: .5, y: .5, count: 1 }]);
   touch("down", 150, 400);
   touch("down", 250, 400, 2);
@@ -159,7 +208,17 @@ test("phone input, pinch, rotation and disconnect with a simulated Mac", async (
   touch("up",100,100);
   await tick();
   assert.deepEqual(events.at(-1),{kind:"click",x:.125,y:.25,count:1});
+  clipboard.onclick();
+  let complete;
+  pending = new Promise(resolve=>{complete=resolve});
+  const reading = fromMac.onclick();
+  await fromMac.onclick();
+  assert.equal(transfers.length,3);
   elements.end.onclick();
+  complete(Response.json({text:"late response"}));
+  await reading;
+  assert.equal(clipText.value,"");
+  assert.ok(elements.clipPanel.hidden);
   listeners.pagehide();
   await running;
   await start.onclick();
@@ -173,8 +232,15 @@ test("phone input, pinch, rotation and disconnect with a simulated Mac", async (
   assert.equal(elements.notice.textContent, "Session ended.");
   assert.ok(!start.disabled);
 
+  now=5000;
   const second = start.onclick();
+
   await tick();
+  assert.equal(frames,5,"idle client paces frame requests");
+  touch("down",400,200);
+  touch("up",400,200);
+  await tick();
+  assert.equal(frames,6,"tap cancels the idle wait");
   document.hidden = true;
   listeners.visibilitychange();
   await second;
@@ -187,8 +253,31 @@ test("phone input, pinch, rotation and disconnect with a simulated Mac", async (
   listeners.pagehide();
   await third;
   assert.equal(stops, 3);
-  assert.equal(frames, 4);
+  assert.equal(frames, 6);
   confirmStop(new Response(null, {status:410}));
   await tick();
   assert.ok(viewer.hidden && !start.disabled);
+
+  // Stress repeated stops during slow transfers and while pacing for Data Saver.
+  navigator.connection = {saveData:true};
+  for (let i=0;i<100;i++) {
+    const active = start.onclick();
+    await tick();
+    assert.ok(!viewer.hidden);
+    clipboard.onclick();
+    let resolveRead;
+    pending = new Promise(resolve=>{resolveRead=resolve});
+    const inFlight=fromMac.onclick();
+    if (i%2===0) clipClose.onclick();
+    listeners.pagehide();
+    resolveRead(Response.json({text:"discard me"}));
+    confirmStop(new Response(null,{status:204}));
+    await Promise.all([active,inFlight]);
+    await tick();
+    assert.equal(clipText.value,"");
+    assert.ok(viewer.hidden && !start.disabled);
+    assert.equal(starts,stops);
+    assert.equal(bitmaps,released);
+  }
+  assert.equal(frames,106);
 });

@@ -7,6 +7,7 @@
       <p class="eyebrow">Remote desktop</p>
       <h1>Orbit Live</h1>
       <p>See and control your Mac’s main display. Keep the Mac awake and unlocked. Anyone nearby can see your actions.</p>
+      <label id="buzzOption" hidden><input id="buzz" type="checkbox"> Vibrate on taps and shortcuts</label>
       <button id="start" {start_hidden} class="btn-lg btn-block">Start live session</button>
       <div id="notice" role="status"></div>
       <div id="verify" {verify_hidden}>
@@ -26,6 +27,13 @@
       <button id="expand">Full screen</button><button id="end">End</button>
     </header>
     <div id="stage"><canvas id="desktop" aria-label="Remote Mac desktop"></canvas><span id="gestureHint" role="status" hidden></span><span id="pointer" hidden></span><span id="waiting">Waiting for your Mac…</span></div>
+    <section id="clipPanel" aria-label="Clipboard" hidden>
+      <header><strong>Clipboard</strong><button id="clipClose">Done</button></header>
+      <p id="clipStatus" role="status"></p>
+      <div class="tools"><button id="fromPhone">Load from phone</button><button id="fromMac">Load from Mac</button></div>
+      <textarea id="clipText" rows="4" aria-label="Clipboard text" placeholder="Paste or type text here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      <div class="tools"><button id="toPhone">Copy to phone</button><button id="toMac">Copy to Mac</button></div>
+    </section>
     <div id="tray">
       <div id="shortcuts" class="tools" role="group" aria-label="Mac shortcuts">
         <button data-key="Left" data-mod="ctrl" aria-label="Previous desktop" title="Previous desktop">←</button>
@@ -37,6 +45,7 @@
       </div>
       <div class="tools">
         <button id="keyboard" aria-pressed="false">Keyboard</button>
+        <button id="clipboard">Clipboard</button>
         <button id="drag" aria-pressed="false">Drag</button>
         <button id="scroll" aria-pressed="false">Scroll</button>
         <button id="minus" aria-label="Zoom out">−</button>

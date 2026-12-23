@@ -319,6 +319,7 @@ pub(super) async fn execute(
     chat: &Chat,
     prompt: &str,
     mut rx: mpsc::UnboundedReceiver<Control>,
+    mut images: Images,
 ) -> Result<&'static str> {
     let claude = chat.provider == Provider::Claude;
     let help = if claude {
@@ -347,14 +348,28 @@ pub(super) async fn execute(
             json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"Orbit","version":env!("CARGO_PKG_VERSION")}}),
         )
     });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         match step {
-            Step::Send(msg) => {
+            Step::Send(mut msg) => {
+                let handoff = images.pending() && (msg["type"] == "user" || msg["method"] == "session/prompt");
+                if handoff {
+                    let blocks = images.blocks(chat.provider, prompt);
+                    if claude {
+                        msg["message"]["content"] = blocks;
+                    } else {
+                        msg["params"]["prompt"] = blocks;
+                    }
+                }
                 let mut line = serde_json::to_vec(&msg)?;
+                drop(msg);
                 line.push(b'\n');
                 timeout(Duration::from_secs(10), input.write_all(&line))
                     .await
                     .context("Agent stopped reading")??;
+                if handoff {
+                    images.handed_off();
+                }
             }
             Step::Done(status) => {
                 drop(input);
@@ -367,6 +382,7 @@ pub(super) async fn execute(
         }
         step = tokio::select! {
             biased;
+            _=tokio::time::sleep_until(deadline), if images.pending()=>bail!("Image handoff timed out"),
             control=rx.recv()=>match control.context("Controller disconnected")?{
                 Control::Stop=>{
                     let cancel=if claude {
@@ -385,6 +401,9 @@ pub(super) async fn execute(
             },
             line=lines.next_line()=>{
                 let msg:Value=serde_json::from_str(&line?.context(help)?).context(help)?;
+                if !claude && images.pending() && msg["id"]==1 {
+                    ensure!(msg["result"]["agentCapabilities"]["promptCapabilities"]["image"]==true,"Antigravity image input unavailable");
+                }
                 if claude{turn.claude(&msg)?}else{turn.agy(&msg)?}
             }
         }

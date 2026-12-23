@@ -16,7 +16,9 @@ percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 tokio-stream = "0.1"
 anyhow.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["multipart"] }
+base64.workspace = true
+jpeg-decoder = { version = "0.3", default-features = false }
 chrono.workspace = true
 form_urlencoded.workspace = true
 reqwest.workspace = true
@@ -36,7 +38,6 @@ argon2 = "0.5"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
-base64.workspace = true
 http-body-util.workspace = true
 sha2.workspace = true
 tower.workspace = true

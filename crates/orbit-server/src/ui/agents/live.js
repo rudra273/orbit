@@ -14,8 +14,110 @@
     el("browse").href = "/ui/agents?new";
     el("browse").textContent = "New task";
   }
+  // Share one set of form controls across the desktop toolbar and mobile sheet.
+  if (window.matchMedia && "showPopover" in el("settings")) {
+    const phone = window.matchMedia("(max-width: 860px)");
+    const layout = () => { el("settings").popover = phone.matches ? "auto" : null; };
+    layout();
+    phone.addEventListener("change", layout);
+  }
   let enabled = false, projects = [], running = 0;
   let revision, run, timer, busy = false, loading = false, refresh = false;
+
+  // Keep only resized JPEG blobs and small canvas previews in this page.
+  const attachments = [];
+  let preparing = false, generation = 0;
+  el("attachments").hidden = browsing;
+  function imageStatus() {
+    const count = attachments.length;
+    el("image-status").dataset.idle = String(!preparing && !count);
+    el("image-status").textContent = preparing ? "Preparing images…" :
+      busy && count ? "Sending images…" :
+      count ? count+" / 5 · tap an image to remove" : "Up to 5 images · paste or select";
+    el("attach").disabled = el("camera").disabled = preparing || busy || count===5;
+    promptField.required = !browsing && !count;
+    el("previews").inert = preparing || busy;
+  }
+  function clearImages() {
+    generation++;
+    preparing = false;
+    attachments.length = 0;
+    el("previews").replaceChildren();
+    el("files").value = el("photo").value = "";
+    imageStatus();
+  }
+  async function prepareImage(file) {
+    if (!file.type.startsWith("image/") || file.type==="image/svg+xml" || file.size>25000000)
+      throw Error("Select a raster image under 25 MB.");
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    try {
+      if (!bitmap.width || !bitmap.height) throw Error("Cannot open this image.");
+      const scale = Math.min(1,2048/Math.max(bitmap.width,bitmap.height));
+      canvas.width = Math.max(1,Math.round(bitmap.width*scale));
+      canvas.height = Math.max(1,Math.round(bitmap.height*scale));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    } finally { bitmap.close(); }
+    try {
+      for (const quality of [.9,.78,.62]) {
+        const blob = await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
+        if (!blob || blob.type !== "image/jpeg" || blob.size>5000000) continue;
+        const preview = document.createElement("canvas");
+        const scale = 144/Math.max(canvas.width,canvas.height);
+        preview.width = Math.max(1,Math.round(canvas.width*scale));
+        preview.height = Math.max(1,Math.round(canvas.height*scale));
+        preview.getContext("2d").drawImage(canvas,0,0,preview.width,preview.height);
+        return {blob,preview};
+      }
+      throw Error("Unable to compress this image to 5 MB.");
+    } finally { canvas.width=canvas.height=0; }
+  }
+  async function addImages(files) {
+    if (browsing || busy || preparing || !files.length) return;
+    if (files.length+attachments.length>5) return showError("Choose up to five images per message.");
+    const version = generation;
+    preparing = true;
+    imageStatus();
+    el("error").hidden = true;
+    try {
+      for (const file of files) {
+        const image = await prepareImage(file);
+        if (version !== generation) return;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("aria-label","Remove image "+(attachments.length+1));
+        button.append(image.preview);
+        button.onclick = () => {
+          if (busy || preparing) return;
+          attachments.splice(attachments.indexOf(image),1);
+          button.remove();
+          imageStatus();
+        };
+        attachments.push(image);
+        el("previews").append(button);
+      }
+    } catch (err) {
+      if (version===generation) showError(err.name==="Error" ? err.message : "Could not read image. Try JPEG or PNG.");
+    } finally {
+      if (version===generation) { preparing=false; imageStatus(); }
+    }
+  }
+  for (const [button,input] of [["attach","files"],["camera","photo"]]) {
+    el(button).onclick = () => el(input).click();
+    el(input).onchange = () => {
+      const files = Array.from(el(input).files);
+      el(input).value = "";
+      addImages(files);
+    };
+  }
+  promptField.addEventListener("paste",event=>{
+    const files = Array.from(event.clipboardData?.files || []).filter(f=>f.type.startsWith("image/"));
+    if (files.length) { event.preventDefault(); addImages(files); }
+  });
+  window.addEventListener("pagehide",clearImages);
 
   const link = taskId => "/ui/agents?" + (taskId ? "id=" + encodeURIComponent(taskId) : "new");
 
@@ -78,7 +180,10 @@
     try {
       const response = await fetch("/ui/agents/history", {method:"POST",body,signal:AbortSignal.timeout(50000)});
       if (token !== lookup) return;
-      if (response.redirected) return location.assign("/ui/login");
+      if (response.redirected || response.status===401) {
+        clearImages();
+        return location.assign("/ui/login");
+      }
       if (!response.ok) throw Error(await response.text());
       const result = await response.json();
       if (token !== lookup) return;
@@ -131,7 +236,11 @@
       claude: edit ? "Claude Code requests approval for edits and commands under its manual permission rules." : "Claude Code can read, search and list files. Shell and editing tools are off.",
       antigravity: edit ? "Antigravity can edit workspace files automatically. Your CLI rules also apply." : "Antigravity asks before edits and commands unless your CLI rules already allow them."
     };
-    el("scope").textContent = hints[provider];
+    el("scope").textContent = el("settings-help").textContent = hints[provider];
+    const project = form.elements.project.selectedOptions?.[0]?.textContent;
+    el("selection").textContent = [project, names[provider]].filter(Boolean).join(" · ");
+    el("access").textContent = modeName(provider, edit);
+    el("access").dataset.edit = String(edit);
     promptField.placeholder = "What should " + names[provider] + " work on?";
   }
   form.elements.provider.onchange = () => {
@@ -331,6 +440,7 @@
     enabled = c ? !!selected?.available : data.projects.length > 0;
     el("setup").hidden = enabled;
     if (!id) syncProjects(data.projects);
+    el("desktop").hidden = !(c?.provider==="codex" && c.thread && selected?.available);
     el("manage").hidden = !!c;
     el("browse").hidden = !!c;
     renderTaskList(listDesktop, data.chats);
@@ -344,7 +454,12 @@
       return;
     }
     el("dashboard").hidden = !!id || !running;
-    if (!id) renderTaskList(el("running"), active);
+    if (!id) {
+      renderTaskList(el("running"), active);
+      const recent = data.chats.filter(row => !row.active && row.available).slice(0, 3);
+      el("recent").hidden = !recent.length;
+      renderTaskList(el("recent-list"), recent);
+    }
 
     if (id && !c) {
       form.hidden = true;
@@ -489,7 +604,7 @@
 
     // Composer visibility & labels
     form.hidden = !enabled || current;
-    el("settings").hidden = !!c;
+    el("config").hidden = el("settings").hidden = !!c;
     el("scope").hidden = form.hidden || !!c;
     el("label").textContent = c ? "Follow-up" : "Task";
     if (c) promptField.placeholder = "Send a follow-up to " + names[c.provider] + "…";
@@ -533,24 +648,42 @@
   async function post(fields) {
     if (busy) return;
     busy = true;
+    imageStatus();
     el("error").hidden = true;
     el("send").disabled = true;
     try {
-      const body = new URLSearchParams({csrf: form.elements.csrf.value, ...fields});
-      const response = await fetch("/ui/agents", {method: "POST", body, signal: AbortSignal.timeout(15000)});
-      if (response.redirected) return location.assign("/ui/login");
+      const upload = fields.action==="send" && attachments.length>0;
+      let response;
+      if (upload) {
+        const body = new FormData();
+        const {csrf,...task}=fields;
+        body.append("fields",new URLSearchParams(task).toString());
+        for (const {blob} of attachments) body.append("image",blob,"image.jpg");
+        response=await fetch("/ui/agents/images",{method:"POST",body,cache:"no-store",
+          headers:{"X-Orbit-CSRF":csrf},signal:AbortSignal.timeout(95000)});
+      } else {
+        const body = new URLSearchParams({csrf: form.elements.csrf.value, ...fields});
+        response = await fetch("/ui/agents", {method: "POST", body, signal: AbortSignal.timeout(15000)});
+      }
+      if (response.redirected || response.status===401) {
+        clearImages();
+        return location.assign("/ui/login");
+      }
       if (!response.ok) throw Error(await response.text());
       const result = await response.json();
       if (result.id) {
+        clearImages();
         promptField.value = "";
         resizePrompt();
         if (!id) return location.assign(link(result.id));
       }
     } catch (error) {
+      if (fields.action==="send") clearImages();
       el("requests").dataset.key = "";
       showError(error.message + " Check the task before retrying.");
     } finally {
       busy = false;
+      imageStatus();
       el("send").disabled = false;
       poll(true);
     }
@@ -559,8 +692,17 @@
   form.onsubmit = event => {
     event.preventDefault();
     if (browsing) return loadSessions();
-    if (!promptField.value.trim()) { promptField.focus(); return; }
-    post({action: "send", ...Object.fromEntries(new FormData(form)), id: id || "", run: run || ""});
+    if (preparing || busy) return;
+    if (!promptField.value.trim() && !attachments.length) { promptField.focus(); return; }
+    const fields=Object.fromEntries(new FormData(form));
+    if (!promptField.value.trim()) fields.prompt="Describe the attached images.";
+    post({action: "send", ...fields, id: id || "", run: run || ""});
+  };
+  el("desktop").onclick = async () => {
+    if (!id || !run || busy) return;
+    el("desktop").disabled = true;
+    try { await post({action:"open-desktop",id,run}); }
+    finally { el("desktop").disabled = false; }
   };
   el("stop").onclick = () => {
     el("stop").disabled = true;

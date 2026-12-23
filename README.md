@@ -244,6 +244,12 @@ PostgreSQL stores completed chats and their retrieved excerpts separately from l
 
 ## Control coding agents from Orbit
 
+In new or resumed Codex, Claude Code, and Antigravity chats, choose **＋ Image**, use **Camera** on mobile, or paste a screenshot into the prompt. Tap a preview to remove it. Sending images without text asks for a description. Attach up to five images. The browser converts supported raster files up to 25 MB each to JPEG, up to 2048 pixels on the longest edge and 5 MB each after conversion.
+
+Orbit handles attachments in memory and releases the image buffers after writing to the agent or on failure. It saves the prompt and attachment count in the conversation. The browser clears previews after submitting or leaving the page. The agent CLI and provider may store images in their own histories. To limit memory use, Orbit accepts two concurrent image uploads through handoff. Text-only turns remain available.
+
+New Codex chats receive a Codex project assignment when the local Codex app server reports exactly one project with the selected folder as a root. Resuming a chat preserves its thread and project. If no unique match is available, Orbit still uses the selected working directory and leaves sidebar placement to Codex. If a conversation is missing from the desktop sidebar, use **Open on Mac** in its Orbit chat to open the original thread directly.
+
 Install the agents you want on the Mac and sign in there. Orbit uses each CLI’s local account. Select an agent when starting a task. Follow-ups retain the agent, project and mode. Conversations from before the agent picker open as Codex.
 
 | Agent | Mac setup | Available modes |
@@ -314,7 +320,11 @@ Orbit Live gives a fully signed-in owner control of the Mac’s main display. An
 
 The shortcut bar uses the default macOS shortcuts. **Apps** switches to the previous app (⌘ Tab), **Windows** opens App Exposé for the current app, **Mission** opens Mission Control (Control ↑), and **Spotlight** opens search (⌘ Space). Tap the arrows to change desktops. Swipe three fingers left for the next desktop, right for the previous one, up for Mission Control, or down for app windows. Desktop switching needs another Space in that direction.
 
-The helper streams JPEG frames at up to 12 fps through the existing Orbit connection. Orbit keeps only the latest frame in memory and streams no audio. To test, open a blank TextEdit document on the Mac, tap inside it on your phone, send a short message, pinch, rotate and tap **End**. Confirm the menu bar indicator disappears.
+**Clipboard** transfers plain text up to 32 KiB during a live session. Choose **Load from phone** or **Load from Mac**, review the text, then choose **Copy to Mac** or **Copy to phone**. Copy replaces the destination clipboard without typing into the active app. Use **Keyboard → ⌘V** to paste on the Mac. If the phone browser denies clipboard access, touch and hold the preview to paste or copy manually. **Done** clears the preview. Orbit never syncs the clipboard in the background.
+
+On supported browsers, select **Vibrate on taps and shortcuts** before starting a session. This setting defaults to off.
+
+The viewer skips identical frames, reduces frame requests after three seconds without input, and resumes on interaction. Slow transfers and browser data saver mode also reduce the request rate. The helper streams JPEG frames at up to 12 fps through the existing Orbit connection. Orbit keeps only the latest frame in memory and streams no audio. To test, open a blank TextEdit document on the Mac, tap inside it on your phone, send a short message, pinch, rotate and tap **End**. Confirm the menu bar indicator disappears.
 
 Run `node --test crates/orbit-server/tests/live.test.cjs` for the simulated phone gestures. The installer runs the Swift coordinate checks.
 

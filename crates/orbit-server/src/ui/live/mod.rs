@@ -1,5 +1,6 @@
 //! A single, short-lived desktop lease, bound to a verified owner browser.
 //! The helper has no network listener. Only the most recent JPEG is retained.
+mod clipboard;
 use super::{checked, esc, page, security, signed_in, to_login};
 use crate::AppState;
 use axum::{
@@ -38,6 +39,7 @@ struct Lease {
     frames: watch::Receiver<(u64, Bytes)>,
     commands: mpsc::Sender<Vec<Input>>,
     last_input: u64,
+    clipboard: Arc<Mutex<()>>,
     // Taking this channel revokes access before waiting for the helper to exit.
     stop: Option<oneshot::Sender<oneshot::Sender<bool>>>,
 }
@@ -153,7 +155,7 @@ async fn forward_inputs(input: &mut (impl tokio::io::AsyncWrite + Unpin), events
 pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/ui/live", get(screen).post(control))
-        .layer(DefaultBodyLimit::max(16384))
+        .layer(DefaultBodyLimit::max(3 * clipboard::LIMIT + 1024))
 }
 
 async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -290,6 +292,7 @@ async fn start(s: &Arc<AppState>, owner: Uuid) -> Result<Uuid, &'static str> {
         frames: rx,
         commands,
         last_input: 0,
+        clipboard: Default::default(),
     });
     let weak = Arc::downgrade(s);
     tokio::spawn(async move {
@@ -302,6 +305,9 @@ async fn start(s: &Arc<AppState>, owner: Uuid) -> Result<Uuid, &'static str> {
                 let mut buf = vec![0; len as usize];
                 if output.read_exact(&mut buf).await.is_err() || !buf.starts_with(&[255, 216]) {
                     break;
+                }
+                if frames.borrow().1.as_ref() == buf.as_slice() {
+                    continue;
                 }
                 seq += 1;
                 if frames.send((seq, Bytes::from(buf))).is_err() {
@@ -376,6 +382,9 @@ async fn control(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(bod
         return (StatusCode::FORBIDDEN, "Use Orbit’s private HTTPS address.").into_response();
     }
     let action = f.get("action").map(String::as_str).unwrap_or_default();
+    if action != "clip-write" && body.len() > 16384 {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
     if action == "start" {
         if !session.fresh {
             return (
@@ -393,6 +402,14 @@ async fn control(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(bod
     let Some(id) = f.get("id").and_then(|v| Uuid::parse_str(v).ok()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    if action == "clip-read" || action == "clip-write" {
+        let text = if action == "clip-write" {
+            Some(f.get("text").map_or("", String::as_str))
+        } else {
+            None
+        };
+        return clipboard::handle(&s, session.id, id, text).await;
+    }
     let mut slot = s.live.0.lock().await;
     let Some(lease) = slot.as_mut().filter(|l| l.matches(session.id, id)) else {
         return (StatusCode::GONE, "Live session ended.").into_response();
@@ -525,6 +542,7 @@ mod tests {
             frames,
             commands,
             last_input: 0,
+            clipboard: Default::default(),
         });
         let send = |headers: &HeaderMap, csrf: &str, action: &str| {
             control(
@@ -538,6 +556,16 @@ mod tests {
         let post = |action: &str| send(&h, &session.csrf, action);
         assert_eq!(post("start").await.status(), StatusCode::CONFLICT);
         assert_eq!(send(&h2, &other.csrf, "start").await.status(), StatusCode::CONFLICT);
+        for action in ["clip-read", "clip-write"] {
+            assert_eq!(send(&h2, &other.csrf, action).await.status(), StatusCode::GONE);
+            assert_eq!(send(&h, "bad", action).await.status(), StatusCode::FORBIDDEN);
+        }
+        assert_eq!(post("clip-write").await.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let busy = s.live.0.lock().await.as_ref().unwrap().clipboard.clone();
+        let guard = busy.lock().await;
+        assert_eq!(post("clip-read").await.status(), StatusCode::CONFLICT);
+        assert_eq!(post("clip-write").await.status(), StatusCode::CONFLICT);
+        drop(guard);
         let frame = post("frame").await;
         assert_eq!(frame.headers()[header::CONTENT_TYPE], "image/jpeg");
         assert_eq!(frame.headers()["x-orbit-frame"], "1");
@@ -553,6 +581,7 @@ mod tests {
             assert_eq!(send(&h2, &other.csrf, "start").await.status(), StatusCode::CONFLICT);
             assert_eq!(post("frame").await.status(), StatusCode::GONE);
             assert_eq!(post("end").await.status(), StatusCode::GONE);
+            assert_eq!(post("clip-read").await.status(), StatusCode::GONE);
             assert_eq!(post(action).await.status(), StatusCode::GONE);
             ack.send(true).unwrap();
         };

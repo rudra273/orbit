@@ -1,6 +1,8 @@
 //! Owner-only agent conversations. A turn belongs to the server, never to a browser connection.
 mod codex;
 mod history;
+mod images;
+use images::Images;
 mod interactive;
 mod projects;
 use projects::Project;
@@ -191,7 +193,15 @@ impl Agents {
         self.save(&mut state);
     }
 
+    #[cfg(test)]
     fn launch(&self, fields: &super::Form) -> Result<(Chat, String, mpsc::UnboundedReceiver<Control>)> {
+        self.launch_with_count(fields, 0)
+    }
+    fn launch_with_count(
+        &self,
+        fields: &super::Form,
+        count: usize,
+    ) -> Result<(Chat, String, mpsc::UnboundedReceiver<Control>)> {
         let prompt = fields.get("prompt").context("Enter a task")?.trim();
         ensure!(!prompt.is_empty() && prompt.len() <= 16000, "Enter a task up to 16 KB.");
         let mut state = self.state.lock().unwrap();
@@ -248,7 +258,12 @@ impl Agents {
         }
         chat.run = Uuid::new_v4();
         chat.status = "Running".into();
-        chat.add("You", prompt, None);
+        if count == 0 {
+            chat.add("You", prompt, None);
+        } else {
+            let label = if count == 1 { "image" } else { "images" };
+            chat.add("You", &format!("{prompt}\n📎 {count} {label} attached"), None);
+        }
         state.insert_chat(chat.clone())?;
         let (tx, rx) = mpsc::unbounded_channel();
         state.active.insert(
@@ -322,6 +337,26 @@ impl Registry {
         Ok(())
     }
 
+    fn desktop_thread(&self, fields: &super::Form) -> Result<Uuid> {
+        let id = Uuid::parse_str(fields.get("id").context("Missing chat")?)?;
+        let chat = self
+            .chats
+            .iter()
+            .find(|c| c.id == id && c.provider == Provider::Codex)
+            .context("Choose a Codex chat.")?;
+        ensure!(
+            fields.get("run") == Some(&chat.run.to_string()),
+            "Conversation changed. Refresh and retry."
+        );
+        ensure!(
+            self.projects
+                .iter()
+                .any(|p| p.path == chat.project && p.enabled && p.allowed.contains(&Provider::Codex)),
+            "Project or agent disabled."
+        );
+        Uuid::parse_str(chat.thread.as_deref().context("Waiting for Codex to start.")?).context("Invalid Codex thread")
+    }
+
     fn control(&mut self, fields: &super::Form) -> Result<()> {
         let run = fields
             .get("run")
@@ -369,6 +404,33 @@ pub(super) fn router() -> Router<Arc<AppState>> {
         .route("/ui/agents/history", axum::routing::post(history::handle))
         .route("/ui/settings/projects", get(projects::screen).post(projects::change))
         .layer(DefaultBodyLimit::max(65536))
+        .route(
+            "/ui/agents/images",
+            axum::routing::post(images::upload).layer(DefaultBodyLimit::max(images::BODY_LIMIT)),
+        )
+}
+
+fn launch_turn(s: &Arc<AppState>, fields: &super::Form, images: Images) -> Result<Value> {
+    let (chat, prompt, rx) = s.agents.launch_with_count(fields, images.len())?;
+    let id = chat.id;
+    tokio::spawn(run(s.clone(), chat, prompt, rx, images));
+    Ok(json!({"id":id}))
+}
+
+async fn open_desktop(s: &AppState, fields: &super::Form) -> Result<Value> {
+    ensure!(cfg!(target_os = "macos"), "Open on Mac requires macOS.");
+    let thread = s.agents.state.lock().unwrap().desktop_thread(fields)?;
+    let status = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::process::Command::new("/usr/bin/open")
+            .env_clear()
+            .kill_on_drop(true)
+            .args(["-b", "com.openai.codex", &format!("codex://threads/{thread}")])
+            .status(),
+    )
+    .await??;
+    ensure!(status.success(), "Could not open the Codex desktop app.");
+    Ok(json!({"opened":true}))
 }
 
 async fn action(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
@@ -377,11 +439,9 @@ async fn action(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body
         Err(r) => return *r,
     };
     let result = if fields.get("action").is_some_and(|v| v == "send") {
-        s.agents.launch(&fields).map(|(chat, prompt, rx)| {
-            let id = chat.id;
-            tokio::spawn(run(s.clone(), chat, prompt, rx));
-            json!({"id":id})
-        })
+        launch_turn(&s, &fields, Images::default())
+    } else if fields.get("action").is_some_and(|v| v == "open-desktop") {
+        open_desktop(&s, &fields).await
     } else {
         s.agents.state.lock().unwrap().control(&fields).map(|_| json!({}))
     };
@@ -481,16 +541,23 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
     render_layout(&s, "Agents", &session, &body).await
 }
 
-async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedReceiver<Control>) {
+async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedReceiver<Control>, images: Images) {
+    let with_images = images.pending();
     let work = async {
         match chat.provider {
-            Provider::Codex => codex::execute(&s.agents, &chat, &prompt, rx).await,
-            Provider::Claude | Provider::Antigravity => interactive::execute(&s.agents, &chat, &prompt, rx).await,
+            Provider::Codex => codex::execute(&s.agents, &chat, &prompt, rx, images).await,
+            Provider::Claude | Provider::Antigravity => {
+                interactive::execute(&s.agents, &chat, &prompt, rx, images).await
+            }
         }
     };
     let result = tokio::time::timeout(std::time::Duration::from_secs(3600), work).await;
     let (status, error) = match result {
         Ok(Ok(status)) => (status, None),
+        Ok(Err(_)) if with_images => (
+            "Failed",
+            Some("Image turn failed. Check agent sign-in and image support before retrying.".into()),
+        ),
         Ok(Err(e)) => ("Failed", Some(format!("{e:#}"))),
         Err(_) => ("Timed out", Some("Turn exceeded one hour.".into())),
     };
@@ -508,6 +575,26 @@ mod parallel_tests {
         fields.insert("provider".into(), provider.to_owned());
         fields.insert("mode".into(), mode.to_owned());
         fields
+    }
+
+    #[test]
+    fn desktop_open_uses_the_stored_codex_id_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let agents = Agents::default();
+        agents.state.lock().unwrap().projects.push(Project::new(path.clone()));
+        let mut fields = task(&path, "codex", "read");
+        let (chat, _, _rx) = agents.launch(&fields).unwrap();
+        fields.insert("id".into(), chat.id.to_string());
+        fields.insert("run".into(), chat.run.to_string());
+        fields.insert("thread".into(), Uuid::new_v4().to_string());
+        assert!(agents.state.lock().unwrap().desktop_thread(&fields).is_err());
+        let thread = Uuid::new_v4();
+        agents.remember(chat.run, thread.to_string());
+        let mut state = agents.state.lock().unwrap();
+        assert_eq!(state.desktop_thread(&fields).unwrap(), thread);
+        state.projects[0].enabled = false;
+        assert!(state.desktop_thread(&fields).is_err());
     }
 
     fn request(agents: &Agents, run: Uuid, marker: &str) -> Uuid {
