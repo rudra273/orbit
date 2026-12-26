@@ -30,29 +30,23 @@ impl Images {
     pub(super) fn handed_off(&mut self) {
         self.permit.take();
     }
+    pub(super) fn take(&mut self) -> Vec<Bytes> {
+        std::mem::take(&mut self.files)
+    }
+    /// Message content for the providers that take images inline.
     pub(super) fn blocks(&mut self, provider: Provider, prompt: &str) -> Value {
-        if provider == Provider::Claude && !self.pending() {
-            return Value::String(prompt.into());
-        }
         let mut blocks = vec![json!({"type":"text","text":prompt})];
-        for bytes in std::mem::take(&mut self.files) {
+        for bytes in self.take() {
             let mut data = String::new();
             if provider == Provider::Codex {
                 data.push_str("data:image/jpeg;base64,");
             }
             STANDARD.encode_string(bytes, &mut data);
-            let mut block = match provider {
-                Provider::Codex => json!({"type":"image"}),
-                Provider::Claude => json!({"type":"image","source":{"type":"base64","media_type":"image/jpeg"}}),
-                Provider::Antigravity => json!({"type":"image","mimeType":"image/jpeg"}),
-            };
-            let dest = match provider {
-                Provider::Codex => &mut block["url"],
-                Provider::Claude => &mut block["source"]["data"],
-                Provider::Antigravity => &mut block["data"],
-            };
-            *dest = Value::String(data);
-            blocks.push(block);
+            blocks.push(if provider == Provider::Codex {
+                json!({"type":"image","url":data})
+            } else {
+                json!({"type":"image","mimeType":"image/jpeg","data":data})
+            });
         }
         Value::Array(blocks)
     }
@@ -154,7 +148,7 @@ pub(super) async fn upload(State(s): State<Arc<AppState>>, req: Request) -> Resp
     if s.ui.get(&cookie, &s.owner_key).await.is_none_or(|v| v.id != session.id) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match launch_turn(&s, &fields, images) {
+    match workspace::send(&s, &fields, images).await {
         Ok(data) => Json(data).into_response(),
         Err(e) => (StatusCode::CONFLICT, e.to_string()).into_response(),
     }
@@ -178,15 +172,14 @@ mod tests {
         validate(&sample().files[0]).unwrap();
         assert!(validate(b"not-an-image").is_err());
         assert!(validate(&[255, 216, 0, 255, 217]).is_err());
-        for provider in [Provider::Codex, Provider::Claude, Provider::Antigravity] {
+        for provider in [Provider::Codex, Provider::Antigravity] {
             let mut images = sample();
             let blocks = images.blocks(provider, "Look");
             assert_eq!(blocks[0]["text"], "Look");
             assert_eq!(blocks[1]["type"], "image");
             match provider {
                 Provider::Codex => assert_eq!(blocks[1]["url"], format!("data:image/jpeg;base64,{SWATCH}")),
-                Provider::Claude => assert_eq!(blocks[1]["source"]["data"], SWATCH),
-                Provider::Antigravity => assert_eq!(blocks[1]["data"], SWATCH),
+                _ => assert_eq!(blocks[1]["data"], SWATCH),
             }
             assert!(!images.pending());
             assert!(!images.blocks(provider, "More").to_string().contains(SWATCH));
@@ -278,8 +271,14 @@ mod tests {
                 continue;
             }
             let dir = tempfile::tempdir().unwrap();
-            let project = dir.path().canonicalize().unwrap();
-            let agents = Agents::default();
+            // Claude Code runs only in a folder its owner has trusted, so name one for it.
+            let project = std::env::var_os("ORBIT_TEST_PROJECT").map_or(dir.path().to_owned(), PathBuf::from);
+            let project = project.canonicalize().unwrap();
+            let mut agents = Agents {
+                home: PathBuf::from(std::env::var_os("HOME").unwrap()),
+                ..Default::default()
+            };
+            agents.gate.listen(dir.path().join("gate.sock")).unwrap();
             agents
                 .state
                 .lock()
@@ -299,7 +298,8 @@ mod tests {
                 let task = async {
                     match chat.provider {
                         Provider::Codex => codex::execute(&agents, &chat, &prompt, rx, images).await,
-                        _ => interactive::execute(&agents, &chat, &prompt, rx, images).await,
+                        Provider::Claude => background::execute(&agents, &chat, &prompt, rx, images).await,
+                        Provider::Antigravity => interactive::execute(&agents, &chat, &prompt, rx, images).await,
                     }
                 };
                 let result = tokio::time::timeout(Duration::from_secs(65), task).await;

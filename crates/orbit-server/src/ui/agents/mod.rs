@@ -1,11 +1,15 @@
 //! Owner-only agent conversations. A turn belongs to the server, never to a browser connection.
 mod activity;
+mod background;
 mod codex;
+mod discover;
+mod gate;
 mod history;
 mod images;
 mod queue;
 mod services;
 mod usage;
+mod workspace;
 use images::Images;
 mod interactive;
 mod projects;
@@ -40,6 +44,11 @@ pub struct Agents {
     queue: Mutex<Vec<queue::Waiting>>,
     services: services::Manager,
     push: Option<Arc<push::Push>>,
+    live: discover::Cache,
+    /// Counts finished turns, so a scan that saw one of Orbit's processes is not reused.
+    ended: std::sync::atomic::AtomicU64,
+    syncing: tokio::sync::Mutex<()>,
+    gate: gate::Gate,
 }
 
 #[derive(Default)]
@@ -89,6 +98,9 @@ struct Chat {
     run: Uuid,
     project: PathBuf,
     edit: bool,
+    /// Belongs to an app whose conversations no other client can continue.
+    #[serde(default, rename = "viewOnly")]
+    view_only: bool,
     thread: Option<String>,
     #[serde(default)]
     updated: i64,
@@ -152,6 +164,11 @@ impl Agents {
         self.push = push::Push::start(file.with_extension("push.json"))
             .map_err(|_| tracing::warn!("Agent push unavailable"))
             .ok();
+        if self.state.get_mut().unwrap().projects.iter().any(|p| p.enabled)
+            && let Err(error) = self.gate.listen(file.with_extension("sock"))
+        {
+            tracing::warn!(%error, "Claude approvals unavailable");
+        }
         self.file = Some(file);
         self.recover();
         Ok(())
@@ -163,11 +180,13 @@ impl Agents {
         for chat in &mut state.chats {
             if matches!(chat.status.as_str(), "Running" | "Stopping") {
                 chat.status = "Interrupted".into();
-                chat.add(
-                    "Error",
-                    "Orbit restarted. Check the last changes before continuing. Previous approvals have expired.",
-                    None,
-                );
+                let text = if chat.provider == Provider::Claude {
+                    "Orbit restarted. Claude Code may still be working on the Mac: check Running sessions. \
+                     Its next approvals have to be answered there."
+                } else {
+                    "Orbit restarted. Check the last changes before continuing. Previous approvals have expired."
+                };
+                chat.add("Error", text, None);
                 alerts.push(push::Alert::new(chat, "interrupted"));
             }
         }
@@ -244,6 +263,7 @@ impl Agents {
         if state.active.remove(&run).is_none() {
             return;
         }
+        self.ended.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(chat) = state.chats.iter_mut().find(|c| c.run == run) {
             if let Some(message) = error {
                 chat.add("Error", &message, None);
@@ -290,6 +310,10 @@ impl Agents {
                 !state.active.contains_key(&old.run),
                 "This conversation is already running."
             );
+            ensure!(
+                !old.view_only,
+                "Only the Antigravity app can continue this conversation. Start a new one here."
+            );
             old.clone()
         } else {
             let project = fields
@@ -302,6 +326,7 @@ impl Agents {
                 run: Uuid::new_v4(),
                 project,
                 edit: fields.get("mode").is_some_and(|m| m == "edit"),
+                view_only: false,
                 thread: None,
                 updated: 0,
                 title: prompt.chars().take(72).collect(),
@@ -356,6 +381,17 @@ impl Agents {
 }
 
 impl Chat {
+    /// One line on what the current turn did last.
+    fn latest(&self) -> Option<String> {
+        let event = self.events.last().filter(|e| e.kind != "You")?;
+        let text = event.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(format!(
+            "{}: {}",
+            event.kind,
+            text.chars().take(120).collect::<String>()
+        ))
+    }
+
     fn add(&mut self, kind: &str, text: &str, item: Option<String>) {
         let mut text = text.to_owned();
         if text.len() > 32768 {
@@ -494,6 +530,7 @@ pub(super) fn router() -> Router<Arc<AppState>> {
                 )
             }),
         )
+        .route("/ui/agents/live", get(workspace::live).post(workspace::release))
         .route("/ui/agents/history", axum::routing::post(history::handle))
         .route("/ui/settings/projects", get(projects::screen).post(projects::change))
         .layer(DefaultBodyLimit::max(65536))
@@ -548,7 +585,7 @@ async fn action(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body
     {
         queue::change(&s, &fields)
     } else if fields.get("action").is_some_and(|v| v == "send") {
-        launch_turn(&s, &fields, Images::default())
+        workspace::send(&s, &fields, Images::default()).await
     } else if fields.get("action").is_some_and(|v| v == "open-desktop") {
         open_desktop(&s, &fields).await
     } else {
@@ -589,11 +626,11 @@ async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view
         .map(|c| {
             let active = state.active.get(&c.run);
             let project = state.projects.iter().find(|p| p.path == c.project);
-            json!({"id":c.id,"title":c.title,"status":c.status,
+            json!({"id":c.id,"run":c.run,"title":c.title,"status":c.status,
             "project":project.map(|p|p.name.clone()).unwrap_or_else(||project_label(&c.project)),
             "usage":c.reported_usage(),"provider":c.provider,"edit":c.edit,"active":active.is_some(),
             "updated":c.updated,"since":active.map(|a|a.since),"resumable":c.thread.is_some(),
-            "pending":active.map_or(0,|a|a.pending.len()),
+            "pending":active.map_or(0,|a|a.pending.len()),"viewOnly":c.view_only,"latest":active.and_then(|_|c.latest()),
             "available":project.is_some_and(|p|p.enabled && p.allowed.contains(&c.provider))})
         })
         .collect();
@@ -676,12 +713,12 @@ async fn compose(s: &AppState, session: &super::Session, draft: &str, brain: Opt
 
 async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedReceiver<Control>, images: Images) {
     let with_images = images.pending();
+    let claude = chat.provider == Provider::Claude;
     let work = async {
         match chat.provider {
             Provider::Codex => codex::execute(&s.agents, &chat, &prompt, rx, images).await,
-            Provider::Claude | Provider::Antigravity => {
-                interactive::execute(&s.agents, &chat, &prompt, rx, images).await
-            }
+            Provider::Claude => background::execute(&s.agents, &chat, &prompt, rx, images).await,
+            Provider::Antigravity => interactive::execute(&s.agents, &chat, &prompt, rx, images).await,
         }
     };
     let timed = tokio::time::timeout(std::time::Duration::from_secs(3600), work);
@@ -694,7 +731,8 @@ async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedRe
     };
     let (status, error) = match result {
         Ok(Ok(status)) => (status, None),
-        Ok(Err(_)) if with_images => (
+        // Claude Code gets files, so its errors never hold image data.
+        Ok(Err(_)) if with_images && !claude => (
             "Failed",
             Some("Image turn failed. Check agent sign-in and image support before retrying.".into()),
         ),

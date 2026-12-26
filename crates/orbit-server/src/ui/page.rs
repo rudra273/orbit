@@ -83,6 +83,8 @@ fn html_full(
                     include_str!("live/control.js")
                 } else if title == "Agents" {
                     concat!(
+                        include_str!("agents/workspace.js"),
+                        "\n",
                         include_str!("agents/live.js"),
                         "\n",
                         include_str!("agents/notifications.js")

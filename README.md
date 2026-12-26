@@ -319,7 +319,7 @@ Use **Agents** from a full owner session over [Tailscale](#my-mac-over-tailscale
 2. Send an instruction. You can close the page and return on another device. Open the running task to follow messages, commands and files. Review requests before choosing **Approve** or **Decline**. Command and file decisions are single-use. A Codex permission grant lasts for the current turn. Orbit never selects permanent approval options. Approvals may expand sandbox access. Existing Codex hooks can also intercept requests separately, including the optional My Mac hook.
 3. Use **Stop** to interrupt a running turn. This does not undo edits. After the turn ends, send a follow-up in the same conversation. Orbit resumes the stored thread with its original agent, project and mode.
 
-Start a second task while the first runs. The Agents dashboard shows active tasks with pending approvals first. Each conversation has independent progress, decisions and Stop. One turn can run per conversation. Multiple read-only tasks may share a folder. Orbit reserves one writer per folder, including nested folders, until the turn finishes. Antigravity Review and approved Codex escalations count as writers because they can change files. These checks coordinate Orbit tasks and do not protect against external processes.
+Start a second task while the first runs. Each agent's tab lists its running tasks. Each conversation has independent progress, decisions and Stop. One turn can run per conversation. Multiple read-only tasks may share a folder. Orbit reserves one writer per folder, including nested folders, until the turn finishes. Antigravity Review and approved Codex escalations count as writers because they can change files. These checks coordinate Orbit tasks and do not protect against external processes.
 
 On your phone, open Orbit over private HTTPS. On iPhone or iPad with iOS/iPadOS 16.4 or later, use **Share → Add to Home Screen** and launch Orbit from its icon. In **Agents → ☰ → Notifications**, choose **Enable notifications**, allow the browser prompt, then **Send test**. Android users can use Chrome. On desktop, use **Notifications** in the Agents sidebar.
 
@@ -329,13 +329,32 @@ Each turn has a one-hour limit. Keep the service and Mac awake. Orbit checkpoint
 
 ### Continue existing conversations
 
-Open **Agents** on desktop or phone. The live count includes Orbit turns that are running, awaiting approval or stopping. Queued work is separate. Tap Codex, Claude Code or Antigravity to filter the list. Open an active conversation to monitor its progress or respond to approvals. The latest six available inactive Orbit conversations appear under **Recent in Orbit**.
+Open **Agents** on desktop or phone. Codex, Claude Code and Antigravity each have their own tab with running sessions, recent conversations and recent projects. The page refreshes itself while it is open.
 
-Choose **Sessions → Saved on Mac** to browse all allowed providers for the selected project. Tap **All projects** for a wider search. Orbit checks up to two project and provider combinations concurrently, shows partial failures and sorts by the provider's update time. Search by title, project or agent. **Check Mac processes** counts unassigned CLI process names separately. Helpers and idle clients may appear, and Orbit cannot attach to an arbitrary live terminal. Finish work in that client before sending a follow-up from Orbit.
+- **Running** lists sessions Orbit has verified as working or waiting for you, whether they started in Orbit, a terminal or a desktop app. The tab count covers only these. If a check fails, the count shows **–** or a number followed by **+**.
+- **Open on your Mac, not running** lists sessions that a client holds open without an active turn.
+- **Recent** lists saved conversations by last activity, with search and a project filter.
+- Standalone CLI processes are listed separately because a process alone does not prove a session.
 
-The combined view opens new previews in read-only mode for Codex and Claude Code and review mode for Antigravity. Select a single provider to choose a different mode. Opening it saves a recent text preview locally in Orbit without sending a prompt. Send a follow-up to resume the original provider session. A chat marked **In Orbit** opens its existing local conversation and keeps its previous mode. Avoid sending turns from two clients to the same session at once.
+Every conversation you start in Orbit runs on the Mac and is saved in that agent's own history. The screen works the same way for all three agents: send, follow progress, approve, stop. Orbit drives each one with its own commands and never controls the screen.
 
-History is limited to enabled project folders and allowed agents. Orbit reads matching non-archived Codex threads via the app server, Claude Code project transcripts under `~/.claude/projects`, and sessions listed by Antigravity CLI over ACP. Antigravity App and IDE-only chats and Claude web chats do not appear. The preview can omit older messages and non-text activity. The provider retains the underlying thread and must still have it available to resume.
+| Agent | How Orbit runs it |
+|---|---|
+| Codex | `codex app-server`, one process per turn. |
+| Claude Code | `claude --bg`, Claude Code's background sessions, which the Claude app lists. Orbit ends the process after each turn and keeps the conversation. |
+| Antigravity | `agy acp`, in a conversation filed under the Antigravity project for that folder. Without one, it uses the default project and says so. |
+
+Claude Code asks for permission through a hook that Orbit adds to the sessions it runs, and waits for your answer in Orbit. If Orbit stops, the task keeps running and Claude Code asks on the Mac instead. Claude Code only runs in folders you have trusted: run `claude` there once and accept the prompt.
+
+Opening a session shows its transcript and sends nothing. While another program has the session open:
+
+| Agent | Open in another program on the Mac |
+|---|---|
+| Codex | Your message is delivered to the program that holds the thread, which runs it. Approvals for that turn appear there and cannot be seen or answered from Orbit. |
+| Claude Code | If it is idle in the Claude app, Orbit ends that process and continues the same conversation. A message typed there but not sent may be lost. In a terminal or editor, choose **Continue here** first. While it is working, wait or stop it. |
+| Antigravity | View only. Conversations from the desktop app cannot be resumed by the CLI, even after the app closes. |
+
+Conversations that are not open elsewhere resume in the original provider session with their context. Projects limits which folders can be opened: sessions in other folders appear in the live list and cannot be opened until you enable the folder. Claude web chats do not appear. Transcripts can omit older messages and non-text activity. Discovery reads local files written by each CLI, and a CLI update can change them.
 
 ## My Mac on this computer
 

@@ -2,7 +2,7 @@
 <section id="agents" class="agents">
   <aside class="agents-sidebar" aria-label="Tasks">
     <a class="button btn-block agents-new-btn" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
-    <a class="button secondary" href="/ui/agents?history">Past chats</a>
+    <a class="button secondary" href="/ui/agents">All sessions</a>
     <button type="button" class="secondary" data-notifications>Notifications</button>
     <a href="/ui/activity" id="agent-monitor">Activity</a><a href="/ui/pad" id="agent-pad">Prompt Pad &amp; handoff</a><div id="agent-queue-list"></div><div class="agents-list-label">Tasks</div>
     <nav id="agent-list-desktop" class="agents-list" aria-label="Task history"></nav>
@@ -18,7 +18,7 @@
         </div>
       </div>
       <div class="agents-header-right">
-        <a class="tag" href="/ui/agents?history" id="agent-browse">Sessions</a>
+        <a class="tag" href="/ui/agents" id="agent-browse">Sessions</a>
         <a href="/ui/settings/projects" class="tag" id="agent-manage">Projects</a>
         <button type="button" class="secondary btn-sm" id="agent-desktop" hidden title="Open on Mac"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><span>Open on Mac</span></button>
         <a class="icon-btn agents-new-mobile" href="/ui/agents?new" aria-label="New task">{plus_ico}</a>
@@ -35,31 +35,42 @@
           <h2>Choose a project</h2>
           <p>Add a trusted Mac folder or enable this agent in <a href="/ui/settings/projects">Projects</a>.</p>
         </div>
-        <section id="agent-overview" hidden aria-label="Orbit sessions">
-          <div class="session-heading"><strong id="agent-count"></strong><a id="agent-from-mac" href="/ui/agents?history">Continue from Mac</a></div>
-          <div id="agent-providers" aria-label="Filter by provider"></div>
-          <p id="agent-count-detail" class="muted"></p>
-        </section>
-        <section id="agent-dashboard" hidden>
-          <h2 class="agents-list-label">Active in Orbit</h2>
-          <nav id="agent-running" aria-label="Running tasks"></nav>
-        </section>
-        <section id="agent-history" hidden>
-          <div class="session-heading"><h2>Saved on Mac</h2><button type="button" class="secondary" id="agent-all-projects">All projects</button></div>
-          <button type="button" class="secondary" id="agent-check-mac">Check Mac processes</button>
-          <p id="agent-processes" class="muted" role="status"></p>
-          <p class="muted" id="agent-history-hint"></p>
-          <input type="search" id="agent-filter" aria-label="Search chats" placeholder="Search title, project or agent" hidden>
-          <p id="agent-history-status" role="status" class="muted"></p>
-          <div id="agent-results"></div>
+        <section id="agent-workspace" hidden aria-label="Agent workspace">
+          <div id="agent-tabs" role="tablist" aria-label="Agent"></div>
+          <div id="agent-panel" role="tabpanel">
+            <section aria-labelledby="agent-running-title">
+              <div class="session-heading"><h2 id="agent-running-title">Running <span id="agent-running-count"></span></h2><a class="button btn-sm" id="agent-new" href="/ui/agents?new">New conversation</a></div>
+              <p id="agent-running-status" class="session-status" role="status"></p>
+              <div id="agent-running" class="session-list"></div>
+              <details id="agent-open" hidden>
+                <summary>Open on your Mac, not running <span id="agent-open-count"></span></summary>
+                <div id="agent-open-list" class="session-list"></div>
+              </details>
+            </section>
+            <section aria-labelledby="agent-recent-title">
+              <div class="session-heading"><h2 id="agent-recent-title">Recent</h2><button type="button" class="secondary btn-sm" id="agent-refresh">Refresh</button></div>
+              <div id="agent-recent-tools" class="session-tools" hidden>
+                <input type="search" id="agent-filter" aria-label="Search conversations" placeholder="Search conversations">
+                <select id="agent-recent-project" aria-label="Filter by project"></select>
+              </div>
+              <p id="agent-recent-status" class="session-status" role="status"></p>
+              <div id="agent-results" class="session-list"></div>
+            </section>
+            <section id="agent-projects-section" aria-labelledby="agent-projects-title" hidden>
+              <div class="session-heading"><h2 id="agent-projects-title">Projects</h2><a class="button secondary btn-sm" href="/ui/settings/projects">Manage</a></div>
+              <div id="agent-projects" class="session-list"></div>
+            </section>
+            <details class="session-processes">
+              <summary>Other agent processes</summary>
+              <p>Counts programs Orbit did not start, including helpers and idle apps. They are not sessions.</p>
+              <button type="button" class="secondary btn-sm" id="agent-check-mac">Check processes</button>
+              <p id="agent-processes" class="session-status" role="status"></p>
+            </details>
+          </div>
         </section>
         <div class="actions" id="agent-services" hidden><button class="secondary" type="button" id="agent-start-services">Prepare startup</button><a id="agent-review-services" href="/ui/activity">Review shutdown</a></div>
 
 
-        <section id="agent-recent" hidden>
-          <h2>Recent in Orbit</h2>
-          <nav id="agent-recent-list" aria-label="Recent tasks"></nav>
-        </section>
         <div id="agent-intro" class="agents-intro" hidden>
           <span class="brand-mark" aria-hidden="true">{agents_ico}</span>
           <h2>Run an agent on your Mac</h2>
@@ -83,6 +94,12 @@
           <span class="attention-item-left"><span class="agents-dot is-running" aria-hidden="true"></span><span id="agent-active-text"></span></span>
           <span class="attention-cta">Open →</span>
         </a>
+
+        <div id="agent-elsewhere" class="agents-elsewhere" hidden>
+          <div><strong id="agent-elsewhere-title" role="status"></strong><p id="agent-elsewhere-text"></p></div>
+          <button type="button" id="agent-elsewhere-action" class="btn-sm" hidden></button>
+          <a id="agent-elsewhere-new" class="button btn-sm" hidden>New conversation</a>
+        </div>
 
         <div id="agent-error" class="callout danger" role="alert" hidden></div>
         <div id="agent-requests" class="agents-requests"></div>
@@ -156,7 +173,7 @@
     </div>
     <a class="button btn-block" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
     <a class="button secondary" href="/ui/settings/projects">Manage projects</a>
-    <a class="button secondary" href="/ui/agents?history">Past chats</a>
+    <a class="button secondary" href="/ui/agents">All sessions</a>
     <button type="button" class="secondary" data-notifications>Notifications</button>
     <div class="agents-list-label">Tasks</div>
     <a id="agent-mobile-activity" href="/ui/activity">Activity</a><a id="agent-mobile-pad" href="/ui/pad">Prompt Pad &amp; handoff</a><div id="agent-mobile-queue"></div><nav id="agent-list-mobile" class="agents-list" aria-label="Task history"></nav>

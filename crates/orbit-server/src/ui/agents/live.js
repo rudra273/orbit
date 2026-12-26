@@ -7,13 +7,10 @@
   const drawer = document.getElementById("agents-drawer");
   const params = new URLSearchParams(location.search);
   const id = params.get("id");
-  const browsing = !id && params.has("history");
-  if (browsing) {
-    promptField.required = false;
-    promptField.hidden = true;
-    el("browse").href = "/ui/agents?new";
-    el("browse").textContent = "New task";
-  }
+  // The page opens on the workspace. A draft or New opens the composer.
+  const browsing = !id && !params.has("new") && !(location.pathname || "").endsWith("/draft");
+  el("browse").href = "/ui/agents";
+  el("browse").hidden = browsing;
   // Share one set of form controls across the desktop toolbar and mobile sheet.
   if (window.matchMedia && "showPopover" in el("settings")) {
     const phone = window.matchMedia("(max-width: 860px)");
@@ -21,13 +18,12 @@
     layout();
     phone.addEventListener("change", layout);
   }
-  let enabled = false, projects = [], running = 0;
+  let enabled = false, projects = [], running = 0, here = null, liveTimer;
   let revision, run, timer, busy = false, loading = false, refresh = false;
 
   // Keep only resized JPEG blobs and small canvas previews in this page.
   const attachments = [];
   let preparing = false, generation = 0;
-  el("attachments").hidden = browsing;
   function imageStatus() {
     const count = attachments.length;
     el("image-status").dataset.idle = String(!preparing && !count);
@@ -35,7 +31,7 @@
       busy && count ? "Sending images…" :
       count ? count+" / 5 · tap an image to remove" : "Up to 5 images · paste or select";
     el("attach").disabled = el("camera").disabled = preparing || busy || count===5;
-    promptField.required = !browsing && !count;
+    promptField.required = !count;
     el("previews").inert = preparing || busy;
   }
   function clearImages() {
@@ -76,7 +72,7 @@
     } finally { canvas.width=canvas.height=0; }
   }
   async function addImages(files) {
-    if (browsing || busy || preparing || !files.length) return;
+    if (busy || preparing || !files.length) return;
     if (files.length+attachments.length>5) return showError("Choose up to five images per message.");
     const version = generation;
     preparing = true;
@@ -121,21 +117,23 @@
 
   const link = taskId => "/ui/agents?" + (taskId ? "id=" + encodeURIComponent(taskId) : "new");
 
+  const names = {codex: "Codex", claude: "Claude Code", antigravity: "Antigravity"};
+  let wanted = {agent: params.get("agent"), project: params.get("project")};
   function chooseProject() {
+    const named = projects.find(p => p.name === wanted.project);
+    if (named) form.elements.project.value = named.path;
     const selected = projects.find(p => p.path === form.elements.project.value);
     if (!selected) return;
     for (const option of form.elements.provider.options) {
-      option.disabled = option.value!=="all" && !selected.allowed.includes(option.value);
+      option.disabled = !selected.allowed.includes(option.value);
     }
-    if(browsing){allProjects=false;providerFilter="";}
-    form.elements.provider.value = browsing?"all":selected.default;
-    form.elements.mode.value = !browsing && selected.edit ? "edit" : "read";
+    form.elements.provider.value = selected.allowed.includes(wanted.agent) ? wanted.agent : selected.default;
+    form.elements.mode.value = selected.edit ? "edit" : "read";
     updateScopeHint();
-    if (browsing) loadSessions();
   }
   function serviceControls(){
     const p=projects.find(p=>p.path===form.elements.project.value);
-    el("services").hidden=!!id||browsing||!p?.services;
+    el("services").hidden=!!id||!p?.services;
     if(!p?.services)return;
     el("review-services").href="/ui/activity?project="+encodeURIComponent(p.name);
     el("start-services").onclick=()=>{
@@ -144,166 +142,13 @@
       resizePrompt();promptField.focus();
     };
   }
-  form.elements.project.onchange = ()=>{chooseProject();serviceControls();if(browsing&&lastState)overview(lastState);};
-  let sessions=[], lookup=0, providerFilter="", allProjects=false, lastState;
-  let historyBusy=false, historyErrors=[], remaining=0, limit=30, controller, historyKey;
-  const providers=["codex","claude","antigravity"];
-  if(browsing) form.elements.provider.prepend(new Option("All agents","all"));
-
-  function overview(data){
-    lastState=data;
-    const active=data.chats.filter(c=>c.active);
-    const waiting=active.filter(c=>c.pending).length;
-    const stopping=active.filter(c=>!c.pending&&c.status==="Stopping").length;
-    const queued=(data.queued||[]).filter(q=>!q.failed).length;
-    el("overview").hidden=!!id;
-    el("browse").textContent=browsing?"New task":"Sessions · "+active.length;
-    if(id)return;
-    el("count").textContent=active.length+" active in Orbit";
-    el("from-mac").hidden=browsing;
-    el("count-detail").textContent=[(active.length-waiting-stopping)+" running",waiting+" awaiting approval",stopping?stopping+" stopping":"",queued?queued+" queued":"",providerFilter?"Showing "+names[providerFilter]:""].filter(Boolean).join(" · ");
-    const buttons=el("providers");
-    if(!buttons.children.length){
-      for(const provider of providers){
-        const b=document.createElement("button");
-        b.type="button";
-        b.append(document.createElement("strong"),document.createTextNode(names[provider]));
-        b.onclick=()=>{
-          providerFilter=providerFilter===provider?"":provider;
-          if(browsing){
-            form.elements.provider.value=providerFilter||"all";
-            form.elements.mode.value="read";updateScopeHint();loadSessions();
-          }
-          overview(lastState);
-        };
-        buttons.append(b);
-      }
-    }
-    providers.forEach((provider,i)=>{
-      const n=active.filter(c=>c.provider===provider).length;
-      const b=buttons.children[i];
-      b.children[0].textContent=n;
-      b.setAttribute("aria-label",names[provider]+" · "+n+" active · filter sessions");
-      b.setAttribute("aria-pressed",String(provider===providerFilter));
-      b.disabled=browsing&&!projects.some(p=>(allProjects||p.path===form.elements.project.value)&&p.allowed.includes(provider));
-    });
-    const matches=row=>!providerFilter||row.provider===providerFilter;
-    const list=active.filter(matches);
-    el("dashboard").hidden=!list.length;
-    renderTaskList(el("running"),list);
-    if(!browsing){
-      const recent=data.chats.filter(row=>!row.active&&row.available&&matches(row))
-        .sort((a,b)=>(b.updated||0)-(a.updated||0)).slice(0,6);
-      el("recent").hidden=!recent.length;
-      renderTaskList(el("recent-list"),recent);
-    }
-  }
-
-  function showMatches(){
-    historyKey=JSON.stringify(lastState?.chats.map(c=>[c.id,c.status,!!c.pending]));
-    const q=el("filter").value.trim().toLowerCase();
-    const visible=sessions.filter(row=>[row.title,row.project.name,names[row.provider]].join(" ").toLowerCase().includes(q));
-    const problems=historyErrors.length?"Unavailable · "+historyErrors.slice(0,3).join(", ")+(historyErrors.length>3?" and "+(historyErrors.length-3)+" more":"")+". Retry with Refresh.":"";
-    el("history-status").textContent=[visible.length+" saved",remaining?"Checking "+remaining+" more…":"",problems].filter(Boolean).join(" · ");
-    el("filter").hidden=!sessions.length;
-    const rows=visible.slice(0,limit).map(row=>{
-      const button=document.createElement("button");
-      button.type="button";button.className="history-row";
-      const title=document.createElement("strong");title.textContent=row.title;
-      const subtitle=document.createElement("span");
-      const date=row.updated?new Date(row.updated*1000).toLocaleString():"";
-      const chat=lastState?.chats.find(c=>c.id===row.linked);
-      const state=chat?.active?(chat.pending?"Approval needed":chat.status):chat?"Open in Orbit":"Preview";
-      const stale=chat&&!chat.active&&chat.updated&&row.updated>chat.updated+5;
-      subtitle.textContent=[names[row.provider],row.project.name,date,state,stale?"Mac history is newer than the Orbit preview":""].filter(Boolean).join(" · ");
-      button.append(title,subtitle);
-      button.onclick=()=>chat?location.assign(link(chat.id)):loadSessions(row);
-      return button;
-    });
-    if(visible.length>limit){
-      const more=document.createElement("button");more.type="button";more.textContent="Show more";
-      more.onclick=()=>{limit+=30;showMatches();};rows.push(more);
-    }
-    el("results").replaceChildren(...rows);
-  }
-  el("filter").oninput=()=>{limit=30;showMatches();};
-  el("all-projects").onclick=()=>{
-    allProjects=!allProjects;
-    providerFilter="";
-    form.elements.provider.value="all";
-    form.elements.mode.value="read";
-    updateScopeHint();overview(lastState);loadSessions();
+  form.elements.project.onchange = () => {
+    wanted = {agent: form.elements.provider.value};
+    chooseProject();
+    serviceControls();
   };
-  el("check-mac").onclick=async()=>{
-    const b=el("check-mac"),out=el("processes");
-    b.disabled=true;out.textContent="Checking Mac processes…";
-    try{
-      const body=new URLSearchParams({csrf:form.elements.csrf.value,action:"agent-processes"});
-      const response=await fetch("/ui/activity",{method:"POST",body,cache:"no-store",signal:AbortSignal.timeout(15000)});
-      if(!response.ok||response.redirected)throw Error();
-      const data=await response.json();
-      out.textContent="Unassigned processes at "+new Date(data.at*1000).toLocaleTimeString()+" · "+providers.map(k=>names[k]+" "+(data.processes[k]||0)).join(" · ")+". "+(data.truncated?"Partial scan. ":"")+"May include helpers or idle clients. Finish external work before resuming a saved chat.";
-    }catch{out.textContent="Mac inventory unavailable. Check Activity and retry.";}
-    finally{b.disabled=false;}
-  };
-
-  async function loadSessions(open=null){
-    const token=++lookup;
-    controller?.abort();controller=new AbortController();
-    const signal=controller.signal;
-    const selected=form.elements.project.value;
-    const targets=projects.filter(p=>allProjects||p.path===selected);
-    for(const opt of form.elements.provider.options){
-      opt.disabled=opt.value!=="all"&&!targets.some(p=>p.allowed.includes(opt.value));
-    }
-    const jobs=targets.flatMap(project=>project.allowed.filter(k=>!providerFilter||k===providerFilter).map(provider=>({provider,project})));
-    const mode=providerFilter?form.elements.mode.value:"read";
-    const request=async({provider,project,thread})=>{
-      const body=new URLSearchParams({csrf:form.elements.csrf.value,provider,project:project.path,mode,action:thread?"open":"list"});
-      if(thread)body.set("thread",thread);
-      const response=await fetch("/ui/agents/history",{method:"POST",body,signal:AbortSignal.any([signal,AbortSignal.timeout(50000)])});
-      if(response.redirected||response.status===401){location.assign("/ui/login");throw Error("Sign in again.");}
-      if(!response.ok)throw Error(await response.text());
-      return response.json();
-    };
-    historyBusy=true;
-    el("error").hidden=true;el("results").inert=!!open;
-    el("send").disabled=true;
-    el("all-projects").textContent=allProjects?"Selected project":"All projects";
-    el("history-hint").textContent=(allProjects?"All enabled projects":targets[0]?.name||"Choose a project")+" · "+(names[providerFilter]||"All agents")+". Opening a saved chat loads a preview. Send resumes it. Existing Orbit chats keep their permissions. Antigravity shows CLI/ACP history only.";
-    try{
-      if(open){
-        el("history-status").textContent="Opening conversation…";
-        const result=await request(open);
-        if(token===lookup)location.assign(link(result.id));
-        return;
-      }
-      sessions=[];historyErrors=[];remaining=jobs.length;limit=30;el("filter").value="";showMatches();
-      // Limit concurrent provider CLI processes, including for an all-project scan.
-      async function worker(){
-        while(jobs.length&&token===lookup){
-          const job=jobs.shift();
-          try{
-            const result=await request(job);
-            if(token!==lookup)return;
-            for(const row of result.sessions)sessions.push({...row,...job});
-            sessions.sort((a,b)=>b.updated-a.updated);
-          }catch{
-            if(token!==lookup)return;
-            historyErrors.push(names[job.provider]+" / "+job.project.name);
-          }
-          remaining--;showMatches();
-        }
-      }
-      await Promise.all([worker(),worker()]);
-    }catch(error){
-      if(token===lookup)el("history-status").textContent=error.message+" Tap Refresh to retry.";
-    }finally{
-      if(token===lookup){
-        historyBusy=false;el("send").disabled=false;el("results").inert=false;
-      }
-    }
-  }
+  const workspace = browsing && agentWorkspace({el, names, link, showError,
+    csrf: form.elements.csrf.value, stop: turn => post({action: "stop", run: turn})});
   function syncProjects(next) {
     if (JSON.stringify(next) === JSON.stringify(projects)) return;
     const select = form.elements.project;
@@ -313,8 +158,6 @@
     select.replaceChildren(...projects.map(p => new Option(p.name, p.path)));
     const kept = projects.find(p => p.path === previous);
     if (kept) select.value = previous;
-    if(browsing&&!projects.length){lookup++;controller?.abort();sessions=[];el("results").replaceChildren();return;}
-    if(browsing&&allProjects&&kept){loadSessions();return;}
     if (!kept || JSON.stringify(kept) !== JSON.stringify(old)) chooseProject();
   }
 
@@ -324,9 +167,7 @@
     promptField.style.height = Math.min(promptField.scrollHeight, 176) + "px";
   }
 
-  const names = {codex: "Codex", claude: "Claude Code", antigravity: "Antigravity"};
   function modeName(provider, edit) {
-    if(provider==="all")return edit?"Edit mode":"Review first";
     if (provider === "antigravity") return edit ? "Accept edits" : "Review";
     if (provider === "claude" && edit) return "Review edits";
     return edit ? "Workspace write" : "Read only";
@@ -338,27 +179,20 @@
       option.textContent = modeName(provider, option.value === "edit");
     }
     const hints = {
-      all:"Review first uses read-only mode for Codex and Claude Code, and review mode for Antigravity. Choose one agent to change permissions.",
       codex: edit ? "Codex can edit this project without asking for each change." : "Codex starts with read-only shell access and asks before making changes.",
       claude: edit ? "Claude Code requests approval for edits and commands under its manual permission rules." : "Claude Code can read, search and list files. Shell and editing tools are off.",
       antigravity: edit ? "Antigravity can edit workspace files automatically. Your CLI rules also apply." : "Antigravity asks before edits and commands unless your CLI rules already allow them."
     };
     el("scope").textContent = el("settings-help").textContent = hints[provider];
-    form.elements.mode.disabled=provider==="all";
-    const project = browsing&&allProjects?"All projects":form.elements.project.selectedOptions?.[0]?.textContent;
-    el("selection").textContent = [project, names[provider]||"All agents"].filter(Boolean).join(" · ");
+    const project = form.elements.project.selectedOptions?.[0]?.textContent;
+    el("selection").textContent = [project, names[provider]].filter(Boolean).join(" · ");
     el("access").textContent = modeName(provider, edit);
     el("access").dataset.edit = String(edit);
     promptField.placeholder = "What should " + names[provider] + " work on?";
   }
   form.elements.provider.onchange = () => {
-    if(browsing){
-      providerFilter=form.elements.provider.value==="all"?"":form.elements.provider.value;
-      if(lastState)overview(lastState);
-    }
     form.elements.mode.value = "read";
     updateScopeHint();
-    if (browsing) loadSessions();
   };
   form.elements.mode.onchange = updateScopeHint;
   updateScopeHint();
@@ -553,6 +387,7 @@
   }
 
   function render(data) {
+    last = data;
     const c = data.chat;
     const selected = data.chats.find(row => row.id === id);
     const active = data.chats.filter(row => row.active);
@@ -564,9 +399,7 @@
     serviceControls();
     el("desktop").hidden = !(c?.provider==="codex" && c.thread && selected?.available);
     el("manage").hidden = !!c;
-    el("browse").hidden = false;
-    overview(data);
-    el("queue").hidden=!!id||browsing;
+    el("queue").hidden=!!id;
     for(const list of [el("queue-list"),el("mobile-queue")]){
       list.replaceChildren();
       for(const row of data.queued||[]){
@@ -579,12 +412,10 @@
     renderTaskList(listDesktop, data.chats);
     renderTaskList(listMobile, data.chats);
     if (browsing) {
-      el("heading").textContent = "Sessions";
-      if(!historyBusy&&sessions.length&&historyKey!==JSON.stringify(data.chats.map(c=>[c.id,c.status,!!c.pending])))showMatches();
-      el("history").hidden = !enabled;
-      form.hidden = !enabled;
-      el("scope").hidden = !enabled;
-      el("send").textContent = "Refresh";
+      el("heading").textContent = "Agents";
+      el("intro").hidden = true;
+      if (data.saveFailed) showError("Could not save history on the Mac. Keep Orbit running.");
+      workspace.update(data);
       return;
     }
     if (id && !c) {
@@ -616,7 +447,8 @@
       const mode = document.createElement("span");
       mode.className = c.edit ? "tag warn" : "tag";
       mode.textContent = modeName(c.provider, c.edit);
-      ctx.replaceChildren(proj, mode);
+      // A session held elsewhere follows the permissions set there, not this one.
+      ctx.replaceChildren(...(here || c.viewOnly ? [proj] : [proj, mode]));
       if(selected?.usage){
         const usage=document.createElement("span");
         usage.className="tag";usage.textContent=selected.usage;
@@ -628,7 +460,7 @@
 
     const statusPill = el("status-pill");
     if (c) {
-      statusPill.hidden = false;
+      statusPill.hidden = !current && (!!here || c.viewOnly);
       statusPill.className = pillClass(c.status, waitingHere);
       statusPill.textContent = waitingHere ? "Approval needed" : c.status;
     } else {
@@ -649,7 +481,7 @@
     }
 
     // Intro vs Feed
-    el("intro").hidden = !enabled || !!c || running > 0 || browsing;
+    el("intro").hidden = !enabled || !!c;
     const previousTop = stream.scrollTop;
     const follow = !feed.childElementCount || stream.scrollHeight - stream.clientHeight - stream.scrollTop < 72;
     const entries = (c?.events || []).map(renderEvent);
@@ -734,16 +566,104 @@
     }
 
     // Composer visibility & labels
-    form.hidden = !enabled || current;
+    const place = c ? elsewhere(c, current, selected) : {};
+    form.hidden = !enabled || current || !!place.locked;
     el("config").hidden = el("settings").hidden = !!c;
     el("scope").hidden = form.hidden || !!c;
     el("label").textContent = c ? "Follow-up" : "Task";
     el("monitor").href="/ui/activity"+(c?"?task="+c.id:"");
     el("pad").href="/ui/pad"+(c?"?task="+c.id:"");
     el("mobile-activity").href=el("monitor").href;el("mobile-pad").href=el("pad").href;
-    if (c) promptField.placeholder = "Send a follow-up to " + names[c.provider] + "…";
+    if (c) promptField.placeholder = place.placeholder || "Send a follow-up to " + names[c.provider] + "…";
     else updateScopeHint();
     el("send").textContent = c ? "Send" : "Start task";
+  }
+
+  // Say where a conversation is open and what that allows. Two programs writing one
+  // conversation lose messages, so the server enforces the same rules.
+  let last, hereKey, delivered = 0;
+  function elsewhere(c, current, selected) {
+    const box = el("elsewhere"), action = el("elsewhere-action"), fresh = el("elsewhere-new");
+    const host = here?.host, active = here?.phase === "working" || here?.phase === "waiting";
+    let title = "", text = "", locked = false, placeholder = "", button = "";
+    if (current || (!here && !c.viewOnly)) {
+      box.hidden = true;
+      return {};
+    }
+    const doing = {working: "Working in ", waiting: "Waiting for you in ", background: "Background task in ", idle: "Open in "};
+    title = here ? doing[here.phase] + host : "Saved in the Antigravity app";
+    if (c.provider === "codex") {
+      text = delivered > Date.now() - 20000 ? "Message sent. It runs in " + host + " and appears here."
+        : "Messages go to that session and use the permissions set there." + (active ? " Yours runs after this turn." : "")
+          + " Answer its approvals on the Mac.";
+      placeholder = "Message the session in " + host + "…";
+    } else if (c.provider === "claude") {
+      locked = !here.direct;
+      text = here.direct ? "Send a message to continue this conversation. A message typed there but not sent may be lost."
+        : here.phase === "waiting" ? (here.detail ? here.detail + ". " : "") + "Answer on the Mac, or stop the session to continue here."
+        : active ? "Progress appears here. Stop the session to take over."
+        : "Continue here closes that window's session first, so no messages are lost.";
+      button = here.direct ? "" : active ? "Stop session" : "Continue here";
+      placeholder = "Send a follow-up to " + names.claude + "…";
+    } else {
+      locked = true;
+      text = (active ? "Progress appears here. " : "") + "Only the Antigravity app can continue this conversation.";
+    }
+    box.hidden = false;
+    box.dataset.phase = here?.phase || "saved";
+    el("elsewhere-title").textContent = title;
+    el("elsewhere-text").textContent = text;
+    action.hidden = !button;
+    action.textContent = button;
+    action.className = active ? "btn-danger-soft btn-sm" : "btn-sm";
+    action.onclick = () => release(c, host, active);
+    fresh.hidden = !c.viewOnly;
+    fresh.href = "/ui/agents?new&agent=" + c.provider + "&project=" + encodeURIComponent(selected?.project || "");
+    return {locked, placeholder};
+  }
+  async function release(c, host, active) {
+    const question = active
+      ? "Stop this session in " + host + "? Its current turn ends and any running command may be cut off. The conversation is kept."
+      : "Close this session in " + host + " and continue here? The conversation is kept. A message typed there but not sent may be lost.";
+    if (!confirm(question)) return;
+    const action = el("elsewhere-action");
+    action.disabled = true;
+    action.textContent = active ? "Stopping…" : "Closing…";
+    el("error").hidden = true;
+    try {
+      const body = new URLSearchParams({csrf: form.elements.csrf.value, id: c.id, phase: here?.phase || ""});
+      const response = await fetch("/ui/agents/live", {method: "POST", body, signal: AbortSignal.timeout(30000)});
+      if (response.redirected || response.status === 401) return location.assign("/ui/login");
+      if (!response.ok) throw Error(await response.text());
+      here = null;
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      action.disabled = false;
+      if (last) render(last);
+      watch();
+    }
+  }
+  async function watch() {
+    clearTimeout(liveTimer);
+    if (document.hidden || (!id && !browsing)) return;
+    let data = null;
+    try {
+      const response = await fetch("/ui/agents/live" + (id ? "?id=" + encodeURIComponent(id) : ""),
+        {cache: "no-store", signal: AbortSignal.timeout(25000)});
+      if (response.status === 401) return location.assign("/ui/login");
+      if (response.ok) data = await response.json();
+    } catch { /* The connection label already reports lost contact. */ }
+    if (browsing) workspace.observe(data);
+    else if (data) {
+      here = data.here || null;
+      const key = JSON.stringify([here, delivered > Date.now() - 20000]);
+      if (last?.chat && key !== hereKey) render(last);
+      hereKey = key;
+      poll();
+    }
+    clearTimeout(liveTimer);
+    if (!document.hidden) liveTimer = setTimeout(watch, 4000);
   }
 
   function showError(message) {
@@ -803,7 +723,7 @@
           headers:{"X-Orbit-CSRF":csrf},signal:AbortSignal.timeout(95000)});
       } else {
         const body = new URLSearchParams({csrf: form.elements.csrf.value, ...fields});
-        response = await fetch("/ui/agents", {method: "POST", body, signal: AbortSignal.timeout(15000)});
+        response = await fetch("/ui/agents", {method: "POST", body, signal: AbortSignal.timeout(45000)});
       }
       if (response.redirected || response.status===401) {
         clearImages();
@@ -811,6 +731,7 @@
       }
       if (!response.ok) throw Error(await response.text());
       const result = await response.json();
+      if (result.delivered) delivered = Date.now();
       if(result.queued){promptField.value="";resizePrompt();revision=undefined;}
       if (result.id) {
         clearImages();
@@ -831,7 +752,7 @@
   }
 
   el("queue").onclick=()=>{
-    if(busy||id||browsing)return;
+    if(busy||id)return;
     if(preparing||attachments.length)return showError("Queue supports text tasks only.");
     if(!promptField.value.trim())return promptField.focus();
     if(confirm("Run automatically when this project has no active writer? Pending tasks expire on restart.")){
@@ -840,7 +761,6 @@
   };
   form.onsubmit = event => {
     event.preventDefault();
-    if (browsing) return loadSessions();
     if (preparing || busy) return;
     if (!promptField.value.trim() && !attachments.length) { promptField.focus(); return; }
     const fields=Object.fromEntries(new FormData(form));
@@ -859,10 +779,12 @@
   };
   // Reconcile with the Mac after reconnecting. Only retry reads, never task actions.
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) clearTimeout(timer);
-    else poll(true);
+    if (document.hidden) { clearTimeout(timer); clearTimeout(liveTimer); }
+    else { poll(true); watch(); }
   });
   window.addEventListener("online", () => { if (!document.hidden) poll(true); });
-  window.addEventListener("pageshow", e => { if (e.persisted) poll(true); });
+  window.addEventListener("pageshow", e => { if (e.persisted) { poll(true); watch(); } });
+  if (browsing) workspace.show();
   poll();
+  watch();
 })();

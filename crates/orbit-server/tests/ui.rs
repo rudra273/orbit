@@ -758,6 +758,7 @@ async fn phone_pairing_is_single_use_and_scoped_to_my_mac() {
         StatusCode::SEE_OTHER
     );
     assert_eq!(send(&app, get("/ui/agents/state", c)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(send(&app, get("/ui/agents/live", c)).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(
         send(&app, post("/ui/agents/history", c, &[("action", "list")])).await.0,
         StatusCode::SEE_OTHER
@@ -1321,7 +1322,7 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
         agents.contains("class=\"is-agents\"")
             && agents.contains("agent-compose")
             && agents.contains("agents-drawer")
-            && agents.contains("Past chats")
+            && agents.contains("role=\"tablist\"")
             && agents.contains("agent-results")
             && agents.contains("href=\"/ui/agents\" aria-current=page")
             && agents.contains("script nonce=")
@@ -1353,6 +1354,20 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
         StatusCode::FORBIDDEN
     );
     assert_eq!(send(&app, get("/ui/agents/state", cookie)).await.0, StatusCode::OK);
+    let (status, headers, live) = send(&app, get("/ui/agents/live", cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert!(
+        ["codex", "claude", "antigravity"]
+            .iter()
+            .all(|p| live.contains(&format!("\"{p}\":{{\"ok\"")))
+    );
+    assert_eq!(
+        send(&app, post("/ui/agents/live", cookie, &[("csrf", "wrong")]))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         send(
             &app,

@@ -691,9 +691,11 @@ async fn cleanup(s: &AppState, csrf: &str, f: &Form, action: &str) -> Result<Val
 
 /// The older performance panel must honor protected services and managed work too.
 pub(super) fn allows_legacy_stop(s: &AppState, identity: &str) -> bool {
-    if s.agents.nav_status().0 {
-        return false;
-    }
+    !s.agents.nav_status().0 && unprotected(s, identity)
+}
+
+/// No service protection covers this process.
+pub(super) fn unprotected(s: &AppState, identity: &str) -> bool {
     let mut h = s.mac.monitor.state.lock().unwrap();
     let Some(name) = identity.rsplit('/').next() else {
         return false;

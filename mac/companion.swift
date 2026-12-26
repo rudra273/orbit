@@ -181,6 +181,13 @@ struct Companion {
         do {
             if args == ["inventory"] { FileHandle.standardOutput.write(try await inventory()); return }
             if args.count == 2, args[0] == "birth", let pid = Int32(args[1]), let info = processInfo(pid) { print(birth(info)); return }
+            if args.count == 2, args[0] == "identity", let pid = pid_t(args[1]) {
+                guard let identity = stopIdentity(pid) else {
+                    throw CompanionError(message: "Process unavailable or protected")
+                }
+                print(identity)
+                return
+            }
             if args.isEmpty || args == ["sample"] {
                 print(String(decoding: try await JSONEncoder().encode(sample()), as: UTF8.self))
                 return

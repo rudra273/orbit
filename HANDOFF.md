@@ -443,3 +443,48 @@ about my memory". It extends the Phase 1 minimal UI; a fuller Orbit UI is still 
   - past 400 beliefs, the whole-brain view is a sample, and focus is the way in;
   - the layout is O(n²) per pass, with passes scaled down as n grows. It was not timed on a
     large real brain.
+
+
+## Continuation: Agents workspaces (2026-12-26)
+
+Asked for by the owner: three independent tabs (Codex, Claude Code, Antigravity) for following
+and continuing, from a phone, work started anywhere on the Mac. README "Continue existing
+conversations" describes the behaviour. Nothing is committed.
+
+- `orbit-server/src/ui/agents/`:
+  - `discover.rs`: read-only scan, cached. Evidence per provider: Claude's
+    `~/.claude/sessions/<pid>.json` checked against the process start time; Codex's held
+    `thread-writer-locks` plus the rollout's last turn record; Antigravity's held `presence`
+    locks plus its summaries database. The `.key` files beside Claude's registry are credentials
+    and are never opened.
+  - `workspace.rs`: `GET/POST /ui/agents/live`, closing a Claude session, and the `send` guard
+    that every follow-up (text or image) passes through.
+  - `background.rs`: Claude turns on `claude --bg`, followed through the transcript and the
+    process registry. `gate.rs`: the private socket that Claude's `PermissionRequest` hook posts
+    to. No answer from Orbit means Claude asks on the Mac; silence never approves.
+  - `interactive.rs`: now Antigravity only. `filed` creates an empty conversation in the app's
+    project (`agy --project … -p=` with empty input), because ACP cannot choose a project.
+  - `workspace.js`: the tabs. `history.rs`: recent lists, previews and transcript sync.
+- `mac/companion.swift`: new `identity <pid>`; `stop` needs that full identity (start time and
+  executable), not `birth`.
+- Findings that shaped it:
+  - resuming a Claude session that is open in another process silently loses turns;
+  - Codex refuses a second writer, but `thread/queue/add` (experimental) hands the message to the
+    process holding the thread;
+  - Antigravity's CLI refuses conversations that belong to the desktop app;
+  - the Claude app hides `claude -p` sessions and lists `claude --bg` ones;
+  - a background session wakes with its saved options. It is copied under a new ID when given
+    others, or when its old process has not exited. So `background.rs` waits for the exit, then
+    `claude rm`s the entry and passes the options again. `claude rm` also deletes a worktree the
+    session owns, so it is never used when the project is a linked worktree;
+  - `claude --bg` refuses folders the owner has not trusted. Orbit reports it and never accepts.
+- Verified: fmt, clippy and workspace tests; the 16 UI tests on PostgreSQL; the 16 JavaScript
+  tests. Live through a demo Orbit: new chat and follow-up on all three; Claude decline, stop,
+  and a message to an idle open background session; an Antigravity chat filed under the right
+  project. Claude images were tested through the runner. A Claude task finished after Orbit was
+  stopped mid-turn.
+- Not verified: **Approve** on a live Claude request (a unit test sends one through the real hook
+  command); continuing a conversation that is open in the Claude app itself; Antigravity
+  approvals and stop since chats are filed by project; the new page wording in a browser.
+- Limits: a Codex turn waiting for approval in another app looks like a working one; Orbit can
+  stop an outside session only for Claude.

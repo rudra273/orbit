@@ -304,6 +304,7 @@ mod tests {
         assert_eq!(B64.decode(&restored.public).unwrap().len(), 65);
         assert_eq!(restored.store.lock().unwrap().devices.len(), 1);
         let chat = Chat {
+            view_only: false,
             id: Uuid::new_v4(),
             run: Uuid::new_v4(),
             provider: Provider::Codex,
