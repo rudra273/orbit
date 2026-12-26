@@ -58,6 +58,13 @@ async fn main() -> anyhow::Result<()> {
     let local_addr = listener.local_addr()?;
     state.ui.local_port = local_addr.port();
     state.tailscale.configure_loopback(local_addr);
+    if let Some(home) = std::env::var_os("HOME") {
+        state.settled.configure(
+            std::path::Path::new(&home)
+                .join(".config/orbit")
+                .join(format!("setup-{}.json", config.tenant_id)),
+        );
+    }
     let mut allowed_hosts = config.allowed_hosts;
     // Tailscale may still be starting, so the host saved with the choice is accepted as well.
     if local_addr.ip().is_loopback()

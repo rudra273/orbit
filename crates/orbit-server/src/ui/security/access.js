@@ -78,13 +78,13 @@
     while (true) {
       await wait();
       const result = await post('/ui/connect', {receipt});
-      if (result.status === 204) return location.replace('/ui/settings/security');
+      if (result.status === 204) return location.replace('/ui/settings/phone');
       if (result.status !== 202) throw Error();
     }
   }
   function expired() {
     if (codeBox) codeBox.hidden = true;
-    feedback.textContent = 'Pairing ended. Start again from Security on your Mac.';
+    feedback.textContent = 'Pairing ended. Choose Pair device again on your Mac.';
   }
   if (invite) approve().catch(expired);
   if (location.pathname === '/ui/connect') connect().catch(expired);

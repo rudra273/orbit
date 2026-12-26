@@ -1,55 +1,88 @@
 :root {
   color-scheme: light dark;
 
-  /* Surfaces & Canvas — Light (Calm Editorial Stone) */
-  --bg-canvas: #f7f7f4;
-  --bg-rail: #f0f1ec;
-  --bg-surface: #ffffff;
-  --bg-subtle: #f3f4ef;
-  --bg-hover: #eaece5;
-  --bg-glass: rgba(247, 247, 244, 0.86);
-  --bg-code: #161b18;
-  --ink-code: #e9f0eb;
+  /* ---- Material 3 colour roles, from Orbit's green seed (#1b5c42) ---- */
+  --md-primary: #1f6a4c;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #a9f2cc;
+  --md-on-primary-container: #005236;
+  --md-secondary: #4d6356;
+  --md-on-secondary: #ffffff;
+  --md-secondary-container: #cfe9d8;
+  --md-on-secondary-container: #354b3f;
+  --md-tertiary: #3d6373;
+  --md-on-tertiary: #ffffff;
+  --md-tertiary-container: #c0e9fb;
+  --md-on-tertiary-container: #244c5b;
+  --md-error: #ba1a1a;
+  --md-on-error: #ffffff;
+  --md-error-container: #ffdad6;
+  --md-on-error-container: #93000a;
+  --md-warning: #7a5500;
+  --md-on-warning: #ffffff;
+  --md-warning-container: #ffdeac;
+  --md-on-warning-container: #5f4100;
+  --md-surface: #f5fbf5;
+  --md-on-surface: #171d19;
+  --md-on-surface-variant: #404943;
+  --md-surface-container-lowest: #ffffff;
+  --md-surface-container-low: #eff5ef;
+  --md-surface-container: #e9efe9;
+  --md-surface-container-high: #e4eae4;
+  --md-surface-container-highest: #dee4de;
+  --md-outline: #707973;
+  --md-outline-variant: #c0c9c1;
+  --md-inverse-surface: #2c322e;
+  --md-inverse-on-surface: #edf2ec;
+  --md-scrim: rgba(0, 0, 0, 0.4);
 
-  /* Borders & Depth */
-  --border: #e3e5dd;
-  --border-strong: #cdd2c6;
-  --border-subtle: #eceee8;
-  --shadow-xs: 0 1px 2px rgba(20, 23, 21, 0.04);
-  --shadow-sm: 0 2px 8px rgba(20, 23, 21, 0.05), 0 1px 2px rgba(20, 23, 21, 0.04);
-  --shadow-lg: 0 16px 40px rgba(20, 23, 21, 0.14), 0 2px 8px rgba(20, 23, 21, 0.06);
+  /* ---- Material 3 type scale: weight size/line-height family ---- */
+  --type-headline: 400 1.75rem/2.25rem var(--font-sans);
+  --type-headline-small: 400 1.5rem/2rem var(--font-sans);
+  --type-title-large: 400 1.375rem/1.75rem var(--font-sans);
+  --type-title: 500 1rem/1.5rem var(--font-sans);
+  --type-title-small: 500 0.875rem/1.25rem var(--font-sans);
+  --type-body-large: 400 1rem/1.5rem var(--font-sans);
+  --type-body: 400 0.875rem/1.25rem var(--font-sans);
+  --type-body-small: 400 0.75rem/1rem var(--font-sans);
+  --type-label-large: 500 0.875rem/1.25rem var(--font-sans);
+  --type-label: 500 0.75rem/1rem var(--font-sans);
+  --type-code: 400 0.8125rem/1.25rem var(--font-mono);
 
-  /* Ink Hierarchy */
-  --ink: #141715;
-  --ink-2: #444d47;
-  --ink-3: #6c766f;
+  /* ---- Logo tile: the same in light and dark, as in install/icon.svg ---- */
+  --brand-top: #2f8f68;
+  --brand-bottom: #124a34;
 
-  /* Primary Accent — Pine Emerald */
-  --accent: #1b5c42;
-  --accent-hover: #144733;
-  --accent-ink: #ffffff;
-  --accent-soft: #e6f1ec;
-  --accent-soft-border: #bfd9cc;
-  --accent-text: #164f38;
-  --focus-ring: #287a58;
+  /* ---- Shape ---- */
+  --shape-s: 8px;
+  --shape-m: 12px;
+  --shape-l: 16px;
+  --shape-xl: 28px;
+  --shape-full: 999px;
 
-  /* Semantic Status & Epistemic Palette */
-  --ok: #1b6b49;
-  --ok-soft: #e7f4ed;
-  --ok-border: #bce0cd;
+  /* ---- Touch ---- */
+  --target: 48px;
 
-  --warn: #9a5b13;
-  --warn-soft: #fdf4e5;
-  --warn-border: #edd2a4;
-
-  --danger: #b43228;
-  --danger-hover: #94261d;
-  --danger-soft: #fceceb;
-  --danger-border: #f0c2be;
-
-  --info: #255ea8;
-  --info-soft: #eaf1fb;
-  --info-border: #c2d7f2;
+  /* ---- Short names for the roles ---- */
+  --bg-canvas: var(--md-surface);
+  --bg-subtle: var(--md-surface-container-low);
+  --bg-hover: var(--md-surface-container-high);
+  --border: var(--md-outline-variant);
+  --border-strong: var(--md-outline);
+  --border-subtle: var(--md-outline-variant);
+  --shadow-lg: 0 4px 8px 3px rgba(0, 0, 0, 0.15), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --ink: var(--md-on-surface);
+  --ink-2: var(--md-on-surface-variant);
+  --ink-3: var(--md-on-surface-variant);
+  --accent: var(--md-primary);
+  --accent-hover: color-mix(in srgb, var(--md-primary) 92%, var(--md-on-primary));
+  --accent-ink: var(--md-on-primary);
+  --accent-soft: var(--md-secondary-container);
+  --accent-text: var(--md-primary);
+  --focus-ring: var(--md-primary);
+  --ok: var(--md-on-primary-container);
+  --danger: var(--md-error);
+  --danger-hover: color-mix(in srgb, var(--md-error) 92%, var(--md-on-error));
 
   /* Epistemic Basis Colors (shared by badges + Brain SVG) */
   --basis-stated: #1d7a53;
@@ -76,98 +109,42 @@
   --brain-label-muted: #58635b;
   --brain-self-glow: rgba(212, 140, 18, 0.22);
 
+  /* The screen viewer stays dark in both themes, so the Mac's picture stands out. */
+  --viewer-bg: #101515;
+  --viewer-stage: #090c0c;
+  --viewer-bar: #182020;
+  --viewer-key: #283433;
+  --viewer-ink: #f4faf8;
+  --viewer-ink-soft: #c3d3ce;
+  --viewer-on: #96edc6;
+  --viewer-on-ink: #0a3728;
+  --viewer-end: #a33237;
+  --viewer-shade: rgba(0, 0, 0, 0.7);
+
+  /* Cameras read QR codes best as black on white, in both themes. */
+  --qr-bg: #ffffff;
+
   /* Highlight */
   --mark-bg: #faeba8;
   --mark-ink: #141715;
 
-  /* Radii */
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-full: 999px;
+  --r-sm: var(--shape-s);
+  --r-md: var(--shape-m);
 
   /* Typography */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Roboto Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Layout */
-  --rail-w: 238px;
-  --topbar-h: 54px;
-  --mobile-bar-h: 58px;
+  --bar-h: 64px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg-canvas: #0e100f;
-    --bg-rail: #131614;
-    --bg-surface: #171a18;
-    --bg-subtle: #1e2220;
-    --bg-hover: #252a27;
-    --bg-glass: rgba(14, 16, 15, 0.86);
-    --bg-code: #0b0d0c;
-    --ink-code: #e4ede7;
+:root[data-theme="light"] {
+  color-scheme: light;
+}
 
-    --border: #262b28;
-    --border-strong: #373f3a;
-    --border-subtle: #1f2421;
-    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
-    --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.35);
-    --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.6);
-
-    --ink: #eff2ef;
-    --ink-2: #b4bdb7;
-    --ink-3: #838e87;
-
-    --accent: #2ea674;
-    --accent-hover: #38be87;
-    --accent-ink: #071911;
-    --accent-soft: #13281f;
-    --accent-soft-border: #214a38;
-    --accent-text: #62d8a6;
-    --focus-ring: #3bc48b;
-
-    --ok: #4cd197;
-    --ok-soft: #12281f;
-    --ok-border: #1f4b38;
-
-    --warn: #ebb050;
-    --warn-soft: #2a2011;
-    --warn-border: #523b18;
-
-    --danger: #f06d62;
-    --danger-hover: #f5867d;
-    --danger-soft: #2c1614;
-    --danger-border: #5a2723;
-
-    --info: #6aa9f5;
-    --info-soft: #142133;
-    --info-border: #243f63;
-
-    --basis-stated: #47cc91;
-    --basis-observed: #63a4f2;
-    --basis-reported: #a98df5;
-    --basis-inferred: #ebb050;
-    --basis-assumed: #8b9590;
-    --basis-disputed: #f06d62;
-
-    --node-self: #f2bc52;
-    --node-project: #6ea8f5;
-    --node-person: #ef7eb2;
-    --node-technology: #46ccc2;
-    --node-service: #b093f7;
-    --node-value: #8e9892;
-    --node-other: #5cd6a0;
-
-    --brain-bg: #121513;
-    --brain-grid: #232825;
-    --brain-halo: #121513;
-    --brain-label: #edf1ee;
-    --brain-label-muted: #98a39c;
-    --brain-self-glow: rgba(242, 188, 82, 0.25);
-
-    --mark-bg: rgba(235, 176, 80, 0.28);
-    --mark-ink: #fce4b4;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }

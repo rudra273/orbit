@@ -42,6 +42,13 @@
     }
   });
 
+  // The chip names the model that the options sheet has selected.
+  document.addEventListener('change', event => {
+    if (!event.target.matches('.chat select[name=provider]')) return;
+    const label = event.target.form?.querySelector('.chat-model');
+    if (label) label.textContent = event.target.selectedOptions[0].textContent;
+  });
+
   document.addEventListener('click', event => {
     const starter = event.target.closest?.('.chat-starter');
     if (!starter) return;
@@ -51,6 +58,12 @@
     resize(field);
     field.focus();
   });
+
+  // Outside the chat, which is replaced when an answer is saved.
+  const news = document.createElement('p');
+  news.className = 'sr-only';
+  news.setAttribute('role', 'status');
+  document.body.append(news);
 
   document.addEventListener('submit', async event => {
     const form = event.target;
@@ -67,21 +80,25 @@
     const stream = root.querySelector('.chat-stream');
     const inner = root.querySelector('.chat-stream-inner');
     const button = form.querySelector('.composer-send');
-    const original = button.textContent;
     const intro = root.querySelector('.chat-intro');
     if (intro) intro.hidden = true;
     root.querySelector('.chat-error')?.remove();
 
     form.setAttribute('aria-busy', 'true');
-    for (const control of form.elements) control.disabled = true;
-    button.textContent = 'Sending…';
+    // The field stays focusable for a keyboard. On a touch screen, letting go closes the keys.
+    const held = form.contains(document.activeElement), touch = matchMedia('(pointer: coarse)').matches;
+    news.textContent = '';
+    for (const control of form.elements) if (control !== field) control.disabled = true;
+    field.readOnly = true;
+    if (held && touch) document.activeElement.blur();
+    else if (held) field.focus({preventScroll: true});
+    button.setAttribute('aria-label', 'Sending');
     field.value = '';
     resize(field);
 
     const pending = document.createElement('article');
-    pending.innerHTML = '<div class="chat-question"></div><h2>Orbit <small class="muted"></small></h2><div class="chat-answer"></div><div class="chat-progress" role="status">Thinking…</div>';
+    pending.innerHTML = '<div class="chat-question"></div><h2 class="sr-only">Orbit</h2><div class="chat-answer"></div><div class="chat-progress" role="status">Thinking…</div>';
     pending.querySelector('.chat-question').textContent = question;
-    pending.querySelector('small').textContent = '· ' + form.elements.provider.selectedOptions[0].textContent;
     const output = pending.querySelector('.chat-answer');
     const status = pending.querySelector('.chat-progress');
     inner.append(pending);
@@ -106,7 +123,6 @@
           // Only the server's sanitized Markdown renderer produces this field.
           output.innerHTML = update.html;
           status.textContent = 'Writing…';
-          button.textContent = 'Replying…';
           if (nearBottom && stream) stream.scrollTop = stream.scrollHeight;
         }
       }
@@ -114,22 +130,28 @@
       // Refresh revision, references and history from the committed turn without a page flash.
       const page = await fetch(saved);
       if (!page.ok || page.redirected) throw new Error();
-      const chat = new DOMParser().parseFromString(await page.text(), 'text/html').querySelector('.chat');
+      const next = new DOMParser().parseFromString(await page.text(), 'text/html');
+      const chat = next.querySelector('.chat');
       if (!chat) throw new Error();
       const nearBottom = !stream || (stream.scrollHeight - stream.scrollTop - stream.clientHeight < 120);
       history.replaceState(null, '', saved.split('#')[0]);
       root.replaceWith(chat);
+      news.textContent = 'Answer ready.';
+      // A started chat hides the bottom bar on phones, which the body's class decides.
+      document.body.className = next.body.className;
       const nextStream = chat.querySelector('.chat-stream');
       if (nearBottom && nextStream) nextStream.scrollTop = nextStream.scrollHeight;
+      if (held && !touch) chat.querySelector('.composer textarea')?.focus({preventScroll: true});
     } catch {
       if (saved) { location.assign(saved); return; }
       pending.remove();
       if (intro) intro.hidden = false;
       form.removeAttribute('aria-busy');
       for (const control of form.elements) control.disabled = false;
+      field.readOnly = false;
       field.value = data.get('question');
       resize(field);
-      button.textContent = original;
+      button.setAttribute('aria-label', 'Send');
       const warning = document.createElement('div');
       warning.className = 'callout danger chat-error';
       warning.setAttribute('role', 'alert');

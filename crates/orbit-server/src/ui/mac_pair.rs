@@ -54,21 +54,17 @@ pub(super) async fn prompt() -> Response {
     page::html(
         StatusCode::OK,
         "Pair phone",
-        &format!(
-            "<main class=auth-shell><div class=auth-card>\
-             <div class=auth-card-brand>{}<span class=pill>Tailscale pairing</span></div>\
-             <h1>Connect to Orbit</h1>\
-             <p class=muted>In <strong>Security</strong> on your Mac, choose <strong>Pair device</strong> and scan the QR with your camera — or enter a temporary code from Terminal.</p>\
-             <div class=callout>A workspace code grants this browser full owner access for 12 hours, including chats, memory, backups, and settings.</div>\
+        &page::card(
+            "Connect to Orbit",
+            "<p>On your Mac, open <strong>Settings → Security and devices → Pair device</strong> and scan the code with your camera. Or type a temporary code here.</p>\
+             <div class=\"callout warn\">A workspace code gives this browser full owner access for 12 hours, including chats, memory, backups and settings.</div>\
              <form class=form-stack method=post>\
-               <div class=field><label for=pair-code>Pairing code from your Mac</label>\
-               <input id=pair-code class=mono name=code required autocomplete=one-time-code autocapitalize=none placeholder=\"xxxx-xxxx-xxxx\" maxlength=14></div>\
+               <div class=field><label for=pair-code>Code from your Mac</label>\
+               <input id=pair-code class=mono name=code required autocomplete=one-time-code autocapitalize=none placeholder=\"xxxx-xxxx-xxxx\" maxlength=14 aria-describedby=pair-hint>\
+               <span class=field-hint id=pair-hint>Run <code>make mobile-pair</code> in Terminal on the Mac to get one.</span></div>\
                <button class=\"btn-lg btn-block\">Connect phone</button>\
              </form>\
-             <p class=muted style=\"font-size:.82rem;margin-top:.85rem\">Run <code>make mobile-pair</code> on your Mac to generate a fresh code.</p>\
-             <div class=auth-footer><a href='/ui/login'>Owner sign-in</a></div>\
-             </div></main>",
-            page::BRAND
+             <div class=auth-footer><a href='/ui/login'>Sign in as the owner</a></div>",
         ),
     )
 }
@@ -132,7 +128,7 @@ const CLEAR_PHONE: &str = "orbit_phone=; Path=/ui/mac; HttpOnly; Secure; SameSit
 pub(super) async fn disconnect(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
     if let Some((value, session)) = phone(&s, &headers) {
         if !form(&body).get("csrf").is_some_and(|v| session.csrf_ok(v)) {
-            return failure(StatusCode::FORBIDDEN, "Refresh My Mac and try again.");
+            return failure(StatusCode::FORBIDDEN, "Reload the Mac page and try again.");
         }
         s.mac.pairing.phones.end(&value);
     }

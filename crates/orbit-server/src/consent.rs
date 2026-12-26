@@ -7,7 +7,7 @@
 
 use crate::{
     oauth::Validated,
-    ui::page::{BRAND, esc, html, html_with_callback},
+    ui::page::{Document, brand, esc, html},
 };
 use axum::{http::StatusCode, response::Response};
 use orbit_auth::{Client, Profile};
@@ -51,17 +51,36 @@ pub fn page(
             } else {
                 "Read and write"
             };
+            let about = if p == Profile::ReadOnly {
+                "Looks things up in your memory. Changes nothing."
+            } else {
+                "Also saves and corrects memories for you."
+            };
             Some(format!(
-                "<label class=radio-card><input type=radio name=profile required value=\"{}\"{}> \
-                 <span><strong>{label}</strong><br><span class=muted style=\"font-size:.82rem\">{}</span></span></label>",
+                "<label class=choice><input type=radio name=profile required value=\"{}\"{}> \
+                 <span><b>{label}</b><small>{about}</small></span></label>",
                 p.as_str(),
                 if p == Profile::ReadOnly { " checked" } else { "" },
-                esc(&scopes.to_string()),
             ))
         })
         .collect();
+    let exact: String = [Profile::ReadOnly, Profile::CodingAgent]
+        .into_iter()
+        .filter(|p| profiles.contains(&format!("value=\"{}\"", p.as_str())))
+        .map(|p| {
+            let name = if p == Profile::ReadOnly {
+                "Read-only"
+            } else {
+                "With writing"
+            };
+            format!(
+                "{name}: <code>{}</code><br>",
+                esc(&p.scopes().intersect(&v.scopes).to_string())
+            )
+        })
+        .collect();
     let project_boxes: String = if projects.is_empty() {
-        "<p class=muted style=\"margin-bottom:.5rem\">No projects yet.</p>".into()
+        "<p class=block-note>No projects yet.</p>".into()
     } else {
         let items: String = projects
             .iter()
@@ -72,7 +91,7 @@ pub fn page(
                 )
             })
             .collect();
-        format!("<div class=form-stack style=\"gap:.45rem;margin-bottom:.75rem\">{items}</div>")
+        format!("<div class=checks>{items}</div>")
     };
     let ceilings: String = [
         Sensitivity::Public,
@@ -83,33 +102,44 @@ pub fn page(
     .into_iter()
     .map(|s| {
         format!(
-            "<option value=\"{0}\"{1}>{0}</option>",
+            "<option value=\"{}\"{}>{}</option>",
             s.as_str(),
-            if s == Sensitivity::Work { " selected" } else { "" }
+            if s == Sensitivity::Work { " selected" } else { "" },
+            match s {
+                Sensitivity::Public => "Public only",
+                Sensitivity::Work => "Up to work",
+                Sensitivity::Personal => "Up to personal",
+                _ => "Everything, including sensitive",
+            }
         )
     })
     .collect();
     let localhost = Client::redirect_host(&r.redirect_uri);
     let local_warning = if matches!(localhost.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
-        "<div class=\"callout warn\">This client receives the result on this computer (a local app). Approve only if you just started connecting it.</div>"
+        "<div class=\"callout warn\">This is an app on this computer. Allow it only if you just started connecting it.</div>"
     } else {
         ""
     };
     let warning = if r.client_id.starts_with("dcr-") {
-        "<div class=\"callout warn\">This app supplied its own name. Verify the callback host and approve only a connection you started.</div>"
+        "<div class=\"callout warn\">This app chose its own name, so the name proves nothing. Check the address below and allow only a connection you started.</div>"
     } else {
         ""
     };
     let telemetry = if v.scopes.contains(orbit_auth::Scope::Activity) {
-        "<label><input type=checkbox name=activity> Share measured agent status, CPU and RAM for allowed projects (read only)</label>"
+        "<label><input type=checkbox name=activity> Show it what agents are doing in the allowed projects, with their CPU and RAM use (read only)</label>"
     } else {
         ""
+    };
+    let exact = if telemetry.is_empty() {
+        exact
+    } else {
+        format!("{exact}Agent activity: <code>{}</code>", orbit_auth::Scope::Activity)
     };
     let controls = match csrf {
         None => {
             let recovery = if local {
-                "<details style=\"margin-top:1rem;padding-top:.85rem;border-top:1px solid var(--border-subtle)\"><summary>Use owner key</summary>\
-                 <div class=form-stack style=\"margin-top:.75rem\"><div class=field><label for=consent-key>Owner key</label>\
+                "<details><summary>Use the owner key instead</summary>\
+                 <div class=form-stack><div class=field><label for=consent-key>Owner key</label>\
                  <input id=consent-key type=password name=owner_key autocomplete=off required></div>\
                  <button class=secondary name=decision value=login>Sign in to review permissions</button></div></details>"
             } else {
@@ -121,19 +151,20 @@ pub fn page(
             )
         }
         Some(token) => format!(
-            "<fieldset><legend>What it may do</legend><div class=radio-cards>{profiles}</div>{telemetry}</fieldset>\
+            "<fieldset><legend>What it may do</legend>{profiles}{telemetry}\
+               <details><summary>Exact permissions</summary><p class=block-note>{exact}</p></details></fieldset>\
              <fieldset><legend>What it may see</legend>{project_boxes}\
-             <div class=form-stack style=\"gap:.55rem\">\
+             <div class=checks>\
                <label><input type=checkbox name=all_projects> All projects, including future ones</label>\
-               <label><input type=checkbox name=include_general checked> Memory that belongs to no project (preferences, people, general notes)</label>\
+               <label><input type=checkbox name=include_general checked> Memories outside any project, like preferences and people</label>\
              </div>\
-             <div class=consent-row>\
-               <div class=field><label for=consent-ceiling>Up to sensitivity</label><select id=consent-ceiling name=ceiling>{ceilings}</select></div>\
-               <div class=field><label for=consent-days>Valid for (days)</label><input id=consent-days type=number name=days value=90 min=1 max=365></div>\
+             <div class=field-grid>\
+               <div class=field><label for=consent-ceiling>How private</label><select id=consent-ceiling name=ceiling>{ceilings}</select></div>\
+               <div class=field><label for=consent-days>Days until it expires</label><input id=consent-days type=number name=days value=90 min=1 max=365></div>\
              </div></fieldset>\
              <input type=hidden name=csrf value=\"{}\">\
-             <div class=actions><button class=btn-lg name=decision value=approve>Allow access</button>\
-             <button class=\"secondary btn-lg\" name=decision value=deny formnovalidate>Deny</button></div>",
+             <div class=sheet-actions><button class=secondary name=decision value=deny formnovalidate>Deny</button>\
+             <button name=decision value=approve>Allow access</button></div>",
             esc(token)
         ),
     };
@@ -144,19 +175,15 @@ pub fn page(
     };
     let body = format!(
         "<main class=standalone>\
-           <div class=standalone-head>{BRAND}<span class=pill>OAuth authorization</span></div>\
-           <header class=page-head><div class=page-head-main><p class=eyebrow>Client authorization</p>\
+           <div class=standalone-head>{brand}</div>\
            <h1>Connect {name} to Orbit?</h1>\
-           <p class=lede>Review the client identity and choose which tools and memories it may access.</p></div></header>\
-           <section class=panel>{error}\
-             <div class=consent-identity>\
-               <div><strong>{name}</strong><br><span class=\"muted mono\" style=\"font-size:.8rem\">{id}</span></div>\
-               <div><span class=muted style=\"font-size:.78rem\">Callback host</span><br><code>{host}</code></div>\
-             </div>\
+           <p>Choose what it may do and which memories it may see.</p>{error}\
+             <dl class=\"card ask-facts\"><div><dt>App</dt><dd>{name}<br><code>{id}</code></dd></div>\
+               <div><dt>Sends to</dt><dd><code>{host}</code></dd></div></dl>\
              {local_warning}{warning}\
              <form method=post action=\"/ui/oauth/authorize\">{hidden}{controls}</form>{resume}\
-           </section>\
          </main>",
+        brand = brand(),
         name = esc(&v.client.client_name),
         id = esc(&v.client.client_id),
         host = esc(&localhost),
@@ -166,7 +193,9 @@ pub fn page(
     );
     // Chromium applies form-action to the redirect after the same-origin POST.
     let callback = reqwest::Url::parse(&r.redirect_uri).ok();
-    html_with_callback(StatusCode::OK, "Connect to Orbit", &body, callback.as_ref())
+    Document::new(StatusCode::OK, "Connect to Orbit")
+        .callback(callback.as_ref())
+        .render(&body)
 }
 
 /// A request that cannot go back to the client.
@@ -175,10 +204,11 @@ pub fn error_page(message: &str) -> Response {
         StatusCode::BAD_REQUEST,
         "Orbit: cannot connect",
         &format!(
-            "<main class=standalone><div class=standalone-head>{BRAND}</div>\
-             <div class=panel><h1>This connection request is not valid</h1>\
-             <div class=\"callout danger\">{}</div></div></main>",
-            esc(message)
+            "<main class=standalone><div class=standalone-head>{brand}</div>\
+             <h1>This connection request is not valid</h1>\
+             <div class=\"callout danger\">{}</div></main>",
+            esc(message),
+            brand = brand(),
         ),
     )
 }

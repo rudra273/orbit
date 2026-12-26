@@ -1,7 +1,7 @@
 //! A single, short-lived desktop lease, bound to a verified owner browser.
 //! The helper has no network listener. Only the most recent JPEG is retained.
 mod clipboard;
-use super::{checked, esc, page, security, signed_in, to_login};
+use super::{checked, esc, icons, page, security, signed_in, to_login};
 use crate::AppState;
 use axum::{
     Json, Router,
@@ -165,12 +165,17 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
     let body = format!(
         include_str!("page.html"),
         csrf = esc(&session.csrf),
-        css = include_str!("style.css"),
         start_hidden = if session.fresh { "" } else { "hidden" },
         verify_hidden = if session.fresh { "hidden" } else { "" },
-        brand = page::BRAND
+        back = icons::BACK,
+        screen = icons::SCREEN,
+        keyboard = icons::KEYBOARD,
+        clipboard = icons::CLIPBOARD,
     );
-    page::html_class(StatusCode::OK, "Orbit Live", "is-live", &body)
+    page::Document::new(StatusCode::OK, "Screen · Orbit")
+        .class("is-live")
+        .script(page::Script::Live)
+        .render(&body)
 }
 
 // LaunchServices attributes screen and input consent to Orbit Live.app.

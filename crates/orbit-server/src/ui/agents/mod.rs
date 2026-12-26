@@ -6,6 +6,7 @@ mod discover;
 mod gate;
 mod history;
 mod images;
+mod overview;
 mod queue;
 mod services;
 mod usage;
@@ -14,9 +15,15 @@ use images::Images;
 mod interactive;
 mod projects;
 mod push;
+pub(super) use overview::Running;
 use projects::Project;
 
-use super::{checked, esc, icons, render_layout, signed_in, to_login};
+use super::{
+    checked, esc, icons, pad,
+    page::Script,
+    shell::{Screen, Section},
+    signed_in, to_login,
+};
 use crate::AppState;
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -319,7 +326,7 @@ impl Agents {
             let project = fields
                 .get("project")
                 .map(PathBuf::from)
-                .context("Choose an enabled project")?;
+                .context("Choose one of your agent folders.")?;
             Chat {
                 provider: Provider::parse(fields.get("provider"))?,
                 id: Uuid::new_v4(),
@@ -338,10 +345,10 @@ impl Agents {
             .projects
             .iter()
             .find(|p| p.path == chat.project && p.enabled)
-            .context("Choose an enabled project")?;
+            .context("Choose one of your agent folders.")?;
         ensure!(
             project.allowed.contains(&chat.provider),
-            "Agent disabled for this project."
+            "This agent is turned off for this folder."
         );
         ensure!(
             chat.project.is_dir() && chat.project.canonicalize()? == chat.project,
@@ -486,7 +493,7 @@ impl Registry {
             self.check_writer(&self.chats[index])?;
         }
         let current = &mut self.chats[index];
-        let active = self.active.get_mut(&run).context("This turn has ended.")?;
+        let active = self.active.get_mut(&run).context("This task has ended.")?;
         let control = match fields.get("action").map(String::as_str) {
             Some("stop") => {
                 current.status = "Stopping".into();
@@ -503,10 +510,13 @@ impl Registry {
                 active.writer |= promote;
                 Control::Decide(approval.request, action == "approve")
             }
-            _ => anyhow::bail!("Unknown action"),
+            _ => anyhow::bail!("Orbit did not understand that. Reload the page."),
         };
         self.revision += 1;
-        active.tx.send(control).map_err(|_| anyhow::anyhow!("Turn ended"))
+        active
+            .tx
+            .send(control)
+            .map_err(|_| anyhow::anyhow!("This task has ended."))
     }
 }
 
@@ -519,16 +529,7 @@ pub(super) fn router() -> Router<Arc<AppState>> {
         .route("/ui/agents/push", axum::routing::post(push::handle))
         .route(
             "/ui/agent-worker.js",
-            get(async || {
-                (
-                    [
-                        (header::CONTENT_TYPE, "text/javascript"),
-                        (header::CACHE_CONTROL, "no-cache"),
-                        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                    ],
-                    include_str!("worker.js"),
-                )
-            }),
+            get(async || super::install::worker(include_str!("worker.js"))),
         )
         .route("/ui/agents/live", get(workspace::live).post(workspace::release))
         .route("/ui/agents/history", axum::routing::post(history::handle))
@@ -656,11 +657,16 @@ async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view
         .into_response()
 }
 
-async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+async fn screen(
+    State(s): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     let Some((_, session)) = signed_in(&s, &headers).await else {
         return to_login();
     };
-    compose(&s, &session, "", None).await
+    let list = !q.contains_key("id") && !q.contains_key("new");
+    compose(&s, &session, "", None, list).await
 }
 async fn draft(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
     let (session, fields) = match checked(&s, &headers, &body).await {
@@ -672,10 +678,12 @@ async fn draft(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body)
         &session,
         fields.get("draft").map(String::as_str).unwrap_or(""),
         fields.get("brain").and_then(|v| Uuid::parse_str(v).ok()),
+        false,
     )
     .await
 }
-async fn compose(s: &AppState, session: &super::Session, draft: &str, brain: Option<Uuid>) -> Response {
+/// `list` shows every session under the usual app bar. A task or a new one takes the whole window.
+async fn compose(s: &AppState, session: &super::Session, draft: &str, brain: Option<Uuid>, list: bool) -> Response {
     let options = s
         .agents
         .state
@@ -702,13 +710,21 @@ async fn compose(s: &AppState, session: &super::Session, draft: &str, brain: Opt
         csrf = esc(&session.csrf),
         options = options,
         draft = esc(draft),
-        css = include_str!("style.css"),
-        menu_ico = icons::MENU,
+        setup = projects::setup(&s.agents, session).await,
+        models = pad::models(s),
         plus_ico = icons::PLUS,
         close_ico = icons::CLOSE,
-        agents_ico = icons::AGENTS,
+        back_ico = icons::BACK,
+        more_ico = icons::MORE_VERT,
+        refresh_ico = icons::REFRESH,
+        spark_ico = icons::SPARK,
     );
-    render_layout(s, "Agents", session, &body).await
+    let screen = Screen::new(Section::Agents, "Agents").script(Script::Agents);
+    if list {
+        screen.class("is-agents is-list").render(s, &body).await
+    } else {
+        screen.class("is-agents").own_bar().focused(true).render(s, &body).await
+    }
 }
 
 async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedReceiver<Control>, images: Images) {
@@ -734,10 +750,16 @@ async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedRe
         // Claude Code gets files, so its errors never hold image data.
         Ok(Err(_)) if with_images && !claude => (
             "Failed",
-            Some("Image turn failed. Check agent sign-in and image support before retrying.".into()),
+            Some(
+                "The agent could not use the images. Check that it is signed in and accepts images, then try again."
+                    .into(),
+            ),
         ),
         Ok(Err(e)) => ("Failed", Some(format!("{e:#}"))),
-        Err(_) => ("Timed out", Some("Turn exceeded one hour.".into())),
+        Err(_) => (
+            "Timed out",
+            Some("The task ran for over an hour and was stopped.".into()),
+        ),
     };
     s.agents.finish(chat.run, status, error);
 }

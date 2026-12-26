@@ -52,6 +52,8 @@ pub struct AppState {
     pub agents: ui::agents::Agents,
     pub live: ui::live::Live,
     pub mac: ui::mac::Mac,
+    /// First steps the owner finished or skipped.
+    pub settled: ui::first_run::Settled,
     pub tailscale: tailscale::MobileAccess,
     pub ui_setup: Option<ui::clients::LocalSetup>,
     pub backup: Option<backup::Backup>,
@@ -85,6 +87,7 @@ impl AppState {
             agents: Default::default(),
             live: Default::default(),
             mac: Default::default(),
+            settled: Default::default(),
             tailscale: Default::default(),
             ui_setup: None,
         }

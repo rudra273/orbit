@@ -1,0 +1,446 @@
+/* Memory: search, one memory, review and the map. */
+.search {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  margin-bottom: 0.5rem;
+  padding-right: 0.25rem;
+  border-radius: var(--shape-full);
+  background: var(--md-surface-container-high);
+}
+
+.search:focus-within {
+  outline: 2px solid var(--md-primary);
+}
+
+.search input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  padding: 0 0.5rem 0 1.5rem;
+  border: 0;
+  box-shadow: none;
+}
+
+.search-modes {
+  margin-bottom: 1.5rem;
+}
+
+.row > .basis-dot {
+  margin-inline: 7px;
+}
+
+/* ---- What a memory rests on ---- */
+.evidence-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evidence {
+  min-width: 0;
+  padding: 1rem;
+  border-radius: var(--shape-l);
+  background: var(--md-surface-container-low);
+}
+
+.evidence > p {
+  color: var(--md-on-surface);
+}
+
+.quote {
+  margin: 0.5rem 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--md-primary);
+  color: var(--md-on-surface);
+  font: var(--type-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.evidence .evidence-meta {
+  margin-bottom: 0.25rem;
+  font: var(--type-body-small);
+  color: var(--md-on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+/* ---- One question at a time ---- */
+.question {
+  margin-bottom: 1.5rem;
+}
+
+.question-top,
+.question-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.question-top p,
+.question-top .block-note {
+  margin: 0;
+}
+
+.question-claim {
+  margin: 1rem 0 0.5rem;
+  font: var(--type-headline-small);
+  overflow-wrap: anywhere;
+}
+
+.question-more {
+  margin: 1rem -0.5rem -0.5rem;
+}
+
+@media (max-width: 599px) {
+  .question .actions > *,
+  .answer .actions > *,
+  .question .actions form button,
+  .answer .actions form button {
+    flex: 1 1 auto;
+  }
+
+  .question .actions form,
+  .answer .actions form {
+    display: flex;
+    flex-basis: 100%;
+  }
+}
+
+/* ---- A project ---- */
+.brief-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 0.5rem;
+}
+
+.brief {
+  padding: 1rem;
+  border-radius: var(--shape-l);
+  background: var(--md-surface-container-low);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Map ---- */
+.chips-scroll + .chips-scroll {
+  margin-top: 0.5rem;
+}
+
+.map {
+  position: relative;
+  margin: 0.75rem 0;
+}
+
+.map-frame {
+  aspect-ratio: 1100 / 840;
+  max-height: 78dvh;
+  margin-inline: auto;
+  border-radius: var(--shape-l);
+  background: var(--brain-bg);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.map-plane {
+  position: relative;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.brain {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.map-centre {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  scroll-snap-align: center;
+}
+
+.map-zoom {
+  display: flex;
+  width: fit-content;
+  margin: 0.5rem auto 0;
+  border: 1px solid var(--md-outline);
+  border-radius: var(--shape-full);
+  overflow: hidden;
+}
+
+.map-zoom label {
+  display: flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 1.25rem;
+  font: var(--type-label-large);
+  color: var(--md-on-surface);
+}
+
+.map-zoom label + label {
+  border-left: 1px solid var(--md-outline);
+}
+
+.map-zoom input {
+  position: absolute;
+  opacity: 0;
+}
+
+.map-zoom label:has(:checked) {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.map-zoom label:has(:focus-visible) {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -3px;
+}
+
+/* Zooming in lands on the chosen thing. The snap lasts only a moment, so moving around is free. */
+@keyframes map-closer {
+  from, to {
+    scroll-snap-type: both mandatory;
+  }
+}
+
+@keyframes map-closest {
+  from, to {
+    scroll-snap-type: both mandatory;
+  }
+}
+
+.map:has(#zoom-closer:checked) .map-plane {
+  width: 170%;
+}
+
+.map:has(#zoom-closest:checked) .map-plane {
+  width: 260%;
+}
+
+.map:has(#zoom-closer:checked) .map-frame {
+  animation: map-closer 0.4s !important;
+}
+
+.map:has(#zoom-closest:checked) .map-frame {
+  animation: map-closest 0.4s !important;
+}
+
+.brain .e {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-opacity: 0.55;
+}
+
+.brain a:hover .e {
+  stroke-opacity: 1;
+  stroke-width: 3;
+}
+
+.brain .inferred {
+  stroke-dasharray: 6 4;
+}
+
+.brain .assumed {
+  stroke-dasharray: 2 4;
+}
+
+.brain .disputed {
+  stroke-width: 2.5;
+  stroke-opacity: 0.95;
+}
+
+.brain .hit {
+  fill: transparent;
+}
+
+.brain .n:is(:hover, :focus-visible) circle:not(.hit, .halo, .ring) {
+  stroke: var(--brain-label);
+  stroke-width: 2;
+}
+
+.brain .halo {
+  pointer-events: none;
+}
+
+.brain .ring {
+  fill: none;
+  stroke: var(--md-primary);
+  stroke-width: 2.5;
+}
+
+.brain .lbl {
+  font: 500 0.75rem var(--font-sans);
+  fill: var(--brain-label);
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--brain-halo);
+  stroke-width: 0.3em;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.brain .k-value .lbl {
+  fill: var(--brain-label-muted);
+}
+
+.brain .hide {
+  opacity: 0;
+}
+
+.brain .n:is(:hover, :focus-visible) .hide {
+  opacity: 1;
+}
+
+@media (max-width: 599px) {
+  .map-frame {
+    margin-inline: -1rem;
+    border-radius: 0;
+  }
+
+  .map:has(#zoom-closer:checked) .map-frame,
+  .map:has(#zoom-closest:checked) .map-frame {
+    aspect-ratio: 4 / 5;
+    max-height: 66dvh;
+  }
+
+  .map:has(#zoom-closer:checked) .map-plane {
+    width: 270%;
+  }
+
+  .map:has(#zoom-closest:checked) .map-plane {
+    width: 420%;
+  }
+
+  /* The whole map is a third of its drawn size here, so it carries a few large names only. */
+  .map:has(#zoom-fit:checked) .lbl {
+    font: 500 2.5rem var(--font-sans);
+  }
+
+  .map:has(#zoom-fit:checked) .lbl:not(.top) {
+    opacity: 0;
+  }
+
+  .map:has(#zoom-fit:checked) .e {
+    stroke-width: 3;
+  }
+
+  .map:has(#zoom-closer:checked) .lbl {
+    font: 500 1rem var(--font-sans);
+  }
+}
+
+/* ---- What the map adds up to ---- */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.stat {
+  padding: 0.75rem 1rem;
+  border-radius: var(--shape-l);
+  background: var(--md-surface-container-low);
+}
+
+.stat b {
+  display: block;
+  font: var(--type-headline-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat span {
+  font: var(--type-body);
+  color: var(--md-on-surface-variant);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 0.5rem;
+}
+
+.cards .card {
+  margin: 0;
+}
+
+.stack {
+  display: flex;
+  gap: 2px;
+  height: 0.625rem;
+  margin: 0.75rem 0;
+  border-radius: var(--shape-full);
+  overflow: hidden;
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: var(--target);
+  font: var(--type-body);
+}
+
+.rows li + li {
+  border-top: 1px solid var(--md-outline-variant);
+}
+
+.rows .grow {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rows a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+}
+
+.rows b {
+  font-variant-numeric: tabular-nums;
+}
+
+.meter-name {
+  flex: 0 1 45%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.months {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.375rem;
+  height: 7rem;
+  margin-top: 1rem;
+}
+
+.months div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  height: 100%;
+  font: var(--type-label);
+  color: var(--md-on-surface-variant);
+}
+
+.months i {
+  width: 100%;
+  min-height: 3px;
+  border-radius: 4px 4px 0 0;
+  background: var(--md-primary);
+}

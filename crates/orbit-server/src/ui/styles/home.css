@@ -1,0 +1,131 @@
+.home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 1.5rem;
+}
+
+.needs-you .list {
+  background: var(--md-primary-container);
+}
+
+.needs-you .list li + li {
+  border-color: var(--md-surface);
+}
+
+.needs-you .row,
+.needs-you .row .ico,
+.needs-you .row-support,
+.needs-you .row-cta {
+  color: var(--md-on-primary-container);
+}
+
+.needs-you .row:hover {
+  background: color-mix(in srgb, var(--md-on-primary-container) 8%, transparent);
+}
+
+.all-clear {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem;
+  border-radius: var(--shape-l);
+  background: var(--md-surface-container-low);
+}
+
+.all-clear .ico {
+  color: var(--md-primary);
+}
+
+.all-clear h2 {
+  margin: 0;
+  font: var(--type-title);
+}
+
+.all-clear p {
+  margin: 0;
+  font: var(--type-body);
+}
+
+.quick-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0.5rem;
+  border-radius: var(--shape-l);
+  background: var(--md-surface-container-low);
+}
+
+.quick-links a {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.5rem;
+  min-height: 72px;
+  border-radius: var(--shape-m);
+  color: var(--md-on-surface-variant);
+  font: var(--type-label);
+  text-decoration: none;
+}
+
+.quick-links a:hover {
+  background: var(--md-surface-container-high);
+}
+
+.quick-links .ico {
+  width: 24px;
+  height: 24px;
+}
+
+.ask-bar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 56px;
+  margin-bottom: 1.5rem;
+  padding: 0 1rem;
+  border-radius: var(--shape-full);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface-variant);
+  font: var(--type-body-large);
+}
+
+.ask-bar:hover {
+  background: var(--md-surface-container-highest);
+  text-decoration: none;
+}
+
+@media (min-width: 1000px) {
+  .home-grid {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+/* First steps: a row with Skip beside it, then what is already done. */
+.list li:has(> .row + form) {
+  display: flex;
+  align-items: center;
+}
+
+.list li:has(> .row + form) > .row {
+  flex: 1;
+  min-width: 0;
+}
+
+.list li > .row + form {
+  flex: none;
+  padding-right: 0.5rem;
+}
+
+.step-done {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 40px;
+  padding: 0.25rem 1rem;
+  color: var(--md-on-surface-variant);
+  font: var(--type-body);
+}
+
+.step-done .ico {
+  color: var(--md-primary);
+}

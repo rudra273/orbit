@@ -1,0 +1,91 @@
+.settings-list {
+  max-width: 44rem;
+}
+
+/* One choice of a few, side by side. */
+.segments {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid var(--md-outline);
+  border-radius: var(--shape-full);
+  overflow: hidden;
+}
+
+form:has(> .segments) + .block-note {
+  margin-top: 0.75rem;
+}
+
+.segments button {
+  min-height: var(--target);
+  padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--md-on-surface);
+}
+
+.segments button + button {
+  border-left: 1px solid var(--md-outline);
+}
+
+.segments button:hover {
+  background: var(--md-surface-container-high);
+}
+
+.segments button[aria-pressed="true"] {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.segments button:focus-visible {
+  outline-offset: -4px;
+}
+
+#push-status {
+  font: var(--type-title);
+  color: var(--md-on-surface);
+}
+
+#push-panel .muted {
+  margin-top: 1rem;
+}
+
+/* A numbered guide, such as setting up a phone. */
+.guide {
+  display: grid;
+  gap: 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-step {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: 0 1rem;
+}
+
+.guide-mark {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--shape-full);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font: var(--type-label);
+}
+
+.is-done > .guide-mark {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}
+
+.guide-step h2 {
+  margin: 0.25rem 0 0.5rem;
+  font: var(--type-title);
+}
+
+.guide-step .block {
+  margin: 1rem 0 0;
+}

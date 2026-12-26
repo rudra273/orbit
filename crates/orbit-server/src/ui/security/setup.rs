@@ -30,40 +30,32 @@ pub(super) async fn page(State(s): State<Arc<AppState>>, h: HeaderMap, Query(q):
     // SameSite=Strict omits the local session on the first navigation from
     // HTTPS. Resume from the loopback document before asking for recovery.
     if !q.contains_key("local") && h.get("sec-fetch-site").is_some_and(|v| v == "cross-site") {
-        return html(
-            StatusCode::OK,
-            "Set up Orbit",
-            &format!(
-                "<main class=auth-shell><div class=auth-card><div class=auth-card-brand>{}</div>\
-                 <p class=callout><a id=handoff href='/ui/setup?local=1'>Checking your Mac sign-in…</a></p></div></main>",
-                page::BRAND
-            ),
-        );
+        return page::Document::new(StatusCode::OK, "Set up Orbit")
+            .script(page::Script::Access)
+            .render(&page::card(
+                "Set up this Mac",
+                "<p><a id=handoff href='/ui/setup?local=1'>Checking your Mac sign-in…</a></p>",
+            ));
     }
     let proof = match signed_in(&s, &h).await {
         Some((_, session)) if session.fresh => format!(
             "<input type=hidden name=csrf value=\"{}\"><div class=\"callout ok\">You’re signed in on this Mac. Continue to save a passkey with your device lock.</div>",
             esc(&session.csrf)
         ),
-        _ => "<p class=muted>Enter the owner key once on this Mac. Then follow your browser’s prompt to save a passkey.</p>\
+        _ => "<p>Enter the owner key once on this Mac. Then follow your browser’s prompt to save a passkey.</p>\
               <div class=field><label for=setup-key>Owner key</label>\
               <input id=setup-key name=owner_key type=password required autocomplete=off autofocus>\
               <span class=field-hint>Use <code>ORBIT_TOKEN</code> from Orbit’s <code>.env</code> file.</span></div>"
             .into(),
     };
-    html(
-        StatusCode::OK,
-        "Set up Orbit",
+    page::Document::new(StatusCode::OK, "Set up Orbit").script(page::Script::Access).render(&page::card(
+        "Set up this Mac",
         &format!(
-            "<main class=auth-shell><div class=auth-card>\
-             <div class=auth-card-brand>{}<span class=pill>Step 1 of 2</span></div>\
-             <h1>Set up this Mac</h1>\
+            "<p class=block-note>Step 1 of 2</p>\
              <form class=form-stack method=post>{proof}<button class=\"btn-lg btn-block\">Continue to passkey</button></form>\
-             <div class=auth-footer><a href='/ui/login'>Other sign-in options</a></div>\
-             </div></main>",
-            page::BRAND
+             <div class=auth-footer><a href='/ui/login'>Other sign-in options</a></div>"
         ),
-    )
+    ))
 }
 
 pub(super) async fn authorize(State(s): State<Arc<AppState>>, h: HeaderMap, RawForm(body): RawForm) -> Response {
@@ -79,16 +71,13 @@ pub(super) async fn authorize(State(s): State<Arc<AppState>>, h: HeaderMap, RawF
     {
         Some(session.id)
     } else {
-        return html(
-            StatusCode::FORBIDDEN,
-            "Set up Orbit",
-            &format!(
-                "<main class=auth-shell><div class=auth-card><div class=auth-card-brand>{}</div>\
-                 <h1>Check your owner key</h1><p class=muted>Orbit couldn’t verify this request.</p>\
-                 <a class=\"button secondary btn-block\" href='/ui/setup'>Try again</a></div></main>",
-                page::BRAND
-            ),
-        );
+        return page::Document::new(StatusCode::FORBIDDEN, "Set up Orbit")
+            .script(page::Script::Access)
+            .render(&page::card(
+                "Check your owner key",
+                "<p>Orbit couldn’t verify this request.</p>\
+                 <a class=\"button btn-lg btn-block\" href='/ui/setup'>Try again</a>",
+            ));
     };
     let secret = token::generate(Kind::Session);
     *s.ui.setup.lock().unwrap() = Some(Permit {
@@ -98,18 +87,16 @@ pub(super) async fn authorize(State(s): State<Arc<AppState>>, h: HeaderMap, RawF
     });
     // The fragment never reaches the HTTP request or access logs. Only
     // navigate to the configured issuer, never a caller-provided return URL.
-    html(
-        StatusCode::OK,
-        "Set up Orbit",
-        &format!(
-            "<main class=auth-shell><div class=auth-card><div class=auth-card-brand>{}</div>\
-             <h1>Opening passkey setup…</h1>\
-             <p class=muted>Continuing securely to your private HTTPS address.</p>\
-             <a class=\"button btn-lg btn-block\" id=handoff href='{}/ui/enroll#{secret}'>Continue</a></div></main>",
-            page::BRAND,
-            esc(&issuer)
-        ),
-    )
+    page::Document::new(StatusCode::OK, "Set up Orbit")
+        .script(page::Script::Access)
+        .render(&page::card(
+            "Opening passkey setup…",
+            &format!(
+                "<p>Continuing to your private HTTPS address.</p>\
+                 <a class=\"button btn-lg btn-block\" id=handoff href='{}/ui/enroll#{secret}'>Continue</a>",
+                esc(&issuer)
+            ),
+        ))
 }
 
 pub(super) async fn enroll(State(s): State<Arc<AppState>>) -> Response {
@@ -117,24 +104,19 @@ pub(super) async fn enroll(State(s): State<Arc<AppState>>) -> Response {
         Ok((_, days)) => days,
         Err(e) => return internal(e),
     };
-    html(
-        StatusCode::OK,
-        "Set up Orbit",
+    page::Document::new(StatusCode::OK, "Set up Orbit").script(page::Script::Access).render(&page::card(
+        "Create your passkey",
         &format!(
-            "<main class=auth-shell><div class=auth-card>\
-             <div class=auth-card-brand>{}<span class=\"pill ok\">Step 2 of 2</span></div>\
-             <h1>Create your passkey</h1>\
-             <p class=muted>Choose where to save it and confirm with Touch ID or your device lock.</p>\
-             <div class=form-stack style=\"margin-top:1rem\">\
+            "<p class=block-note>Step 2 of 2</p>\
+             <p>Choose where to save it and confirm with Touch ID or your device lock.</p>\
+             <div class=form-stack>\
                <label><input type=checkbox name=remember id=remember checked> Remember this browser for {days} days</label>\
                <button class=\"btn-lg btn-block\" data-key=setup>Create passkey</button>\
-               <p id=feedback role=status class=muted style=\"font-size:.86rem;margin:0\"></p>\
+               <p id=feedback role=status></p>\
              </div>\
-             <div class=auth-footer><a href='/ui/login'>Back to sign-in</a></div>\
-             </div></main>",
-            page::BRAND
+             <div class=auth-footer><a href='/ui/login'>Back to sign-in</a></div>"
         ),
-    )
+    ))
 }
 
 pub(super) async fn consume(ui: &Owner, secret: &str) -> anyhow::Result<()> {

@@ -1,32 +1,37 @@
-<style>{css}</style>
 <main id="live" data-csrf="{csrf}">
   <section id="lobby">
-    <header>{brand}<a class="button secondary" href="/ui/mac">My Mac</a></header>
+    <header class="app-bar"><a class="icon-btn" href="/ui/mac" aria-label="Back to Mac">{back}</a><h1 class="app-bar-title">Orbit Live</h1></header>
     <article>
-      <div class="mark"><svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"><rect x="4" y="7" width="39" height="27" rx="4"/><path d="M19 34v6m-7 0h14M26 20l15 8-7 2 5 9-4 2-5-9-5 5z" fill="var(--accent-soft)"/></svg></div>
-      <p class="eyebrow">Remote desktop</p>
-      <h1>Orbit Live</h1>
-      <p>See and control your Mac’s main display. Keep the Mac awake and unlocked. Anyone nearby can see your actions.</p>
-      <label id="buzzOption" hidden><input id="buzz" type="checkbox"> Vibrate on taps and shortcuts</label>
-      <button id="start" {start_hidden} class="btn-lg btn-block">Start live session</button>
+      <div class="mark">{screen}</div>
+      <h2>Control your Mac from here</h2>
+      <p>See your Mac's main display and use it by touch. Keep the Mac awake and unlocked. Anyone near it can see what you do.</p>
       <div id="notice" role="status"></div>
+      <button id="start" {start_hidden} class="btn-lg btn-block">Start live session</button>
       <div id="verify" {verify_hidden}>
-        <p>To control your Mac, verify your identity first. You’ll return here to start the session within five minutes.</p>
-        <a class="button btn-lg btn-block" href="/ui/login?verify=live">Verify to use Orbit Live</a>
+        <p>Verify it's you first. You then have five minutes to start.</p>
+        <a class="button btn-lg btn-block" href="/ui/login?verify=live">Verify and continue</a>
       </div>
-      <details><summary>Set up the Mac</summary>
-        <p>Open Orbit Live in your Mac’s Applications folder. Allow Accessibility and Screen &amp; System Audio Recording in Privacy &amp; Security. No audio is streamed.</p>
+      <label id="buzzOption" hidden><input id="buzz" type="checkbox"> Vibrate on taps and shortcuts</label>
+      <p class="block-note">A session ends after 15 minutes or when you leave this page. On the Mac, click the red menu bar item or press Control–Option–Escape to stop it.</p>
+      <details><summary>How touch works</summary><ul class="plain">
+        <li><b>Touch</b> taps the screen directly. <b>Trackpad</b> moves a pointer with one finger and taps at the pointer.</li>
+        <li>Hold for a right-click. Slide two fingers to scroll.</li>
+        <li>Slide one finger to scroll, or to move around when zoomed. Pinch to zoom.</li>
+        <li>Choose <b>Drag</b> to move an item.</li>
+        <li>Swipe three fingers left for the next desktop, right for the previous one, up for Mission Control or down for the current app's windows.</li>
+        <li>Rotate your phone for a wider view.</li>
+      </ul></details>
+      <details><summary>First time on this Mac</summary>
+        <p>Open <b>Orbit Live</b> in the Mac's Applications folder. In System Settings → Privacy &amp; Security, allow Accessibility and Screen &amp; System Audio Recording. No audio is sent.</p>
       </details>
-      <details><summary>Touch controls</summary><p>Touch taps the screen directly. Trackpad moves a pointer with one finger and taps at the pointer. In either mode, hold for right-click and slide two fingers to scroll. Slide one finger to scroll, or pan when zoomed. Pinch to zoom. Choose Drag to move an item. Swipe three fingers left for the next desktop or right for the previous one. Swipe up for Mission Control or down for the current app’s windows. Rotate your phone for landscape.</p></details>
-      <p class="muted">Sessions end after 15 minutes or when you leave the page. On the Mac, click the red menu bar item or press Control–Option–Escape to stop.</p>
     </article>
-    <noscript>Enable JavaScript to use Live.</noscript>
+    <noscript>Turn on JavaScript to use Orbit Live.</noscript>
   </section>
   <section id="viewer" hidden>
-    <header><div id="pointerModes" role="group" aria-label="Pointer mode"><button id="touch" aria-pressed="true">Touch</button><button id="trackpad" aria-pressed="false">Trackpad</button></div><span id="quality" role="status">Connecting…</span>
+    <header><div id="pointerModes" role="group" aria-label="Pointer mode"><button id="touch" aria-pressed="true">Touch</button><button id="trackpad" aria-pressed="false">Trackpad</button></div><span id="quality">Connecting…</span>
       <button id="expand">Full screen</button><button id="end">End</button>
     </header>
-    <div id="stage"><canvas id="desktop" aria-label="Remote Mac desktop"></canvas><span id="gestureHint" role="status" hidden></span><span id="pointer" hidden></span><span id="waiting">Waiting for your Mac…</span></div>
+    <div id="stage"><canvas id="desktop" aria-label="Remote Mac desktop"></canvas><span id="gestureHint" role="status" hidden></span><span id="pointer" hidden></span><span id="waiting" role="status">Waiting for your Mac…</span></div>
     <section id="clipPanel" aria-label="Clipboard" hidden>
       <header><strong>Clipboard</strong><button id="clipClose">Done</button></header>
       <p id="clipStatus" role="status"></p>
@@ -44,8 +49,8 @@
         <button data-key="Right" data-mod="ctrl" aria-label="Next desktop" title="Next desktop">→</button>
       </div>
       <div class="tools">
-        <button id="keyboard" aria-pressed="false">Keyboard</button>
-        <button id="clipboard">Clipboard</button>
+        <button id="keyboard" aria-pressed="false" aria-label="Keyboard" title="Keyboard">{keyboard}</button>
+        <button id="clipboard" aria-label="Clipboard" title="Clipboard">{clipboard}</button>
         <button id="drag" aria-pressed="false">Drag</button>
         <button id="scroll" aria-pressed="false">Scroll</button>
         <button id="minus" aria-label="Zoom out">−</button>

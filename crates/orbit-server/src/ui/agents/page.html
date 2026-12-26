@@ -1,195 +1,165 @@
-<style>{css}</style>
 <section id="agents" class="agents">
   <aside class="agents-sidebar" aria-label="Tasks">
-    <a class="button btn-block agents-new-btn" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
-    <a class="button secondary" href="/ui/agents">All sessions</a>
-    <button type="button" class="secondary" data-notifications>Notifications</button>
-    <a href="/ui/activity" id="agent-monitor">Activity</a><a href="/ui/pad" id="agent-pad">Prompt Pad &amp; handoff</a><div id="agent-queue-list"></div><div class="agents-list-label">Tasks</div>
-    <nav id="agent-list-desktop" class="agents-list" aria-label="Task history"></nav>
+    <a class="button btn-tonal" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
+    <nav id="agent-list" class="agents-list" aria-label="Task history"></nav>
   </aside>
 
   <div class="agents-main">
-    <header class="agents-header">
-      <div class="agents-header-left">
-        <button type="button" class="icon-btn agents-drawer-btn" popovertarget="agents-drawer" aria-label="Open task history">{menu_ico}</button>
-        <div class="agents-header-title">
-          <h1 id="agent-heading">New task</h1>
-          <div id="agent-context" class="agents-context"></div>
-        </div>
+    <header class="app-bar agents-header">
+      <a class="icon-btn" href="/ui/agents" aria-label="All sessions">{back_ico}</a>
+      <div class="agents-title">
+        <h1 id="agent-heading" tabindex="-1">New task</h1>
+        <div id="agent-context" class="agents-context"></div>
       </div>
-      <div class="agents-header-right">
-        <a class="tag" href="/ui/agents" id="agent-browse">Sessions</a>
-        <a href="/ui/settings/projects" class="tag" id="agent-manage">Projects</a>
-        <button type="button" class="secondary btn-sm" id="agent-desktop" hidden title="Open on Mac"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><span>Open on Mac</span></button>
-        <a class="icon-btn agents-new-mobile" href="/ui/agents?new" aria-label="New task">{plus_ico}</a>
-        <span id="agent-connection" class="pill warn" role="status" hidden></span>
-        <span id="agent-status-pill" class="pill" hidden></span>
-      </div>
+      <span id="agent-status-pill" class="pill" hidden></span>
+      <button type="button" class="icon-btn" id="agent-more" popovertarget="agent-menu" aria-label="Task actions" hidden>{more_ico}</button>
     </header>
+    <div id="agent-menu" popover class="menu">
+      <button type="button" id="agent-desktop" hidden>Open on Mac</button>
+      <a href="/ui/activity" id="agent-monitor">Memory and processes</a>
+      <a href="/ui/pad" id="agent-pad">Write a handoff</a>
+    </div>
+    <p id="agent-news" class="sr-only" role="status"></p>
+    <p id="agent-connection" class="agents-offline" role="status" hidden></p>
 
-    <div id="agent-stream" class="agents-stream" tabindex="0" aria-label="Task activity">
+    <div id="agent-stream" class="agents-stream" tabindex="0" aria-label="Sessions and activity">
       <div class="agents-stream-inner">
+        <div id="agent-setup" class="block card" hidden>{setup}</div>
+        <div id="agent-disabled" class="callout warn" hidden>This folder or agent is turned off, so the task is read only. Change that in <a href="/ui/settings/projects">Agent folders</a>.</div>
 
-
-        <div id="agent-setup" class="panel" hidden>
-          <h2>Choose a project</h2>
-          <p>Add a trusted Mac folder or enable this agent in <a href="/ui/settings/projects">Projects</a>.</p>
-        </div>
-        <section id="agent-workspace" hidden aria-label="Agent workspace">
-          <div id="agent-tabs" role="tablist" aria-label="Agent"></div>
-          <div id="agent-panel" role="tabpanel">
+        <section id="agent-workspace" hidden aria-label="Sessions">
+          <h1 class="sr-only">Agents</h1>
+          <div id="agent-filters" class="chips" role="group" aria-label="Filter by agent"></div>
+          <div id="agent-panel">
             <section aria-labelledby="agent-running-title">
-              <div class="session-heading"><h2 id="agent-running-title">Running <span id="agent-running-count"></span></h2><a class="button btn-sm" id="agent-new" href="/ui/agents?new">New conversation</a></div>
+              <div class="block-head"><h2 id="agent-running-title">Running</h2><span id="agent-running-count"></span></div>
               <p id="agent-running-status" class="session-status" role="status"></p>
               <div id="agent-running" class="session-list"></div>
+              <div id="agent-queue-list" class="agents-queue"></div>
               <details id="agent-open" hidden>
                 <summary>Open on your Mac, not running <span id="agent-open-count"></span></summary>
                 <div id="agent-open-list" class="session-list"></div>
               </details>
             </section>
             <section aria-labelledby="agent-recent-title">
-              <div class="session-heading"><h2 id="agent-recent-title">Recent</h2><button type="button" class="secondary btn-sm" id="agent-refresh">Refresh</button></div>
+              <div class="block-head"><h2 id="agent-recent-title">Recent</h2><button type="button" class="icon-btn" id="agent-refresh" aria-label="Refresh recent sessions">{refresh_ico}</button></div>
               <div id="agent-recent-tools" class="session-tools" hidden>
-                <input type="search" id="agent-filter" aria-label="Search conversations" placeholder="Search conversations">
+                <input type="search" id="agent-filter" aria-label="Search sessions" placeholder="Search sessions">
                 <select id="agent-recent-project" aria-label="Filter by project"></select>
               </div>
               <p id="agent-recent-status" class="session-status" role="status"></p>
               <div id="agent-results" class="session-list"></div>
             </section>
-            <section id="agent-projects-section" aria-labelledby="agent-projects-title" hidden>
-              <div class="session-heading"><h2 id="agent-projects-title">Projects</h2><a class="button secondary btn-sm" href="/ui/settings/projects">Manage</a></div>
+            <details id="agent-projects-section" hidden>
+              <summary>Continue by project</summary>
               <div id="agent-projects" class="session-list"></div>
-            </section>
+            </details>
             <details class="session-processes">
               <summary>Other agent processes</summary>
               <p>Counts programs Orbit did not start, including helpers and idle apps. They are not sessions.</p>
-              <button type="button" class="secondary btn-sm" id="agent-check-mac">Check processes</button>
+              <button type="button" class="secondary" id="agent-check-mac">Check processes</button>
               <p id="agent-processes" class="session-status" role="status"></p>
             </details>
           </div>
+          <a class="fab" id="agent-new" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
         </section>
-        <div class="actions" id="agent-services" hidden><button class="secondary" type="button" id="agent-start-services">Prepare startup</button><a id="agent-review-services" href="/ui/activity">Review shutdown</a></div>
-
 
         <div id="agent-intro" class="agents-intro" hidden>
-          <span class="brand-mark" aria-hidden="true">{agents_ico}</span>
-          <h2>Run an agent on your Mac</h2>
-          <p class="muted">Start a coding task, watch live command and file progress, and approve actions from desktop or mobile.</p>
-          <h2 class="agents-quick">Quick starts</h2>
+          <h2>What should the agent do?</h2>
+          <p class="muted">It works on your Mac. You can follow and approve from here.</p>
           <div class="agents-starters">
             <button type="button" class="chat-starter" data-prompt="Check git status and summarize recent commits and uncommitted changes."><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m0 0c0-6 12 0 12-8"/></svg>Git status &amp; summary</button>
             <button type="button" class="chat-starter" data-prompt="Run the test suite and explain any failures."><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8"/></svg>Run tests</button>
             <button type="button" class="chat-starter" data-prompt="Review the current branch changes for bugs or edge cases."><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10l2 2 4-4"/></svg>Review changes</button>
           </div>
+          <div class="actions" id="agent-services" hidden><button class="secondary" type="button" id="agent-start-services">Prepare startup</button><a class="button btn-ghost" id="agent-review-services" href="/ui/activity">Review shutdown</a></div>
         </div>
 
         <div id="agent-feed" class="agents-feed"></div>
-        <noscript><div class="callout warn">Enable JavaScript for live agent tasks.</div></noscript>
+        <noscript><div class="callout warn">Turn on JavaScript for live agent tasks.</div></noscript>
       </div>
     </div>
 
     <div class="agents-dock">
       <div class="agents-dock-inner">
-        <a id="agent-active" class="attention-item agents-active-banner" hidden>
-          <span class="attention-item-left"><span class="agents-dot is-running" aria-hidden="true"></span><span id="agent-active-text"></span></span>
-          <span class="attention-cta">Open →</span>
+        <a id="agent-active" class="agents-active-banner" hidden>
+          <span class="badge-dot" aria-hidden="true"></span><span id="agent-active-text"></span><span class="row-cta">Open</span>
         </a>
 
         <div id="agent-elsewhere" class="agents-elsewhere" hidden>
           <div><strong id="agent-elsewhere-title" role="status"></strong><p id="agent-elsewhere-text"></p></div>
-          <button type="button" id="agent-elsewhere-action" class="btn-sm" hidden></button>
-          <a id="agent-elsewhere-new" class="button btn-sm" hidden>New conversation</a>
+          <button type="button" id="agent-elsewhere-action" hidden></button>
+          <a id="agent-elsewhere-new" class="button" hidden>New conversation</a>
         </div>
 
         <div id="agent-error" class="callout danger" role="alert" hidden></div>
-        <div id="agent-requests" class="agents-requests"></div>
+        <div id="agent-requests" class="agents-requests" aria-live="polite"></div>
 
         <div id="agent-bar" class="agents-bar" hidden>
           <div class="agents-bar-status">
             <span class="agents-spinner" aria-hidden="true"></span>
             <strong id="agent-status" role="status"></strong>
           </div>
-          <button id="agent-stop" class="btn-danger-soft btn-sm" type="button">Stop</button>
+          <button id="agent-stop" class="btn-danger-soft" type="button">Stop</button>
         </div>
 
-        <form id="agent-compose" class="composer agents-composer" hidden>
+        <form id="agent-compose" class="agents-composer" hidden>
           <input type="hidden" name="csrf" value="{csrf}">
-          <button type="button" class="agents-config" popovertarget="agent-settings" id="agent-config">
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
-            <span id="agent-selection"></span><span id="agent-access"></span>
-          </button>
+          <div id="agent-chips" class="chips">
+            <select class="chip" name="project" aria-label="Project">{options}</select>
+            <select class="chip" name="provider" aria-label="Agent">
+              <option value="codex">Codex</option>
+              <option value="claude">Claude Code</option>
+              <option value="antigravity">Antigravity</option>
+            </select>
+            <select class="chip" name="mode" id="agent-access" aria-label="Access" aria-describedby="agent-scope">
+              <option value="read">Read only</option>
+              <option value="edit">Can edit files</option>
+            </select>
+          </div>
+          <p id="agent-scope" class="agents-footnote"></p>
+          <label class="sr-only" for="agent-prompt" id="agent-label">Task</label>
+          <textarea id="agent-prompt" rows="2" name="prompt" required maxlength="16000" placeholder="What should the agent work on?">{draft}</textarea>
           <div id="agent-attachments">
             <div id="agent-previews" aria-label="Selected images"></div>
             <div class="agent-image-tools">
-              <button id="agent-attach" type="button" class="secondary btn-sm" title="Select up to five images"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 5-6 4 5"/></svg>Image</button>
-              <button id="agent-camera" type="button" class="secondary btn-sm"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg>Camera</button>
+              <button id="agent-attach" type="button" class="btn-ghost" title="Select up to five images"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 5-6 4 5"/></svg><span>Image</span></button>
+              <button id="agent-camera" type="button" class="btn-ghost"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg><span>Camera</span></button>
+              <button id="agent-improve" type="button" class="btn-ghost" popovertarget="improve-sheet">{spark_ico}<span>Improve prompt</span></button>
               <span id="agent-image-status" data-idle="true" role="status">Up to 5 images · paste or select</span>
             </div>
             <input hidden id="agent-files" type="file" multiple accept="image/*">
             <input hidden id="agent-photo" type="file" accept="image/*" capture="environment">
           </div>
-          <label class="sr-only" for="agent-prompt" id="agent-label">Task</label>
-          <textarea id="agent-prompt" rows="2" name="prompt" required maxlength="16000" placeholder="What should the agent work on?">{draft}</textarea>
-          <div class="composer-bar">
-            <div id="agent-settings" class="agents-settings">
-              <h2>Task settings</h2>
-              <label class="composer-select">
-                <span>Project</span>
-                <select name="project" aria-label="Project">{options}</select>
-              </label>
-              <label class="composer-select">
-                <span>Agent</span>
-                <select name="provider" aria-label="Coding agent">
-                  <option value="codex">Codex</option>
-                  <option value="claude">Claude Code</option>
-                  <option value="antigravity">Antigravity</option>
-                </select>
-              </label>
-              <label class="composer-select">
-                <span>Mode</span>
-                <select name="mode" aria-label="Permission mode">
-                  <option value="read">Read only</option>
-                  <option value="edit">Workspace write</option>
-                </select>
-              </label>
-              <p class="agents-footnote" id="agent-settings-help"></p>
-              <button type="button" popovertarget="agent-settings" popovertargetaction="hide">Done</button>
-            </div>
+          <div class="composer-actions">
+            <button id="agent-undo" type="button" class="btn-ghost" hidden>Undo improvement</button>
             <button id="agent-queue" type="button" class="secondary" title="Start after other writers finish">Queue</button>
-            <button id="agent-send" class="composer-send">Start task</button>
+            <button id="agent-send">Start task</button>
           </div>
         </form>
-        <p id="agent-scope" class="agents-footnote" hidden></p>
       </div>
     </div>
   </div>
 </section>
 
-<div id="agents-drawer" popover class="sheet sheet-left">
+<div id="improve-sheet" popover autofocus tabindex="-1" class="sheet" role="dialog" aria-labelledby="improve-title">
   <div class="sheet-panel">
     <div class="sheet-head">
-      <strong>Tasks</strong>
-      <button type="button" class="sheet-close" popovertarget="agents-drawer" popovertargetaction="hide" aria-label="Close tasks">{close_ico}</button>
+      <h2 id="improve-title">Improve prompt</h2>
+      <button type="button" class="icon-btn" popovertarget="improve-sheet" popovertargetaction="hide" aria-label="Close">{close_ico}</button>
     </div>
-    <a class="button btn-block" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
-    <a class="button secondary" href="/ui/settings/projects">Manage projects</a>
-    <a class="button secondary" href="/ui/agents">All sessions</a>
-    <button type="button" class="secondary" data-notifications>Notifications</button>
-    <div class="agents-list-label">Tasks</div>
-    <a id="agent-mobile-activity" href="/ui/activity">Activity</a><a id="agent-mobile-pad" href="/ui/pad">Prompt Pad &amp; handoff</a><div id="agent-mobile-queue"></div><nav id="agent-list-mobile" class="agents-list" aria-label="Task history"></nav>
+    <form id="improve-form" class="form-stack">
+      <label class="field">What to do<select id="improve-goal">
+        <option value="rewrite">Make it clear and actionable</option>
+        <option value="grammar">Correct the English only</option>
+        <option value="plan">Turn it into a plan</option>
+      </select></label>
+      <label class="field">Model<select id="improve-model">{models}</select></label>
+      <details id="improve-sources" hidden><summary>What Orbit adds from memory</summary>
+        <textarea id="improve-context" rows="6" maxlength="12000" aria-label="Memory sent with your draft"></textarea></details>
+      <label id="improve-consent" hidden><input type="checkbox" id="improve-share"> Send this draft and context to OpenRouter and the selected provider</label>
+      <p id="improve-status" role="status"></p>
+      <div class="sheet-actions"><a class="button btn-ghost" href="/ui/pad">Saved prompts</a><button id="improve-run">Improve</button></div>
+    </form>
   </div>
 </div>
-
-<dialog id="push-panel" aria-labelledby="push-title">
-  <div class="sheet-head">
-    <h2 id="push-title">Agent notifications</h2>
-    <button type="button" class="sheet-close" id="push-close" aria-label="Close">{close_ico}</button>
-  </div>
-  <p>Get an alert on this device when an agent needs approval, finishes, or stops unexpectedly.</p>
-  <p class="muted">Alerts show the agent and status. Open Orbit to review the task. Alerts stay on after sign-out until you turn them off.</p>
-  <p id="push-status" role="status"></p>
-  <div class="actions">
-    <button type="button" id="push-toggle" hidden>Enable notifications</button>
-    <button type="button" id="push-test" class="secondary" hidden>Send test</button>
-  </div>
-</dialog>

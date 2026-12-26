@@ -1,0 +1,67 @@
+/* Mac: status and power, then Activity. */
+.checked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.checked p,
+.checked .block-note {
+  margin: 0;
+}
+
+.open-screen {
+  margin-bottom: 1.5rem;
+}
+
+.proc {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 72px;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+}
+
+.proc .row-text {
+  gap: 0.25rem;
+}
+
+.proc .tag {
+  margin-right: 0.5rem;
+}
+
+.address a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  overflow-wrap: anywhere;
+}
+
+.address {
+  margin: 0;
+}
+
+/* ---- Activity ---- */
+#activity canvas {
+  width: 100%;
+  height: 120px;
+}
+
+#activity .entry .actions {
+  gap: 0.25rem;
+}
+
+#rows > :is(div, details) + details {
+  border-top: 1px solid var(--md-outline-variant);
+}
+
+#rows > details > summary {
+  padding-inline: 1rem;
+}
+
+#status:empty {
+  margin: 0;
+}

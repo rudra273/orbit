@@ -1,6 +1,7 @@
 //! Snapshot values are read only by Check performance. macOS owns the sleep
 //! assertion and its timer, so Orbit never polls the battery or power source.
 use super::{AppState, Arc, HeaderMap, RawForm, Redirect, Response, State, StatusCode, checked_mac, esc, stop_page};
+use super::{Opens, Row, icons, kit};
 use axum::response::IntoResponse;
 use serde::Deserialize;
 use tokio::process::{Child, Command};
@@ -16,28 +17,61 @@ pub(super) struct Power {
 }
 
 impl Power {
-    pub(super) fn render(&self) -> String {
-        let battery = self.percent.map_or_else(|| "Unavailable".into(), |n| format!("{n}%"));
-        let source = esc(self.source.as_deref().unwrap_or("Unknown source"));
+    /// Battery charge, when the Mac has one.
+    pub(super) fn battery(&self) -> Option<u8> {
+        self.percent
+    }
+
+    /// `tile` draws a label, a value and a line about it.
+    pub(super) fn battery_tile(&self, tile: &dyn Fn(&str, &str, &str) -> String) -> String {
+        let battery = self.percent.map_or_else(|| "—".into(), |n| format!("{n}%"));
+        let source = esc(self.source.as_deref().unwrap_or("Unknown power source"));
         let charge = match self.charging {
-            Some(true) => " · Charging",
-            Some(false) if self.source.as_deref() == Some("AC Power") => " · Not charging",
+            Some(true) => ", charging",
+            Some(false) if self.source.as_deref() == Some("AC Power") => ", not charging",
             _ => "",
         };
+        tile("Battery", &battery, &format!("{source}{charge}"))
+    }
+
+    pub(super) fn lid_tile(&self, tile: &dyn Fn(&str, &str, &str) -> String) -> String {
         let lid = match self.closed {
-            Some(true) => "Lid closed",
-            Some(false) => "Lid open",
-            None => "Lid status unavailable",
+            Some(true) => "Closed",
+            Some(false) => "Open",
+            None => "—",
         };
         let display = match self.external_display {
             Some(true) => "External display connected",
             Some(false) => "No external display",
             None => "Display status unavailable",
         };
-        format!(
-            "<div class=metric-card><span class=metric-label>Battery</span><b>{battery}</b><span class=metric-sub>{source}{charge}</span></div>\
-             <div class=metric-card><span class=metric-label>Hardware</span><b style=\"font-size:1.05rem\">{lid}</b><span class=metric-sub>{display}</span></div>"
-        )
+        tile("Lid", lid, display)
+    }
+}
+
+/// A power setting: its line under Power, and the sheet that changes it.
+#[derive(Default)]
+pub(super) struct Panel {
+    pub row: String,
+    pub sheet: String,
+}
+
+impl Panel {
+    /// `id` is the address fragment that actions return to. `body` is HTML.
+    pub(super) fn new(id: &str, icon: &str, title: &str, status: &str, body: &str) -> Self {
+        let sheet = format!("{id}-sheet");
+        Self {
+            row: Row {
+                icon,
+                title,
+                support: status,
+                trailing: "",
+                opens: Opens::Sheet(&sheet),
+            }
+            .html()
+            .replacen("<li>", &format!("<li id={id}>"), 1),
+            sheet: kit::sheet(&sheet, title, body),
+        }
     }
 }
 
@@ -71,9 +105,9 @@ pub(super) fn active(slot: &mut Option<Awake>) -> Option<&mut Awake> {
     slot.as_mut()
 }
 
-pub(super) fn panel(s: &AppState, csrf: &str) -> String {
+pub(super) fn panel(s: &AppState, csrf: &str) -> Panel {
     if !cfg!(target_os = "macos") {
-        return String::new();
+        return Panel::default();
     }
     let mut slot = s.mac.awake.lock().unwrap();
     let current = active(&mut slot);
@@ -105,22 +139,21 @@ pub(super) fn panel(s: &AppState, csrf: &str) -> String {
         })
         .collect::<String>();
     let action = if on { "off" } else { "on" };
-    let pill_cls = if on { "pill ok" } else { "pill" };
     let update = if on {
-        "<button class=secondary name=action value=update>Apply and restart timer</button>"
+        "<button class=secondary name=action value=update>Restart timer</button>"
     } else {
         ""
     };
-    format!(
-        "<section id=awake class='panel mac-awake'>\
-         <div class=panel-head><h2>Keep awake</h2><span class=\"{pill_cls}\">{status}</span></div>\
-         <form method=post action='/ui/mac/awake'><input type=hidden name=csrf value=\"{}\">\
-         <div class=mac-settings><label>Power mode<select name=mode>{options}</select></label>\
-         <label>Duration<select name=minutes>{durations}</select></label></div>\
-         <div class=actions><button role=switch aria-checked={on} aria-label='Keep awake' name=action value={action}>{toggle}</button>{update}</div></form>\
-         <p class=muted style=\"margin-top:.85rem;font-size:.82rem\">For standard clamshell use, connect power, an external display, keyboard, and mouse. Use Closed-lid mode for headless lid-closed operation.</p></section>",
+    let body = format!(
+        "<p>Stops the Mac from sleeping, so agents keep working and your phone can reach it.</p>\
+         <form class=form-stack method=post action='/ui/mac/awake'><input type=hidden name=csrf value=\"{}\">\
+         <label>When<select name=mode>{options}</select></label>\
+         <label>For<select name=minutes>{durations}</select></label>\
+         <p class=field-hint>With the lid closed, this needs power, an external display, a keyboard and a mouse. Without them, use Closed-lid mode.</p>\
+         <div class=sheet-actions>{update}<button role=switch aria-checked={on} aria-label='Keep awake' name=action value={action}>{toggle}</button></div></form>",
         esc(csrf)
-    )
+    );
+    Panel::new("awake", icons::POWER, "Keep awake", &status, &body)
 }
 
 pub(super) async fn change(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
@@ -148,7 +181,7 @@ pub(super) async fn change(State(s): State<Arc<AppState>>, headers: HeaderMap, R
     if !matches!((action, on), (Some("on"), false) | (Some("update"), true)) {
         return stop_page(
             StatusCode::CONFLICT,
-            "Refresh My Mac",
+            "Refresh Mac",
             "The Keep awake setting has changed.",
         );
     }

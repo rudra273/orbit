@@ -1,6 +1,9 @@
 //! Stateless prompt editing, with an exact, editable preview of the model input.
 mod library;
-use super::*;
+use super::{
+    shell::{Screen, Section},
+    *,
+};
 use crate::chat::{Provider, Thread, Turn};
 use axum::Json;
 use orbit_ledger::secrets::redact_secrets;
@@ -10,6 +13,19 @@ use serde_json::json;
 pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new().route("/ui/pad", get(open).post(submit))
 }
+/// The models that can edit a prompt, as `<option>`s.
+pub(super) fn models(s: &AppState) -> String {
+    let mut models = format!("<option value=ollama>Local · {}</option>", esc(s.chat.model()));
+    for (key, name) in s.chat.hosted_models() {
+        models += &format!(
+            "<option value=\"openrouter:{}\">OpenRouter · {}</option>",
+            esc(key),
+            esc(name)
+        );
+    }
+    models
+}
+
 async fn open(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(q): Query<Form>) -> Response {
     let Some((_, session)) = signed_in(&s, &headers).await else {
         return to_login();
@@ -28,14 +44,7 @@ async fn open(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(q): Quer
             projects += &format!("<option value='{id}' {selected}>{}</option>", esc(name));
         }
     }
-    let mut models = format!("<option value=ollama>Local · {}</option>", esc(s.chat.model()));
-    for (key, name) in s.chat.hosted_models() {
-        models += &format!(
-            "<option value=\"openrouter:{}\">OpenRouter · {}</option>",
-            esc(key),
-            esc(name)
-        );
-    }
+    let models = models(&s);
     let activity = q.contains_key("activity");
     let draft = if activity {
         format!(
@@ -56,36 +65,39 @@ async fn open(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(q): Quer
     };
     let body = format!(
         r#"<section id=pad data-csrf="{}" data-mode="{mode}">
-    <header class=page-head><div><p class=eyebrow>Writing workspace</p><h1>Prompt Pad</h1>
-    <p class=lede>Turn rough notes into a prompt for your next project.</p></div><a href="/ui/agents?new" class="button secondary">New agent task</a></header>
-    <div class=panel><div class=pad-options>
-    <label>Brain project<select id=project><option value="">No project memory</option>{projects}</select></label>
+    <header class=page-head><div><h1 class=sr-only>Prompt Pad</h1>
+    <p class=block-note>Turn rough notes into a clear prompt.</p></div><a href="/ui/agents?new" class="button secondary">New agent task</a></header>
+    <div class="block card"><div class=pad-options>
+    <label>Memory project<select id=project><option value="">No project memory</option>{projects}</select></label>
     <label>Goal<select id=goal><option value=rewrite>Improve prompt</option><option value=grammar>Correct English</option><option value=plan>Plan implementation</option><option value=handoff>Write handoff</option><option value=briefing>Daily briefing</option><option value=review>Review Mac activity</option></select></label>
     <label>Model<select id=model>{models}</select></label></div>
     <details id=library><summary>Saved prompts and templates</summary>
-    <p class=muted>Save drafts explicitly on this Mac for the selected project. Saved prompts are separate from Brain memory. Review for private information.</p>
+    <p class=block-note>Drafts you save stay on this Mac with the selected project, apart from your memories. Check them for private information.</p>
     <div class=actions><button class=secondary id=bookmark>Save draft</button><button class=secondary id=reload>Show saved prompts</button></div>
     <div class=actions><button class=secondary id=feature>Feature template</button><button class=secondary id=debug>Debug template</button><button class=secondary id=briefing>Daily briefing</button></div>
     <div id=bookmarks></div></details>
     <label for=draft>Your draft</label><textarea rows=8 maxlength=16000 id=draft placeholder="Describe the change, constraints and expected result…">{}</textarea>
-    <details id=sources><summary>Brain context · inspect or edit before sending</summary>
+    <details id=sources><summary>What Orbit adds from memory · check before sending</summary>
     <textarea rows=7 maxlength=12000 id=context aria-label="Memory preview"></textarea></details>
-    <p class=muted id=privacy>Drafts stay on this page. The selected project name, context and draft go to the model. Review for secrets.</p>
+    <p class=block-note id=privacy>Drafts stay on this page. The selected project name, context and draft go to the model. Check for passwords and keys.</p>
     <label id=consent hidden><input type=checkbox id=share> Send this draft and context to OpenRouter and the selected provider</label>
     <div class=actions><button id=improve>Improve prompt</button><button class=secondary id=preview>Review without AI</button><button class=secondary id=reset>Clear draft</button></div>
     <p role=status id=notice>{}</p></div>
-    <section class=panel id=result hidden><h2>Review output</h2><form id=transfer action="/ui/agents/draft" method=post><input type=hidden name=csrf value="{token}"></form><input type=hidden form=transfer id=brain-target name=brain><textarea name=draft form=transfer id=output rows=12 aria-label="Editable result"></textarea>
-    <div class=actions><button id=copy>Copy</button><button class=secondary form=transfer>Open in Agents</button><button class=secondary id=revise>Use as draft</button><button class=secondary id=save>Save handoff to Brain</button></div></section></section>"#,
+    <section class="block card" id=result hidden><h2>Result</h2><form id=transfer action="/ui/agents/draft" method=post><input type=hidden name=csrf value="{token}"></form><input type=hidden form=transfer id=brain-target name=brain><textarea name=draft form=transfer id=output rows=12 aria-label="Editable result"></textarea>
+    <div class=actions><button id=copy>Copy</button><button class=secondary form=transfer>Open in Agents</button><button class=secondary id=revise>Use as draft</button><button class=secondary id=save>Save handoff to memory</button></div></section></section>"#,
         esc(&session.csrf),
         esc(&redact_secrets(&draft).0),
         if list.is_err() {
-            "Brain unavailable. You can still edit a draft."
+            "Memory can’t be reached. You can still edit a draft."
         } else {
             ""
         },
         token = esc(&session.csrf)
     );
-    render_layout(&s, "Prompt Pad", &session, &body).await
+    Screen::new(Section::Pad, "Prompt Pad")
+        .script(page::Script::Pad)
+        .render(&s, &body)
+        .await
 }
 fn instruction(goal: &str) -> Option<&'static str> {
     Some(match goal {
@@ -135,7 +147,7 @@ async fn process(s: &AppState, f: &Form) -> Result<String, &'static str> {
             s.memory
                 .projects()
                 .await
-                .map_err(|_| "Brain unavailable")?
+                .map_err(|_| "Memory can’t be reached. Try again.")?
                 .into_iter()
                 .find(|(p, _)| *p == id)
                 .ok_or("Unknown project")?,
@@ -192,10 +204,10 @@ async fn process(s: &AppState, f: &Form) -> Result<String, &'static str> {
     }
     let draft = redact_secrets(get("draft").trim()).0;
     if draft.is_empty() || draft.chars().count() > 16000 || get("context").chars().count() > 12000 {
-        return Err("Check draft and context length.");
+        return Err("The draft or its context is too long, or empty.");
     }
     if action == "save" {
-        let (id, name) = project.ok_or("Select a Brain project first.")?;
+        let (id, name) = project.ok_or("Choose a memory project first.")?;
         let hints = ProjectHints {
             name: Some(name),
             ..Default::default()
@@ -203,13 +215,17 @@ async fn process(s: &AppState, f: &Form) -> Result<String, &'static str> {
         if s.memory
             .resolve_project(&hints)
             .await
-            .map_err(|_| "Brain unavailable")?
+            .map_err(|_| "Memory can’t be reached. Try again.")?
             .map(|x| x.0)
             != Some(id)
         {
-            return Err("Project name ambiguous.");
+            return Err("Two projects share this name. Rename one first.");
         }
-        let _permit = s.writes.enter().await.ok_or("Writes paused")?;
+        let _permit = s
+            .writes
+            .enter()
+            .await
+            .ok_or("Changes are paused in Settings → Backups.")?;
         s.memory
             .checkpoint(&CheckpointRequest {
                 summary: draft,

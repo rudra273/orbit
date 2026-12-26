@@ -502,3 +502,115 @@ five-minute sign-in check on starting is unchanged. Skipped when `ORBIT_PUBLIC_U
   started when it was not. `security::landing` now returns to the page that asked.
 - Verified live: after a restart of the installed service, the tailnet address answered again in
   about a second, with no new sign-in on the Mac. Not verified: a Tailscale outage or a reboot.
+
+## Continuation: UI redesign, stages 1 and 2 (2026-12-26)
+
+The plan is `docs/system-design/19-ui-redesign.md`. The owner approved stages 1 and 2 and reviews
+them on their phone before stage 3 starts. Nothing is committed.
+
+Where things are, under `crates/orbit-server/src/ui/`:
+- `shell.rs`: five destinations and the app bar. Every signed-in page renders through `Screen`.
+- `page.rs`: one document builder. A page names its `Script`; `assets.rs` serves styles and scripts
+  at addresses that change with their content.
+- `kit.rs` with `styles/kit.css`: shared components. `styles/tokens.css` holds every colour and type
+  size. A test refuses raw values in redesigned styles; `components`, `pages` and `brain` are exempt
+  until stage 3.
+- `home.rs`, `approvals.rs`, `agents/overview.rs`: "Needs you" across agents, Codex hooks and memory.
+  Answers go through the same checks as before.
+- `memory/`, `settings.rs`: split out of `mod.rs`. Alerts moved from Agents to Settings.
+
+Home now runs one script, to refresh requests. Its test checks for exactly one external script
+bound to the page's nonce. Memory pages still have none.
+
+Not done: stages 3 to 5. Not verified: a real phone, real push delivery, and answering a live
+agent's request from Home (covered by tests with simulated agents). Roboto and Material Symbols are
+not bundled; the system font and the existing icons are used.
+
+## Continuation: UI redesign, stage 3 (2026-12-26)
+
+Memory, Mac, Screen, Chat, sign-in, pairing, consent and Settings now use the same design. Server
+checks, form fields and addresses are unchanged. Nothing is committed.
+
+- **Styles:** `components.css` is rewritten; `pages.css` and `brain.css` are replaced by `memory`,
+  `chat`, `mac` and `access`. The Screen page's styles moved into the shared file. The token test
+  now covers every stylesheet except `tokens.css`.
+- **Memory:** `components::basis_word` holds the plain names ("You said this", "Orbit's guess").
+  Review shows one question at a time (`?item=` picks one). `belief::Answers` draws Correct, Edit and
+  Not true for both the review and belief pages. These pages still run no script.
+- **Map:** `brain::svg` draws it with zoom as radio buttons read by CSS. A short animation of
+  `scroll-snap-type` centres the chosen item after zooming, then releases it. `brain::around` lists
+  the same memories below, for screen readers and small screens.
+- **Mac:** requests use the shared `approvals::Ask`; `sheet(csrf, home)` decides where the answer
+  returns. Keep awake and Closed-lid mode are rows that open sheets (`power::Panel`).
+- **Chat:** model and project moved into one options sheet. The note under the composer says where the
+  message goes and follows the selected model. Fixed: the bottom bar stayed visible after the first
+  message, because the script did not update the body's class.
+- `page::card` draws every one-decision page outside the shell.
+
+Checked in a browser at 360, 390, 412, 768, 1024 and 1440 px in light and dark, 28 pages with their
+sheets: no sideways scroll, small touch targets or low contrast. One chat ran against local Ollama.
+On a phone held sideways, Screen's buttons are 44 px high instead of 48 to leave room for the picture.
+
+Not verified: a real phone, a live Screen session, a real Codex request, passkeys and QR pairing on a
+device, and how the limited phone session's Mac page looks (its behaviour is tested). Stages 4 and 5
+are not started.
+
+## Continuation: UI redesign, stage 4 (2026-12-26)
+
+First run, home-screen install, offline page and plainer wording. No pinch zoom on the map, by the
+owner's choice. Nothing is committed.
+
+- **Checklist:** `first_run.rs` draws it on Home. Whether a step is done is read from Orbit (grants,
+  agent folders, a signed-in phone). Skipped steps are saved in
+  `~/.config/orbit/setup-<tenant>.json`; once nothing is open the list stays gone.
+- **Phone guide:** `/ui/settings/phone`, opened from Settings and after pairing a phone.
+- **Install:** `install.rs` and `install/` hold the manifest, icons and offline page. `make icons`
+  redraws the PNGs from `icon.svg` with macOS `sips`.
+- **Offline:** `/ui/worker.js` covers `/ui`; `/ui/agent-worker.js` adds the same part to the alerts
+  worker, because Agents pages have their own scope. They keep only `/ui/offline` and the
+  stylesheet. Sign-in, pairing and OAuth addresses are never intercepted. Home's policy still
+  forbids workers, so registration happens on the phone guide and Notifications pages.
+- **Wording:** "grants" are "Apps with access", "tokens" are "keys", "mobile access" is "phone
+  access", "embeddings" are "search by meaning". Exact OAuth scopes moved under "Exact permissions".
+
+Checked: 30 pages at six widths in light and dark, and offline and recovery in a separate Chrome.
+In the app's built-in browser pane the worker could not reach a demo server started from a shell,
+though pages could; the cause was not confirmed, so test offline in a real browser. Not verified: a real phone, installing on iOS or Android, the alert icons, and
+the offline page over Tailscale.
+
+## Continuation: UI redesign, stage 5 (2026-12-27)
+
+Three independent read-only reviews (security, accessibility, code), then fixes. Nothing is
+committed.
+
+- **Memory questions:** in a dispute or a relayed correction, the text shown is the new claim but
+  `belief_id` is the older belief it challenges. Answer buttons there changed the wrong memory. They
+  now appear only for Orbit's own guesses (`memory::answerable`). Others open the belief's page.
+- **Approvals:** "Full request" opens by itself when a request holds more than its summary: extra
+  permissions, network access, or write access to a whole folder. `approvals.rs` and
+  `agents/live.js` hold the same rule; change both together.
+- **Focus and announcements:** sheets take focus. The task list, task feed, chat and Activity keep
+  focus and reading position when redrawn. New approvals, finished tasks and answers are announced.
+- **Also fixed:** Stop asks first in the task list, a failed read no longer ends the setup
+  checklist, the folder scan no longer holds the agents lock, and the review count passes 200.
+
+Left as they are: a Codex request still expires after 90 seconds, set by the hook. The offline page
+reloads every 30 seconds. Exact OAuth scopes sit behind "Exact permissions". Not verified: a real
+phone, a screen reader, high-contrast mode, and the Screen page's focus changes on a live session.
+
+## Navigation (2026-12-27)
+
+The owner could not find Prompt Pad after the redesign. The nav holds Home, Agents, Memory, Chat and
+Mac, then the two major tools (`TOOLS` in `shell.rs`): Prompt Pad and Orbit Live ("Screen" before).
+They show in the rail from 600 px and behind **More** on phones. The owner wants nothing else there
+that repeats Memory or Settings. Home has quick links to the same two on phones only; Activity is
+only in Mac.
+
+The logo is a filled "O" that is an orbit, with one moon (Apple's app icon guidance: few solid shapes,
+plain gradient, no effects). `install/icon.svg` is the source for `make icons`; `icons::BRAND_SVG`
+holds the same shapes for pages, so change both together. It shows in the rail from 600 px and in the
+app bar on phones. The Orbit Live Mac app has no icon of its own yet.
+
+Settings → Appearance chooses System, Light or Dark per device (`ui/theme.rs`): a cookie read by one
+middleware, then `data-theme` on `<html>`. Dark values live once, in `styles/dark.css`. The offline
+page always follows the device, because its copy cannot be updated later.

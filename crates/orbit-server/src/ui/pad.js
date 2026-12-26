@@ -59,7 +59,7 @@
   $("reload").onclick=()=>library("library");
   $("feature").onclick=()=>useDraft("Feature goal\n\nUser workflow\n\nConstraints\n\nAcceptance tests\n","plan");
   $("debug").onclick=()=>useDraft("Problem\n\nExpected behavior\n\nActual behavior\n\nSteps to reproduce\n\nVerify the root cause and add a regression test.","rewrite");
-  $("briefing").onclick=()=>useDraft("Prepare my project briefing for "+new Date().toLocaleDateString()+". Use the reviewed Brain context and flag missing information.","briefing");
+  $("briefing").onclick=()=>useDraft("Prepare my project briefing for "+new Date().toLocaleDateString()+". Use the reviewed context from memory and flag missing information.","briefing");
   $("transfer").onsubmit=()=>{$("brain-target").value=project.value;};
   $("goal").value=$("pad").dataset.mode;
   project.onchange=load; model.onchange=changed; $("goal").onchange=changed;
@@ -85,7 +85,7 @@
   $("copy").onclick=async()=>{try{await navigator.clipboard.writeText(output.value);$("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy",1400);}catch{output.select();$("notice").textContent="Use the system Copy command."; }};
   $("revise").onclick=()=>{draft.value=output.value;changed();draft.focus();};
   $("save").onclick=async()=>{
-    if(!project.value||!confirm("Save this output as a Brain checkpoint for "+project.selectedOptions[0].textContent+"?"))return;
+    if(!project.value||!confirm("Save this to memory as a checkpoint for "+project.selectedOptions[0].textContent+"?"))return;
     busy=true;sync();
     try{$("notice").textContent=await post("save",{draft:output.value});}catch(e){$("notice").textContent=e.message;}
     finally{busy=false;sync();}

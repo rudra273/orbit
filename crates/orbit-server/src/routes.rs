@@ -73,6 +73,7 @@ pub fn router(state: Arc<AppState>, allowed_hosts: Vec<String>) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .merge(oauth::router())
         .merge(crate::ui::router())
+        .layer(middleware::from_fn(crate::ui::theme::remember))
         .merge(rest)
         .with_state(state)
         .merge(mcp)

@@ -57,7 +57,7 @@ pub(super) fn load(file: &Path, home: &Path, paths: impl Iterator<Item = PathBuf
     };
     let mut seeds = vec![];
     for path in paths {
-        ensure!(path.is_absolute(), "Expected an absolute project path");
+        ensure!(path.is_absolute(), "Enter the folder’s full path.");
         let path = path.canonicalize().unwrap_or(path);
         ensure!(
             path.parent().is_some() && path != home,
@@ -81,7 +81,7 @@ fn directory(raw: &str, home: &Path, local: bool) -> Result<PathBuf> {
         .unwrap_or_else(|| PathBuf::from(raw));
     ensure!(
         path.is_absolute(),
-        "Enter an absolute Mac folder or a path starting with ~/."
+        "Enter the folder’s full path, or one starting with ~/."
     );
     let path = path.canonicalize().context("Choose an existing folder on the Mac")?;
     ensure!(
@@ -116,11 +116,11 @@ impl Agents {
                     path.parent() == Some(root.as_path())
                         && path.to_str() == Some(raw.as_str())
                         && path.join(".git").exists(),
-                    "Repository changed. Refresh Projects and try again."
+                    "A folder changed. Reload the page and try again."
                 );
                 let mut project = Project::new(path.clone());
                 if let Some(i) = next.iter().position(|p| p.path == path) {
-                    ensure!(!next[i].enabled, "Project already enabled. Refresh Projects.");
+                    ensure!(!next[i].enabled, "This folder was already added. Reload the page.");
                     project.seeded = next.remove(i).seeded;
                 }
                 ensure!(
@@ -132,7 +132,7 @@ impl Agents {
                 next.push(project);
                 count += 1;
             }
-            ensure!(count > 0, "Select at least one repository.");
+            ensure!(count > 0, "Choose at least one folder.");
             return self.save_projects(&mut state, next);
         }
         let raw = fields.get("path").context("Choose a project folder")?.trim();
@@ -154,7 +154,7 @@ impl Agents {
         let mut project = match (action, index) {
             ("add", None) => Project::new(path),
             ("add", Some(i)) if !next[i].enabled => next[i].clone(),
-            ("add", _) => anyhow::bail!("This folder is already enabled."),
+            ("add", _) => anyhow::bail!("This folder was already added."),
             ("save" | "remove", Some(i)) if next[i].enabled => next[i].clone(),
             _ => anyhow::bail!("Project unavailable. Refresh the page."),
         };
@@ -177,8 +177,10 @@ impl Agents {
                 "Choose a unique project name."
             );
             if let Some(limit) = fields.get("budget_mib") {
-                let mib = limit.parse::<u64>().context("Enter a RAM threshold in MiB.")?;
-                ensure!(mib <= 16777216, "RAM threshold too large");
+                let mib = limit
+                    .parse::<u64>()
+                    .context("Enter the RAM limit as a number of MiB.")?;
+                ensure!(mib <= 16777216, "That RAM limit is too large.");
                 project.budget_mib = mib;
             }
             if let Some(services) = fields.get("services") {
@@ -204,7 +206,7 @@ impl Agents {
                 .collect();
             ensure!(
                 project.allowed.contains(&project.default),
-                "Select the default agent under Allowed agents."
+                "The default agent must be one of the allowed agents."
             );
         }
         if let Some(i) = index {
@@ -216,7 +218,11 @@ impl Agents {
     }
 
     fn save_projects(&self, state: &mut Registry, next: Vec<Project>) -> Result<()> {
-        let settings = settings_path(self.file.as_ref().context("Project storage is unavailable")?);
+        let settings = settings_path(
+            self.file
+                .as_ref()
+                .context("Orbit can’t save agent folders on this Mac.")?,
+        );
         let dir = settings.parent().context("Invalid settings folder")?;
         std::fs::create_dir_all(dir)?;
         let mut temp = tempfile::NamedTempFile::new_in(dir)?;
@@ -234,7 +240,8 @@ pub(super) async fn change(State(s): State<Arc<AppState>>, headers: HeaderMap, R
         Err(r) => return *r,
     };
     if !session.fresh {
-        return super::super::security::verify();
+        let from_agents = fields.get("return").is_some_and(|v| v == "agents");
+        return super::super::security::verify_for(if from_agents { "agents" } else { "projects" });
     }
     if let Some(link) = fields.get("brain").filter(|v| !v.is_empty())
         && !s
@@ -243,9 +250,10 @@ pub(super) async fn change(State(s): State<Arc<AppState>>, headers: HeaderMap, R
             .await
             .is_ok_and(|list| list.iter().any(|(id, _)| id.to_string() == *link))
     {
-        return super::super::failure(StatusCode::BAD_REQUEST, "Unknown Brain project.");
+        return super::super::failure(StatusCode::BAD_REQUEST, "That memory project no longer exists.");
     }
     match s.agents.manage(&fields, super::super::security::local(&headers)) {
+        Ok(()) if fields.get("return").is_some_and(|v| v == "agents") => Redirect::to("/ui/agents?new").into_response(),
         Ok(()) => Redirect::to("/ui/settings/projects").into_response(),
         Err(e) => super::super::failure(StatusCode::CONFLICT, &e.to_string()),
     }
@@ -286,14 +294,80 @@ fn controls(project: &Project, csrf: &str, add: bool, brain: &[(Uuid, String)]) 
     };
     format!("<form class=form-stack method=post><input type=hidden name=csrf value=\"{csrf}\">{folder}
         <label class=field>Project name<input name=name maxlength=64 placeholder='Use folder name' value=\"{name}\"></label>
-        <label class=field>RAM alert threshold in MiB (0 disables)<input type=number min=0 max=16777216 required name=budget_mib value={budget}></label>
-        <label class=field>Development services<input name=services maxlength=512 placeholder='api, web, redis' value=\"{services}\"></label>
-        <label class=field>Brain project for Prompt Pad and scoped agent metrics<select name=brain>{links}</select></label>
-        <div>Allowed agents<div class=actions>{allowed}</div></div>
+        <label class=field>Alert me above this much RAM, in MiB (0 for never)<input type=number min=0 max=16777216 required name=budget_mib value={budget}></label>
+        <label class=field>Services it uses (optional)<input name=services maxlength=512 placeholder='api, web, redis' value=\"{services}\"></label>
+        <label class=field>Memory project to link<select name=brain>{links}</select></label>
+        <div role=group aria-label=\"Allowed agents\">Allowed agents<div class=actions>{allowed}</div></div>
         <label class=field>Default agent<select name=provider>{choices}</select></label>
         <label class=field>Default mode<select name=mode><option value=read>Read only · Review for Antigravity</option>
         <option value=edit{edit}>Write · Review edits for Claude</option></select></label>
         <div class=actions>{buttons}</div></form>")
+}
+
+/// Git folders in `~/projects` that agents may not use yet.
+fn discover(home: &std::path::Path, known: &[Project]) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(home.join("projects")) else {
+        return vec![];
+    };
+    let mut folders: Vec<_> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|entry| entry.path())
+        .filter(|path| path.join(".git").exists() && !known.iter().any(|p| p.enabled && p.path == *path))
+        .collect();
+    folders.sort();
+    folders
+}
+
+/// Checkboxes that add folders in one go. `hidden` is extra form HTML.
+fn picker(folders: &[PathBuf], csrf: &str, hidden: &str) -> String {
+    let choices: String = folders
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            format!(
+                "<label><input type=checkbox name=folder-{i} value=\"{}\"><span>{}</span></label>",
+                esc(&path.to_string_lossy()),
+                esc(&project_label(path))
+            )
+        })
+        .collect();
+    format!(
+        "<p class=block-note>Choose Git folders in <code>~/projects</code> that you trust. All three agents can use them, and new tasks start in read-only mode.</p>\
+         <form method=post action=\"/ui/settings/projects\" class=form-stack><input type=hidden name=csrf value=\"{csrf}\">{hidden}\
+         <div class=folder-picker>{choices}</div>\
+         <div class=actions><button name=action value=bulk>Add selected folders</button></div></form>"
+    )
+}
+
+/// First run on the Agents page: choose folders there and carry on to the first task.
+pub(super) async fn setup(agents: &Agents, session: &super::super::Session) -> String {
+    let known = agents.state.lock().unwrap().projects.clone();
+    let folders = if known.iter().any(|p| p.enabled) {
+        // The page keeps this card hidden, so the folders are not worth reading.
+        vec![]
+    } else {
+        let home = agents.home.clone();
+        tokio::task::spawn_blocking(move || discover(&home, &known))
+            .await
+            .unwrap_or_default()
+    };
+    let next = if !session.fresh {
+        "<p>Choose which folders on your Mac agents may work in.</p>\
+         <a class=button href=\"/ui/login?verify=agents\">Verify it's you to choose folders</a>"
+            .into()
+    } else if folders.is_empty() {
+        "<p>Orbit found no Git folders in <code>~/projects</code>. Add one from anywhere on your Mac.</p>\
+         <a class=button href=\"/ui/settings/projects\">Add a folder</a>"
+            .into()
+    } else {
+        picker(
+            &folders,
+            &esc(&session.csrf),
+            "<input type=hidden name=return value=agents>",
+        )
+    };
+    format!("<h2>Choose agent folders</h2>{next}")
 }
 
 pub(super) async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -301,18 +375,18 @@ pub(super) async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -
         return to_login();
     };
     let csrf = esc(&session.csrf);
-    let mut body=String::from("<header class=page-head><div class=page-head-main><p class=eyebrow>Settings</p><h1>Projects</h1>
-        <p class=lede>Choose folders on your Mac for coding agents. Changes apply to all owner devices. Removing a project keeps its files and history.</p></div>
+    let mut body=String::from("<header class=page-head><div><h1>Agent folders</h1>
+        <p class=block-note>Choose folders on your Mac for coding agents. Changes apply on all your devices. Removing a folder here keeps its files and history.</p></div>
         <a class='button secondary' href='/ui/agents?new'>New task</a></header><div class=form-stack>");
     if !session.fresh {
-        body += "<p class=callout><a href='/ui/login?verify=projects'>Verify your identity</a> before changing project access.</p>";
+        body += "<p class=callout><a href='/ui/login?verify=projects'>Verify your identity</a> before changing these folders.</p>";
     }
     let brain = match s.memory.projects().await {
         Ok(v) => v,
         Err(_) => {
             return super::super::failure(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "Could not load Brain project links. Retry shortly.",
+                "Could not load your memory projects. Try again shortly.",
             );
         }
     };
@@ -342,50 +416,32 @@ pub(super) async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -
                 "<p>Finish active tasks to change settings.</p>".into()
             };
             body += &format!(
-                "<details class=card><summary><strong>{}</strong> · {status}<br><span class=muted style='overflow-wrap:anywhere'>{}</span></summary>{details}</details>",
+                "<details class=card><summary><strong>{}</strong> · {status}<br><span class=block-note>{}</span></summary>{details}</details>",
                 esc(&p.name),
                 esc(&p.path.to_string_lossy())
             );
         }
         state.projects.clone()
     };
-    let mut folders = vec![];
-    if let Ok(entries) = std::fs::read_dir(s.agents.home.join("projects")) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if entry.file_type().is_ok_and(|t| t.is_dir())
-                && path.join(".git").exists()
-                && !projects.iter().any(|p| p.enabled && p.path == path)
-            {
-                folders.push(path);
-            }
-        }
-    }
-    folders.sort();
-    let mut choices = String::new();
-    let mut suggestions = String::new();
-    for (i, path) in folders.iter().enumerate() {
-        let value = esc(&path.to_string_lossy());
-        let name = esc(&project_label(path));
-        choices += &format!(
-            "<label style='display:flex;align-items:center;gap:.6rem;min-height:44px;overflow-wrap:anywhere'><input type=checkbox name=folder-{i} value=\"{value}\">{name}</label>"
-        );
-        suggestions += &format!("<option value=\"{value}\"></option>");
-    }
+    let folders = discover(&s.agents.home, &projects);
+    let suggestions: String = folders
+        .iter()
+        .map(|path| format!("<option value=\"{}\"></option>", esc(&path.to_string_lossy())))
+        .collect();
     if !folders.is_empty() {
-        body+=&format!("<section class=card id=discover><h2>Discover projects</h2><p class=muted>Choose trusted Git folders in <code>~/projects</code>. All three agents will be enabled. New tasks default to Codex in read-only mode.</p>
-            <form method=post class=form-stack><input type=hidden name=csrf value=\"{csrf}\">
-            <div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));max-height:44dvh;overflow:auto'>{choices}</div>
-            <div class=actions><button name=action value=bulk>Add selected projects</button></div></form></section>");
+        body += &format!(
+            "<section class=card id=discover><h2>Found on this Mac</h2>{}</section>",
+            picker(&folders, &csrf, "")
+        );
     }
     let mut blank = Project::new(PathBuf::new());
     blank.name.clear();
     body += &format!(
-        "<section class=card><h2>Add project</h2><p class=muted>Choose an existing folder. Git repositories in <code>~/projects</code> appear as suggestions. Add folders outside it directly on the Mac. Only enable projects you trust.</p><datalist id=project-folders>{}</datalist>{}</section></div>",
+        "<section class=card><h2>Add a folder</h2><p class=block-note>Choose an existing folder. Git repositories in <code>~/projects</code> appear as suggestions. Add folders outside it directly on the Mac. Only enable projects you trust.</p><datalist id=project-folders>{}</datalist>{}</section></div>",
         suggestions,
         controls(&blank, &csrf, true, &brain)
     );
-    render_layout(&s, "Projects", &session, &body).await
+    Screen::setting("Agent folders").render(&s, &body).await
 }
 
 #[cfg(test)]

@@ -74,3 +74,13 @@ lid-uninstall:
 .PHONY: live-install
 live-install:   ## build and install the optional Orbit Live app on this Mac
 	sh mac/live-install.sh
+
+.PHONY: icons
+icons:         ## redraw the app icons from install/icon.svg (macOS)
+	@set -e; dir=crates/orbit-server/src/ui/install; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	sed 's/ rx="115"//' $$dir/icon.svg > $$tmp/square.svg; \
+	grep -v '<rect' $$dir/icon.svg | sed 's/#a9f2cc/#ffffff/' > $$tmp/badge.svg; \
+	draw() { sips -s format png -Z $$2 "$$1" --out $$dir/$$3 >/dev/null; }; \
+	draw $$dir/icon.svg 192 icon-192.png; draw $$dir/icon.svg 512 icon-512.png; \
+	draw $$tmp/square.svg 512 maskable-512.png; draw $$tmp/square.svg 180 touch-180.png; \
+	draw $$tmp/badge.svg 96 badge-96.png

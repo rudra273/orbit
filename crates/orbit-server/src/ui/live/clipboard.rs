@@ -12,11 +12,11 @@ fn validate(text: &str) -> Result<(), &'static str> {
         return Err(SIZE);
     }
     if text.is_empty() || text.contains('\0') {
-        return Err("Use nonempty plain text.");
+        return Err("Enter some plain text first.");
     }
     // pbcopy treats these headers as rich text or PostScript.
     if text.starts_with("{\\rtf") || text.starts_with("%!PS-Adobe") {
-        return Err("Rich text and PostScript are unsupported.");
+        return Err("Only plain text can be copied.");
     }
     Ok(())
 }

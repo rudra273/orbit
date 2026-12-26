@@ -170,17 +170,44 @@ async fn the_owner_signs_in_reads_an_inference_and_confirms_it(pool: PgPool) {
     let cookie = set.split(';').next().unwrap().to_string();
     let c = Some(cookie.as_str());
 
-    // Home: review count and script-free layout.
+    // Home: what waits for the owner, and one external script bound to the page's nonce.
     let (status, headers, home) = send(&app, get("/ui", c)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(home.contains("<b>1</b> waiting for your review"), "{home}");
+    assert!(home.contains("Needs you") && home.contains("tends to choose"), "{home}");
+    assert!(home.contains("1 to review"));
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(csp.contains("default-src 'none'") && csp.contains("form-action 'self'"));
-    assert!(!home.contains("<script"));
-    assert!(home.contains("Connect a client"));
+    let nonce = csp
+        .split("script-src 'nonce-")
+        .nth(1)
+        .unwrap()
+        .split('\'')
+        .next()
+        .unwrap();
+    assert!(csp.contains(&format!("script-src 'nonce-{nonce}'; connect-src 'self'")));
+    assert!(!csp.contains("script-src 'self'") && !csp.contains("worker-src"));
+    assert_eq!(home.matches("<script").count(), 1);
+    let script = home.split(&format!("<script nonce=\"{nonce}\" src=\"")).nth(1).unwrap();
+    let (source, after) = script.split_once('"').unwrap();
+    assert!(source.starts_with("/ui/assets/home.js?v=") && after.starts_with("></script>"));
+    for word in ["onclick=", "onload=", "javascript:"] {
+        assert!(!home.contains(word));
+    }
+    // Styles and scripts are public, cached for good at this address, and never at another.
+    let (status, headers, _) = send(&app, get(source, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("immutable"));
+    let (_, headers, _) = send(&app, get("/ui/assets/home.js?v=old", None)).await;
+    assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+    assert_eq!(
+        send(&app, get("/ui/assets/other.js", None)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(home.contains("Connect an AI app"));
     let (status, _, clients) = send(&app, get("/ui/clients", c)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(clients.contains("No active client grants."));
+    assert!(clients.contains("No app has access yet."));
     assert!(clients.contains("value=\"antigravity\""));
     let csrf = field(&clients, "csrf");
     let (status, _, preview) = send(
@@ -209,19 +236,22 @@ async fn the_owner_signs_in_reads_an_inference_and_confirms_it(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let guesses = home
-        .find("Orbit's guesses about you")
+    let (_, headers, known) = send(&app, get("/ui/search", c)).await;
+    let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(!known.contains("<script") && !csp.contains("script-src"));
+    let guesses = known
+        .find("Orbit&#39;s guesses about you")
         .expect("the inference is shown apart");
     assert!(
-        !home[..guesses].contains("tends to choose"),
+        !known[..guesses].contains("tends to choose"),
         "not listed as a fact about you"
     );
-    assert!(home[guesses..].contains("tends to choose"));
+    assert!(known[guesses..].contains("tends to choose"));
 
     // The review queue names the inference and links to its belief.
     let (_, _, queue) = send(&app, get("/ui/review", c)).await;
     assert!(
-        queue.contains("inference") && queue.contains("repeated choices"),
+        queue.contains("Orbit's guess") && queue.contains("repeated choices"),
         "{queue}"
     );
     let at = queue.find("/ui/belief/bl_").expect("a link") + "/ui/belief/".len();
@@ -301,8 +331,8 @@ async fn the_owner_signs_in_reads_an_inference_and_confirms_it(pool: PgPool) {
     assert!(found.contains("&lt;script&gt;") && !found.contains("<script>"));
 
     // Signing out ends the session.
-    let (_, _, home) = send(&app, get("/ui", c)).await;
-    let csrf = field(&home, "csrf");
+    let (_, _, settings) = send(&app, get("/ui/settings", c)).await;
+    let csrf = field(&settings, "csrf");
     let (_, headers, _) = send(&app, post("/ui/logout", c, &[("csrf", &csrf)])).await;
     assert!(headers[header::SET_COOKIE].to_str().unwrap().contains("Max-Age=0"));
     let (status, _, _) = send(&app, get("/ui", c)).await;
@@ -588,7 +618,7 @@ async fn embedding_settings_gate_both_roles_and_survive_restart(pool: PgPool) {
         send(&app, get(path, Some(cookie)))
             .await
             .2
-            .contains("Embeddings are off")
+            .contains("Search by meaning is off")
     );
 
     let reloaded = EmbeddingSettings::load(pool.clone(), T, choices()).await.unwrap();
@@ -609,7 +639,9 @@ async fn embedding_settings_gate_both_roles_and_survive_restart(pool: PgPool) {
     assert_eq!(send(&app, save(&local.id)).await.0, StatusCode::SEE_OTHER);
     assert_eq!(settings.selected(), Some(&local));
     let page = send(&app, get(path, Some(cookie))).await.2;
-    assert!(page.contains("EmbeddingGemma 2 · 256d") && page.contains("Indexing in the background"));
+    assert!(
+        page.contains("EmbeddingGemma 2 · size 256") && page.contains("Getting your memories ready in the background")
+    );
     for role in [Role::Query, Role::Document] {
         assert!(matches!(
             settings.embed(&space, role, &inputs).await,
@@ -693,10 +725,10 @@ async fn mac_health_and_one_shot_codex_decisions(pool: PgPool) {
         let page = send(&app, get("/ui/mac", cookie)).await.2;
         assert!(page.contains("echo &lt;tag&gt;"));
         let action = page
-            .split("action='/ui/mac/decision/")
+            .split("action=\"/ui/mac/decision/")
             .nth(1)
             .unwrap()
-            .split('\'')
+            .split('"')
             .next()
             .unwrap();
         let path = format!("/ui/mac/decision/{action}");
@@ -705,6 +737,92 @@ async fn mac_health_and_one_shot_codex_decisions(pool: PgPool) {
         assert_eq!(send(&app, answer(&csrf)).await.0, StatusCode::SEE_OTHER);
         assert_eq!(hook.await.2, decision);
         assert_eq!(send(&app, answer(&csrf)).await.0, StatusCode::CONFLICT);
+    }
+}
+
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn home_answers_requests_in_place_and_keeps_every_check(pool: PgPool) {
+    let mut state = AppState::new(pool, T, OWNER_KEY.into(), "https://localhost", None);
+    let token = "ab".repeat(32);
+    state.mac.configure(&token).unwrap();
+    let app = routes::router(Arc::new(state), vec!["localhost".into()]);
+    let approval = [("action", "approve"), ("run", ""), ("approval", ""), ("csrf", "wrong")];
+    let (status, headers, _) = send(&app, post("/ui/home/approval", None, &approval)).await;
+    assert_eq!(
+        (status, &headers[header::LOCATION]),
+        (StatusCode::SEE_OTHER, &"/ui/login".parse().unwrap())
+    );
+    assert_eq!(send(&app, get("/ui/home/live", None)).await.0, StatusCode::UNAUTHORIZED);
+
+    let (_, headers, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
+    let cookie = Some(headers[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap());
+    assert!(send(&app, get("/ui", cookie)).await.2.contains("Nothing needs you"));
+    assert_eq!(
+        send(&app, post("/ui/home/approval", cookie, &approval)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for (decision, done) in [("allow", "approved"), ("deny", "denied")] {
+        let request = serde_json::json!({"hook_event_name":"PermissionRequest", "session_id":"sid",
+            "cwd":"/work/alpha", "tool_name":"Bash", "tool_input":{"command":"echo <tag>"}});
+        let hook = Request::post("/companion/permission")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(request.to_string()))
+            .unwrap();
+        let mut hook = Box::pin(send(&app, hook));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(5), &mut hook)
+                .await
+                .is_err()
+        );
+        let home = send(&app, get("/ui", cookie)).await.2;
+        for shown in [
+            "echo &lt;tag&gt;",
+            "/work/alpha",
+            "<dd>alpha</dd>",
+            "Denied automatically",
+            "1 waiting for approval",
+        ] {
+            assert!(home.contains(shown), "{shown}");
+        }
+        assert!(home.find("value=deny").unwrap() < home.find("value=allow").unwrap());
+        let csrf = field(&home, "csrf");
+        let id = home
+            .split("/ui/mac/decision/")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let path = format!("/ui/mac/decision/{id}");
+        let answer = |csrf| {
+            post(
+                &path,
+                cookie,
+                &[("csrf", csrf), ("return", "home"), ("decision", decision)],
+            )
+        };
+        assert_eq!(send(&app, answer("wrong")).await.0, StatusCode::FORBIDDEN);
+        let (status, headers, _) = send(&app, answer(&csrf)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(headers[header::LOCATION], format!("/ui?done={done}"));
+        assert_eq!(hook.await.2, decision);
+        assert_eq!(send(&app, answer(&csrf)).await.0, StatusCode::CONFLICT);
+        let (_, headers, live) = send(&app, get("/ui/home/live", cookie)).await;
+        assert!(live.contains("Nothing needs you") && !live.contains("<script"));
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        // An answer to a request nobody made changes nothing.
+        let unknown = [
+            ("csrf", csrf.as_str()),
+            ("action", "approve"),
+            ("run", id),
+            ("approval", id),
+        ];
+        assert_eq!(
+            send(&app, post("/ui/home/approval", cookie, &unknown)).await.0,
+            StatusCode::CONFLICT
+        );
     }
 }
 
@@ -1087,7 +1205,7 @@ async fn owner_controls_existing_tokens_and_browser_consent(pool: PgPool) {
     let (_, h, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
     let c = h[header::SET_COOKIE].to_str().unwrap().split(';').next();
     let (_, _, page) = send(&app, get("/ui/clients", c)).await;
-    assert!(page.contains("Enable writes") && !page.contains(&token));
+    assert!(page.contains("Allow changes") && !page.contains(&token));
     let csrf = field(&page, "csrf");
     let path = format!("/ui/clients/grants/{}", grant.public_id());
     let change = |key, profile| {
@@ -1248,7 +1366,7 @@ async fn client_sessions_are_grouped_and_independently_revocable(pool: PgPool) {
     let (_, h, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
     let c = h[header::SET_COOKIE].to_str().unwrap().split(';').next();
     let (_, _, page) = send(&app, get("/ui/clients", c)).await;
-    assert_eq!(page.matches("class=client-group").count(), 1);
+    assert_eq!(page.matches("client-group\">").count(), 1);
     assert!(page.contains("2 sessions · 2 connected") && page.contains("Last activity"));
     assert!(page.contains(&ids[0]) && page.contains(&ids[1]) && !page.contains(&ids[2]));
     let csrf = field(&page, "csrf");
@@ -1292,21 +1410,44 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
     let cookie = Some(set.split(';').next().unwrap());
     let (status, _, page) = send(&app, get("/ui/mac", cookie)).await;
     assert_eq!(status, StatusCode::OK);
-    for path in [
-        "/ui/agents",
-        "/ui/live",
-        "/ui/chat",
-        "/ui/brain",
-        "/ui/review",
-        "/ui/clients",
-        "/ui/backups",
-        "/ui/settings/embeddings",
+    // Every feature is reachable: from the navigation, its section's tabs or Settings.
+    let settings = send(&app, get("/ui/settings", cookie)).await.2;
+    let memory = send(&app, get("/ui/review", cookie)).await;
+    assert_eq!(memory.0, StatusCode::OK);
+    for (page, paths) in [
+        (
+            &page,
+            &[
+                "/ui",
+                "/ui/agents",
+                "/ui/live",
+                "/ui/chat",
+                "/ui/search",
+                "/ui/activity",
+                "/ui/settings",
+            ][..],
+        ),
+        (&memory.2, &["/ui/search", "/ui/review", "/ui/brain"]),
+        (
+            &settings,
+            &[
+                "/ui/settings/projects",
+                "/ui/clients",
+                "/ui/settings/notifications",
+                "/ui/settings/security",
+                "/ui/settings/phone",
+                "/ui/settings/embeddings",
+                "/ui/backups",
+            ],
+        ),
     ] {
-        assert!(page.contains(&format!("href=\"{path}\"")));
+        for path in paths {
+            assert!(page.contains(&format!("href=\"{path}\"")), "{path}");
+        }
     }
     let (status, _, projects) = send(&app, get("/ui/settings/projects", cookie)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(projects.contains("Add project") && projects.contains("Allowed agents"));
+    assert!(projects.contains("Add a folder") && projects.contains("Allowed agents"));
     assert_eq!(
         send(
             &app,
@@ -1319,10 +1460,11 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
     let (status, headers, agents) = send(&app, get("/ui/agents", cookie)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        agents.contains("class=\"is-agents\"")
+        agents.contains("class=\"is-agents is-list\"")
             && agents.contains("agent-compose")
-            && agents.contains("agents-drawer")
-            && agents.contains("role=\"tablist\"")
+            && agents.contains("agent-filters")
+            && agents.contains("Choose agent folders")
+            && agents.contains("improve-form")
             && agents.contains("agent-results")
             && agents.contains("href=\"/ui/agents\" aria-current=page")
             && agents.contains("script nonce=")
@@ -1333,7 +1475,9 @@ async fn workspace_pairing_opens_full_navigation_and_signs_out(pool: PgPool) {
             .unwrap()
             .contains("connect-src 'self'")
     );
-    assert!(agents.contains("data-notifications"));
+    let (status, headers, alerts) = send(&app, get("/ui/settings/notifications", cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(alerts.contains("push-panel") && alerts.contains("notifications.js"));
     assert!(
         headers[header::CONTENT_SECURITY_POLICY]
             .to_str()
@@ -1587,7 +1731,13 @@ async fn first_passkey_requires_local_owner_and_single_use_proof(pool: PgPool) {
 #[ignore = "needs PostgreSQL"]
 async fn pwa_assets_review_return_and_exact_search_work(pool: PgPool) {
     let memory = seed(&pool).await;
-    let state = Arc::new(AppState::new(pool, T, OWNER_KEY.into(), "http://localhost:8787", None));
+    let state = Arc::new(AppState::new(
+        pool.clone(),
+        T,
+        OWNER_KEY.into(),
+        "http://localhost:8787",
+        None,
+    ));
     let app = routes::router(state, vec!["localhost".into()]);
 
     // PWA manifest & icon are accessible and valid.
@@ -1623,7 +1773,27 @@ async fn pwa_assets_review_return_and_exact_search_work(pool: PgPool) {
     // Exact literal mode renders cleanly and stays script-free.
     let (status, _, exact_page) = send(&app, get("/ui/search?mode=exact&q=PostgreSQL", cookie)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(exact_page.contains("Byte-exact matches") && !exact_page.contains("<script"));
+    assert!(exact_page.contains("Exact matches") && !exact_page.contains("<script"));
+
+    // A relayed correction shows the new claim, but its belief is the owner's older one. An answer
+    // beside that text would change the wrong memory, so it is given on the belief's own page.
+    let reason = async |reason: &str| {
+        sqlx::query("update review_item set reason = $1")
+            .bind(reason)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    for other in ["weak_correction", "dispute"] {
+        reason(other).await;
+        for path in ["/ui/review", "/ui"] {
+            let (_, _, page) = send(&app, get(path, cookie)).await;
+            assert!(page.contains("Compare") && page.contains("/ui/belief/bl_"), "{path}");
+            assert!(!page.contains("action=\"/ui/belief/"), "{path} answers for {other}");
+        }
+    }
+    reason("inference").await;
+    assert!(send(&app, get("/ui", cookie)).await.2.contains("action=\"/ui/belief/"));
 
     // 1-tap confirm from the review queue stays in the review flow.
     let (_, _, queue) = send(&app, get("/ui/review", cookie)).await;
@@ -1674,7 +1844,7 @@ async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
     let cookie = headers[header::SET_COOKIE].to_str().unwrap().split(';').next();
 
     let (_, _, mac_page) = send(&app, get("/ui/mac", cookie)).await;
-    assert!(mac_page.contains("Mobile access (Tailscale)") && mac_page.contains("Off · Local only"));
+    assert!(mac_page.contains("Phone access") && mac_page.contains("Off · this Mac only"));
     let csrf = field(&mac_page, "csrf");
 
     // Wrong CSRF fails.
@@ -1714,7 +1884,7 @@ async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
     std::fs::write(&file, r#"{"host":"mac.tail1.ts.net"}"#).unwrap();
     state.tailscale.configure(file.clone());
     let (_, _, page) = send(&app, get("/ui/mac", cookie)).await;
-    assert!(page.contains("Not connected") && page.contains("Stop mobile access"));
+    assert!(page.contains("Not connected") && page.contains("Turn off phone access"));
     let off = [("csrf", csrf.as_str()), ("action", "off")];
     assert_eq!(
         send(&app, post("/ui/mac/mobile", cookie, &off)).await.0,
@@ -1722,7 +1892,7 @@ async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
     );
     assert!(!file.exists());
     let (_, _, page) = send(&app, get("/ui/mac", cookie)).await;
-    assert!(page.contains("Off · Local only"));
+    assert!(page.contains("Off · this Mac only"));
 
     // Stale session requires step-up verification.
     let mut tx = orbit_core::access::db::system(&pool, T, &orbit_core::Access::Owner)
@@ -1741,7 +1911,7 @@ async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
     state.tailscale.configure_loopback("127.0.0.1:8787".parse().unwrap());
     // Verifying from the mobile access panel returns to it, with the start button ready.
     let (_, _, page) = send(&app, get("/ui/mac", cookie)).await;
-    assert!(page.contains("/ui/login?verify=mac") && !page.contains("value=on>Start mobile access"));
+    assert!(page.contains("/ui/login?verify=mac") && !page.contains("value=on>Turn on phone access"));
     let (_, _, login) = send(&app, get("/ui/login?verify=mac", cookie)).await;
     assert!(login.contains(r#"name=destination value=mac data-next="/ui/mac#mobile""#));
     for (destination, expected) in [("mac", "/ui/mac#mobile"), ("//evil.example", "/ui")] {
@@ -1750,7 +1920,7 @@ async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
         assert_eq!(headers[header::LOCATION], expected);
         let verified = headers[header::SET_COOKIE].to_str().unwrap().split(';').next();
         let (_, _, page) = send(&app, get("/ui/mac", verified)).await;
-        assert!(page.contains("value=on>Start mobile access"));
+        assert!(page.contains("value=on>Turn on phone access"));
     }
     let (_, _, login) = send(&app, get("/ui/login?verify=live", cookie)).await;
     assert!(login.contains("name=destination value=live"));
@@ -1771,5 +1941,101 @@ async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
         .await
         .0,
         StatusCode::FORBIDDEN
+    );
+}
+
+/// A new owner sees the first steps, can skip one with their own form only, and finds the guide.
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn first_steps_show_until_done_or_skipped(pool: PgPool) {
+    let state = Arc::new(AppState::new(pool, T, OWNER_KEY.into(), "http://localhost:8787", None));
+    let app = routes::router(state, vec!["localhost".into()]);
+    let (_, headers, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap().split(';').next();
+
+    let (_, _, home) = send(&app, get("/ui", cookie)).await;
+    assert!(home.contains("Welcome to Orbit") && home.contains("1 of 4 done"));
+    let csrf = field(&home, "csrf");
+    let skip = |csrf: &str, step: &str| post("/ui/home/skip", cookie, &[("csrf", csrf), ("step", step)]);
+    assert_eq!(send(&app, skip("wrong", "phone")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(send(&app, skip(&csrf, "everything")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(send(&app, skip(&csrf, "phone")).await.0, StatusCode::SEE_OTHER);
+    let (_, _, home) = send(&app, get("/ui", cookie)).await;
+    assert!(home.contains("Finish setting up") && !home.contains("Set up your phone"));
+    for step in ["app", "folders"] {
+        send(&app, skip(&csrf, step)).await;
+    }
+    let (_, _, home) = send(&app, get("/ui", cookie)).await;
+    assert!(!home.contains("Finish setting up") && !home.contains("Welcome to Orbit"));
+
+    // Skipping hides the reminder, not the guide.
+    assert_eq!(
+        send(&app, get("/ui/settings/phone", None)).await.0,
+        StatusCode::SEE_OTHER
+    );
+    let (status, _, guide) = send(&app, get("/ui/settings/phone", cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(guide.contains("Add to Home Screen") && guide.contains("/ui/assets/phone.js?v="));
+}
+
+/// Each device keeps its own light or dark choice, on every page and without a script.
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn appearance_is_chosen_per_device(pool: PgPool) {
+    let state = Arc::new(AppState::new(pool, T, OWNER_KEY.into(), "http://localhost:8787", None));
+    let app = routes::router(state, vec!["localhost".into()]);
+    let (_, headers, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap().split(';').next();
+
+    let (_, _, settings) = send(&app, get("/ui/settings", cookie)).await;
+    assert!(settings.contains("Appearance") && settings.contains("value=system aria-pressed=true"));
+    assert!(!settings.contains("data-theme") && !settings.contains("<script"));
+    let csrf = field(&settings, "csrf");
+    let choose = |csrf: &str, theme: &str| post("/ui/settings/appearance", cookie, &[("csrf", csrf), ("theme", theme)]);
+    assert_eq!(send(&app, choose("wrong", "dark")).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(send(&app, choose(&csrf, "sepia")).await.0, StatusCode::BAD_REQUEST);
+    let (status, headers, _) = send(&app, choose(&csrf, "dark")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let saved = headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(saved.starts_with("orbit_theme=dark; Path=/ui; HttpOnly"));
+
+    let dark = format!("{}; orbit_theme=dark", cookie.unwrap());
+    let (_, _, settings) = send(&app, get("/ui/settings", Some(&dark))).await;
+    assert!(settings.contains("<html lang=en data-theme=dark>") && settings.contains("value=dark aria-pressed=true"));
+    // Signed out too, but not the copy kept for when the Mac is away.
+    let (_, _, login) = send(&app, get("/ui/login", Some("orbit_theme=dark"))).await;
+    assert!(login.contains("data-theme=dark"));
+    let (_, _, offline) = send(&app, get("/ui/offline", Some("orbit_theme=dark"))).await;
+    assert!(!offline.contains("data-theme"));
+
+    let (_, headers, _) = send(&app, choose(&csrf, "system")).await;
+    assert!(headers[header::SET_COOKIE].to_str().unwrap().contains("Max-Age=0"));
+}
+
+/// The offline page is public, so it and the worker that keeps it must hold nothing private.
+#[sqlx::test(migrator = "orbit_ledger::MIGRATOR")]
+#[ignore = "needs PostgreSQL"]
+async fn offline_page_and_workers_keep_only_public_files(pool: PgPool) {
+    let state = Arc::new(AppState::new(pool, T, OWNER_KEY.into(), "http://localhost:8787", None));
+    let app = routes::router(state, vec!["localhost".into()]);
+    let (_, headers, _) = send(&app, post("/ui/login", None, &[("owner_key", OWNER_KEY)])).await;
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap().split(';').next();
+
+    let (status, headers, page) = send(&app, get("/ui/offline", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("http-equiv=refresh") && !headers.contains_key(header::SET_COOKIE));
+    assert!(!page.contains("<script") && !page.contains("csrf"));
+    assert_eq!(send(&app, get("/ui/offline", cookie)).await.2, page);
+    for path in ["/ui/worker.js", "/ui/agent-worker.js"] {
+        let (status, headers, worker) = send(&app, get(path, None)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["service-worker-allowed"], "/ui");
+        assert!(worker.starts_with("const KEEP = [\"/ui/offline\", \"/ui/assets/orbit.css?v="));
+    }
+    let (_, headers, _) = send(&app, get("/ui/icons/touch-180.png", None)).await;
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(
+        send(&app, get("/ui/icons/secret.png", None)).await.0,
+        StatusCode::NOT_FOUND
     );
 }

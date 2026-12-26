@@ -86,6 +86,7 @@ Read in order for the full argument, or jump by question.
 | 16 | [Cost and scale](validation/16-cost-and-scale.md) | What it costs; what breaks first |
 | 17 | [Roadmap and risks](validation/17-roadmap-risks.md) | Order of work, risks, open questions |
 | 18 | [Activity and cleanup plan](validation/18-activity-plan.md) | Proposed Mac, Agents and Brain releases |
+| 19 | [UI and UX redesign plan](system-design/19-ui-redesign.md) | Navigation, screens, design standard and stages |
 | — | [References](references.md) | Sources |
 
 ## Where each requested deliverable lives

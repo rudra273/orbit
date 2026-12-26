@@ -1,0 +1,62 @@
+/* Dark colour roles. `assets.rs` applies them when the device is dark, or when dark was chosen. */
+:root {
+  --md-primary: #8dd5b1;
+  --md-on-primary: #003824;
+  --md-primary-container: #005236;
+  --md-on-primary-container: #a9f2cc;
+  --md-secondary: #b4ccbc;
+  --md-on-secondary: #1f3529;
+  --md-secondary-container: #354b3f;
+  --md-on-secondary-container: #cfe9d8;
+  --md-tertiary: #a5cddf;
+  --md-on-tertiary: #073543;
+  --md-tertiary-container: #244c5b;
+  --md-on-tertiary-container: #c0e9fb;
+  --md-error: #ffb4ab;
+  --md-on-error: #690005;
+  --md-error-container: #93000a;
+  --md-on-error-container: #ffdad6;
+  --md-warning: #f6bd58;
+  --md-on-warning: #432c00;
+  --md-warning-container: #5f4100;
+  --md-on-warning-container: #ffdeac;
+  --md-surface: #0f1511;
+  --md-on-surface: #dee4de;
+  --md-on-surface-variant: #c0c9c1;
+  --md-surface-container-lowest: #0a0f0c;
+  --md-surface-container-low: #171d19;
+  --md-surface-container: #1b211d;
+  --md-surface-container-high: #262b27;
+  --md-surface-container-highest: #303632;
+  --md-outline: #8a938c;
+  --md-outline-variant: #404943;
+  --md-inverse-surface: #dee4de;
+  --md-inverse-on-surface: #2c322e;
+  --md-scrim: rgba(0, 0, 0, 0.6);
+  --bg-subtle: var(--md-surface-container);
+
+  --basis-stated: #47cc91;
+  --basis-observed: #63a4f2;
+  --basis-reported: #a98df5;
+  --basis-inferred: #ebb050;
+  --basis-assumed: #8b9590;
+  --basis-disputed: #f06d62;
+
+  --node-self: #f2bc52;
+  --node-project: #6ea8f5;
+  --node-person: #ef7eb2;
+  --node-technology: #46ccc2;
+  --node-service: #b093f7;
+  --node-value: #8e9892;
+  --node-other: #5cd6a0;
+
+  --brain-bg: #121513;
+  --brain-grid: #232825;
+  --brain-halo: #121513;
+  --brain-label: #edf1ee;
+  --brain-label-muted: #98a39c;
+  --brain-self-glow: rgba(242, 188, 82, 0.25);
+
+  --mark-bg: rgba(235, 176, 80, 0.28);
+  --mark-ink: #fce4b4;
+}

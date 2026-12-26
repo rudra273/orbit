@@ -85,7 +85,7 @@ test("History isolates each agent run and skips missing measurements",async()=>{
     last:{at,total:4096,jobs:[],tasks:[task]},protections:[],audit:[]}));
   await tick();
   a.scope.value=task.run;a.scope.onchange();
-  assert.match(a.summary.textContent,/1 sample · peak 2.0 MiB/);
+  assert.match(a.summary.textContent,/1 reading · peak 2.0 MiB/);
   a.metric.value="cpu";a.metric.onchange();
   assert.match(a.summary.textContent,/18.0%/);
   a.scope.value="";a.metric.value="swap";a.scope.onchange();

@@ -7,7 +7,11 @@ pub fn restore(s: &Arc<AppState>) {
     archive::restore(s);
 }
 
-use super::*;
+use super::{
+    components::mac_subnav,
+    shell::{Screen, Section},
+    *,
+};
 use anyhow::{Context, Result, ensure};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -442,13 +446,13 @@ async fn open(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((_, session)) = signed_in(&s, &headers).await else {
         return to_login();
     };
-    render_layout(
-        &s,
-        "Activity",
-        &session,
-        &include_str!("activity.html").replace("@csrf", &esc(&session.csrf)),
-    )
-    .await
+    Screen::new(Section::Mac, "Activity")
+        .script(page::Script::Activity)
+        .render(
+            &s,
+            &(mac_subnav("activity") + &include_str!("activity.html").replace("@csrf", &esc(&session.csrf))),
+        )
+        .await
 }
 fn view(h: &History) -> Value {
     json!({"persistent":h.persistent,"archiveError":h.archive_error,"enabled":h.enabled,"alerts":h.alerts,"error":h.error,"last":h.last,"samples":h.samples,"audit":h.audit,"protections":h.protections})
@@ -462,7 +466,7 @@ async fn action(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body
         Ok(v) => Json(v).into_response(),
         Err(_) => (
             StatusCode::CONFLICT,
-            "Unavailable or changed. Refresh Activity and retry on the Mac.",
+            "This has changed or can’t be reached. Refresh Activity, then try again on the Mac.",
         )
             .into_response(),
     };

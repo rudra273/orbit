@@ -231,7 +231,7 @@ impl<'a> Turn<'a> {
         let details = serde_json::to_string_pretty(&json!({"cwd":self.chat.project,"changes":ask.input}))?;
         ensure!(
             details.len() <= 256 * 1024,
-            "Approval details too large to display safely"
+            "This request is too long to show safely, so it can’t be approved here."
         );
         let id = Uuid::new_v4();
         let kind = format!("Claude Code · {}", ask.tool);
@@ -364,7 +364,7 @@ pub(super) async fn execute(
     let mut turn = Turn::new(agents, chat, &thread, offset);
     let result = tokio::time::timeout(LIMIT, follow(&mut turn, &thread, &mut rx))
         .await
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("Turn exceeded one hour.")));
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("The task ran for over an hour and was stopped.")));
     // Unanswered requests must not outlive the turn.
     turn.asks.clear();
     let ended = end(agents, &chat.project, &thread).await;
@@ -387,7 +387,7 @@ async fn follow(turn: &mut Turn<'_>, thread: &str, rx: &mut mpsc::UnboundedRecei
     let mut waiting = 0;
     loop {
         tokio::select! {
-            control = rx.recv() => match control.context("Controller disconnected")? {
+            control = rx.recv() => match control.context("Orbit lost contact with the agent.")? {
                 Control::Stop => return Ok("Stopped"),
                 Control::Decide(request, allow) => turn.decide(&request, allow),
             },

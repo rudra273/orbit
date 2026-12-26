@@ -114,7 +114,7 @@ impl Turn<'_> {
         let details = serde_json::to_string_pretty(&details)?;
         ensure!(
             details.len() <= 256 * 1024,
-            "Approval details too large to display safely"
+            "This request is too long to show safely, so it can’t be approved here."
         );
         self.agents.update(self.chat.run, |_, pending| {
             pending.push(Approval {
@@ -246,7 +246,7 @@ pub(super) async fn execute(
             made = filed(agents, chat) => made?,
             control = rx.recv() => match control {
                 Some(Control::Stop) => return Ok("Stopped"),
-                _ => bail!("Controller disconnected"),
+                _ => bail!("Orbit lost contact with the agent."),
             },
         };
         match &session {
@@ -308,7 +308,7 @@ pub(super) async fn execute(
         step = tokio::select! {
             biased;
             _=tokio::time::sleep_until(deadline), if images.pending()=>bail!("Image handoff timed out"),
-            control=rx.recv()=>match control.context("Controller disconnected")?{
+            control=rx.recv()=>match control.context("Orbit lost contact with the agent.")?{
                 Control::Stop=>{
                     let cancel=json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":turn.session}});
                     let _=timeout(Duration::from_secs(1),input.write_all(format!("{cancel}\n").as_bytes())).await;

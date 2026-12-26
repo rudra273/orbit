@@ -17,7 +17,7 @@ pub(super) async fn execute(
 ) -> Result<&'static str> {
     let mut child = command(&chat.project)
         .spawn()
-        .context("Cannot start codex app-server. Check the Mac's PATH and Codex installation")?;
+        .context("Could not start Codex. Check that it is installed on the Mac.")?;
     agents.register(chat.run, child.id()).await;
     let input = child.stdin.take().unwrap();
     let output = child.stdout.take().unwrap();
@@ -133,7 +133,7 @@ async fn drive(
                 if let Some(deadline) = stop_deadline { tokio::time::sleep_until(deadline).await; }
                 else { std::future::pending::<()>().await; }
             } => bail!("Codex did not acknowledge Stop. Check the project for unfinished work."),
-            command=rx.recv()=>match command.context("Controller disconnected")?{
+            command=rx.recv()=>match command.context("Orbit lost contact with the agent.")?{
                 Control::Stop=>{
                     if turn.is_empty(){return Ok("Stopped")}
                     send(&mut input,json!({"method":"turn/interrupt","id":4,"params":{"threadId":thread,"turnId":turn}})).await?;
@@ -225,7 +225,7 @@ async fn drive(
                 let details = serde_json::to_string_pretty(&details)?;
                 ensure!(
                     details.len() <= 256 * 1024,
-                    "Approval details too large to display safely"
+                    "This request is too long to show safely, so it can’t be approved here."
                 );
                 agents.update(chat.run, |_, pending| {
                     pending.push(Approval {

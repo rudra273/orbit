@@ -2,11 +2,22 @@
 #[cfg(target_os = "macos")]
 mod lid;
 mod power;
-use super::{checked, esc, failure, form, icons, mac_pair, page, render_layout, signed_in};
+use super::{
+    approvals::Ask,
+    checked,
+    components::mac_subnav,
+    esc, failure, form,
+    home::Notice,
+    icons,
+    kit::{self, Opens, Row},
+    mac_pair, page,
+    shell::{Screen, Section},
+    signed_in,
+};
 use crate::AppState;
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, RawForm, State},
+    extract::{DefaultBodyLimit, Path, Query, RawForm, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -49,6 +60,38 @@ impl Mac {
         let mut pending = self.pending.lock().unwrap();
         pending.retain(|_, p| !p.reply.is_closed() && p.expires > Instant::now());
         pending.len()
+    }
+
+    /// Codex hook requests waiting for an answer, soonest to expire first.
+    pub(super) fn waiting(&self) -> Vec<Ask> {
+        let now = Instant::now();
+        let mut pending = self.pending.lock().unwrap();
+        pending.retain(|_, p| !p.reply.is_closed() && p.expires > now);
+        let mut waiting: Vec<_> = pending.iter().collect();
+        waiting.sort_by_key(|(_, p)| p.expires);
+        waiting
+            .into_iter()
+            .map(|(id, p)| Ask::from_hook(*id, &p.request, (p.expires - now).as_secs()))
+            .collect()
+    }
+
+    /// The last performance check in one line.
+    pub(super) fn summary(&self) -> Option<String> {
+        let latest = self.latest.lock().unwrap();
+        let (at, sample) = latest.as_ref()?;
+        let battery = sample.power.as_ref().and_then(power::Power::battery);
+        Some(
+            [
+                battery.map(|n| format!("Battery {n}%")),
+                Some(format!("CPU {:.0}%", sample.cpu)),
+                Some(format!("Heat {}", sample.thermal.to_lowercase())),
+                Some(format!("checked {}", at.format("%H:%M"))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · "),
+        )
     }
 
     fn authenticate(&self, headers: &HeaderMap) -> Result<(), StatusCode> {
@@ -103,12 +146,12 @@ struct Confirmation {
 }
 
 #[derive(Deserialize)]
-struct Permission {
+pub(super) struct Permission {
     hook_event_name: String,
-    cwd: String,
-    session_id: String,
-    tool_name: String,
-    tool_input: serde_json::Value,
+    pub(super) cwd: String,
+    pub(super) session_id: String,
+    pub(super) tool_name: String,
+    pub(super) tool_input: serde_json::Value,
 }
 
 struct Pending {
@@ -159,7 +202,7 @@ async fn check_performance(State(s): State<Arc<AppState>>, headers: HeaderMap, R
     let Ok(_guard) = s.mac.sampling.try_lock() else {
         return failure(
             StatusCode::CONFLICT,
-            "A performance check is already running. Return to My Mac in a moment.",
+            "A performance check is already running. Return to Mac in a moment.",
         );
     };
     match snapshot().await {
@@ -171,7 +214,7 @@ async fn check_performance(State(s): State<Arc<AppState>>, headers: HeaderMap, R
             tracing::warn!(%error, "Mac performance check failed");
             failure(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "Could not read Mac performance. Check that Orbit is running on macOS and try again.",
+                "Could not read how the Mac is doing. Orbit must be running on a Mac. Try again.",
             )
         }
     }
@@ -214,7 +257,7 @@ async fn checked_mac(s: &AppState, headers: &HeaderMap, body: &[u8]) -> Result<s
         if !fields.get("csrf").is_some_and(|v| session.csrf_ok(v)) {
             return Err(Box::new(failure(
                 StatusCode::FORBIDDEN,
-                "Refresh My Mac and try again.",
+                "Reload the Mac page and try again.",
             )));
         }
         Ok(fields)
@@ -236,13 +279,19 @@ async fn decide(
     let decision = match fields.get("decision").map(String::as_str) {
         Some("allow") => "allow",
         Some("deny") => "deny",
-        _ => return failure(StatusCode::BAD_REQUEST, "Choose an approval decision."),
+        _ => return failure(StatusCode::BAD_REQUEST, "Choose Approve or Deny."),
     };
     if let Some(p) = s.mac.pending.lock().unwrap().remove(&id)
         && p.expires > Instant::now()
         && p.reply.send(decision).is_ok()
     {
-        return Redirect::to("/ui/mac").into_response();
+        let back = match (fields.get("return").map(String::as_str), decision) {
+            (Some("home"), "allow") => "/ui?done=approved",
+            (Some("home"), _) => "/ui?done=denied",
+            (_, "allow") => "/ui/mac?done=approved",
+            _ => "/ui/mac?done=denied",
+        };
+        return Redirect::to(back).into_response();
     }
     failure(
         StatusCode::CONFLICT,
@@ -252,31 +301,25 @@ async fn decide(
 
 fn process_row(process: &ProcessUsage, csrf: &str) -> String {
     let action = if process.identity.is_none() {
-        "<span class=pill>Protected</span>".to_owned()
+        "<span class=tag>Protected</span>".to_owned()
     } else if process.requested {
-        "<span class=\"pill warn\">Stop requested</span>".to_owned()
+        "<span class=\"tag warn\">Stop requested</span>".to_owned()
     } else {
         format!(
-            "<form method=post action='/ui/mac/stop/{}'><input type=hidden name=csrf value=\"{}\"><button class=\"secondary btn-sm\">Stop</button></form>",
+            "<form method=post action='/ui/mac/stop/{}'><input type=hidden name=csrf value=\"{}\"><button class=btn-ghost aria-label=\"Stop {}\">Stop</button></form>",
             process.id,
-            esc(csrf)
+            esc(csrf),
+            esc(&process.name),
         )
     };
-    let width = process.cpu.clamp(0.0, 100.0);
     format!(
-        "<div class=proc-row>\
-           <div class=proc-info>\
-             <div class=proc-name>{name} <span class=\"muted num\" style=\"font-size:.78rem;font-weight:450\">PID {pid}</span></div>\
-             <div class=proc-bar-wrap>\
-               <span class=proc-cpu>{cpu:.1}%</span>\
-               <span class=proc-bar aria-hidden=true><i style=\"width:{width:.1}%\"></i></span>\
-             </div>\
-           </div>\
-           <div class=proc-action>{action}</div>\
-         </div>",
-        name = esc(&process.name),
-        pid = process.pid,
-        cpu = process.cpu,
+        "<li class=proc><span class=row-text><span class=row-title>{}</span>\
+         <span class=meter aria-hidden=true><i style=\"width:{:.1}%\"></i></span>\
+         <span class=row-support>{:.1}% CPU · PID {}</span></span>{action}</li>",
+        esc(&process.name),
+        process.cpu.clamp(0.0, 100.0),
+        process.cpu,
+        process.pid,
     )
 }
 
@@ -284,12 +327,9 @@ fn stop_page(status: StatusCode, title: &str, body: &str) -> Response {
     page::html(
         status,
         title,
-        &format!(
-            "<main class=standalone><div class=standalone-head>{}</div>\
-             <section class=panel><h1>{}</h1>{body}</section>\
-             <a class=\"button secondary\" href='/ui/mac'>Back to My Mac</a></main>",
-            page::BRAND,
-            esc(title)
+        &page::card(
+            title,
+            &format!("{body}<div class=auth-footer><a href='/ui/mac'>Back to Mac</a></div>"),
         ),
     )
 }
@@ -338,10 +378,10 @@ async fn stop(
                 StatusCode::OK,
                 "Stop this process?",
                 &format!(
-                    "<p><strong>{name}</strong> · PID <span class=num>{pid}</span> · <span class=num>{:.1}%</span> CPU at last check</p>\
+                    "<p><strong>{name}</strong> · PID {pid} · {:.1}% CPU at the last check</p>\
                      <div class=\"callout warn\">{}<span>Unsaved work may be lost. Confirm within one minute.</span></div>\
                      <form method=post action='/ui/mac/stop/{id}'><input type=hidden name=csrf value=\"{}\">\
-                     <input type=hidden name=nonce value=\"{nonce}\"><div class=actions>\
+                     <input type=hidden name=nonce value=\"{nonce}\"><div class=sheet-actions>\
                      <button class=secondary name=action value=cancel>Cancel</button>\
                      <button class=btn-danger name=action value=confirm>Confirm stop</button></div></form>",
                     process.cpu,
@@ -371,7 +411,7 @@ async fn stop(
     if !super::activity::allows_legacy_stop(&s, &identity) {
         return failure(
             StatusCode::CONFLICT,
-            "A service protection or running agent blocks this stop. Review Activity.",
+            "This is protected, or an agent is using it. See Activity.",
         );
     }
     if let Err(error) = run_helper(&["stop", &pid.to_string(), &identity]).await {
@@ -394,31 +434,28 @@ async fn toggle_mobile(State(s): State<Arc<AppState>>, headers: HeaderMap, RawFo
         Ok(ok) => ok,
         Err(response) => return *response,
     };
-    if !session.fresh {
-        return super::security::verify_for(if fields.get("return").is_some_and(|v| v == "security") {
-            "security"
-        } else {
-            "mac"
-        });
-    }
-    let back = if fields.get("return").is_some_and(|v| v == "security") {
-        "/ui/settings/security#mobile"
-    } else {
-        "/ui/mac#mobile"
+    // Where the owner came from, as the name verification uses and the page to go back to.
+    let (name, back) = match fields.get("return").map(String::as_str) {
+        Some("security") => ("security", "/ui/settings/security#mobile"),
+        Some("phone") => ("phone", super::first_run::PHONE),
+        _ => ("mac", "/ui/mac#mobile"),
     };
+    if !session.fresh {
+        return super::security::verify_for(name);
+    }
     match fields.get("action").map(String::as_str) {
         Some("on") => {
             if !super::security::local(&headers) {
                 return failure(
                     StatusCode::FORBIDDEN,
-                    "Start Tailscale mobile access directly on the Mac running Orbit.",
+                    "Phone access can only be turned on from the Mac itself.",
                 );
             }
             match s.tailscale.enable().await {
                 Ok(_) => Redirect::to(back).into_response(),
                 Err(msg) => stop_page(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    "Could not start mobile access",
+                    "Could not turn on phone access",
                     &format!("<div class=\"callout danger\">{}</div>", esc(&msg)),
                 ),
             }
@@ -431,7 +468,10 @@ async fn toggle_mobile(State(s): State<Arc<AppState>>, headers: HeaderMap, RawFo
                 &format!("<div class=\"callout danger\">{}</div>", esc(&msg)),
             ),
         },
-        _ => failure(StatusCode::BAD_REQUEST, "Unknown mobile access action."),
+        _ => failure(
+            StatusCode::BAD_REQUEST,
+            "Choose whether to turn phone access on or off.",
+        ),
     }
 }
 
@@ -441,86 +481,84 @@ pub(super) fn mobile_panel(s: &AppState, headers: &HeaderMap, session: &super::S
     let ret = format!("<input type=hidden name=return value=\"{}\">", esc(return_to));
     // Verifying ends on the page with this panel, where the next step is.
     let next = esc(return_to);
+    let card = |state: &str, on: bool, about: &str, body: &str| {
+        format!(
+            "<section id=mobile class=\"block card\"><div class=card-head><h2>Phone access</h2>\
+             <span class=\"tag{}\">{state}</span></div><p>{about}</p>{body}</section>",
+            if on { " ok" } else { "" }
+        )
+    };
+    let stop = format!(
+        "<form method=post action='/ui/mac/mobile'><input type=hidden name=csrf value=\"{csrf}\">{ret}\
+         <button class=\"btn-ghost danger\" name=action value=off>Turn off phone access</button></form>"
+    );
+    let address = |origin: &str| {
+        let url = esc(&format!("{origin}/ui"));
+        format!("<p class=address><a href=\"{url}\">{url}</a></p>")
+    };
     match s.mobile_status() {
         Status::Managed(origin) => {
-            let ui_url = format!("{origin}/ui");
-            let pair_btn = if session.fresh {
+            let pair = if session.fresh {
                 format!(
                     "<form action='/ui/invite' method=post><input type=hidden name=csrf value=\"{csrf}\">\
-                     <button name=action value=new>Pair device (QR)</button></form>"
+                     <button class=btn-tonal name=action value=new>Pair device</button></form>"
                 )
             } else {
-                format!("<a class=\"button secondary\" href='/ui/login?verify={next}'>Verify to pair or stop</a>")
+                format!(
+                    "<a class=\"button btn-tonal\" href='/ui/login?verify={next}'>Verify it’s you to pair or turn off</a>"
+                )
             };
-            format!(
-                "<section id=mobile class=panel>\
-                   <div class=panel-head><div><h2>Mobile access (Tailscale)</h2>\
-                     <p class=panel-sub>Private HTTPS tunnel running on your tailnet. It comes back after a restart until you stop it.</p></div>\
-                     <span class=\"pill ok\"><span class=tag-dot aria-hidden=true></span>On · Tailscale HTTPS</span></div>\
-                   <p style=\"margin-bottom:.75rem\">Phone &amp; remote URL: <a href=\"{url}\"><code>{url}</code></a></p>\
-                   <div class=actions>\
-                     <a class=\"button secondary\" href=\"{url}\">Open HTTPS URL</a>\
-                     {pair_btn}\
-                     <form method=post action='/ui/mac/mobile'><input type=hidden name=csrf value=\"{csrf}\">{ret}\
-                       <button class=btn-danger-soft name=action value=off>Stop mobile access</button></form>\
-                   </div>\
-                 </section>",
-                url = esc(&ui_url),
+            card(
+                "On",
+                true,
+                "Your phone reaches Orbit privately over Tailscale. It comes back after a restart until you turn it off.",
+                &format!("{}<div class=actions>{pair}{stop}</div>", address(&origin)),
             )
         }
-        Status::Waiting(problem) => {
-            format!(
-                "<section id=mobile class=panel>\
-                   <div class=panel-head><div><h2>Mobile access (Tailscale)</h2>\
-                     <p class=panel-sub>Turned on. Orbit keeps trying until it connects or you stop it.</p></div>\
-                     <span class=\"pill warn\">Not connected</span></div>\
-                   <p style=\"margin-bottom:.75rem\">{}</p>\
-                   <form method=post action='/ui/mac/mobile'><input type=hidden name=csrf value=\"{csrf}\">{ret}\
-                     <div class=actions><button class=btn-danger-soft name=action value=off>Stop mobile access</button></div></form>\
-                 </section>",
+        Status::Waiting(problem) => card(
+            "Not connected",
+            false,
+            "Turned on. Orbit keeps trying until it connects or you turn it off.",
+            &format!(
+                "<div class=\"callout warn\">{}</div><div class=actions>{stop}</div>",
                 esc(&problem)
-            )
-        }
-        Status::External(origin) => {
-            let ui_url = format!("{origin}/ui");
-            format!(
-                "<section id=mobile class=panel>\
-                   <div class=panel-head><div><h2>Mobile access (Tailscale)</h2>\
-                     <p class=panel-sub>Started externally (for example via <code>make mobile</code>).</p></div>\
-                     <span class=\"pill ok\"><span class=tag-dot aria-hidden=true></span>On · External HTTPS</span></div>\
-                   <p style=\"margin-bottom:.75rem\">Private URL: <a href=\"{url}\"><code>{url}</code></a></p>\
-                   <div class=actions><a class=\"button secondary\" href='/ui/settings/security'>Manage devices &amp; pairing</a></div>\
-                 </section>",
-                url = esc(&ui_url),
-            )
-        }
+            ),
+        ),
+        Status::External(origin) => card(
+            "On",
+            true,
+            "Started outside Orbit, for example with <code>make mobile</code>.",
+            &format!(
+                "{}<div class=actions><a class=\"button btn-tonal\" href='/ui/settings/security'>Devices and pairing</a></div>",
+                address(&origin)
+            ),
+        ),
         Status::Off => {
             let can_start = s.tailscale.loopback_addr().is_some() && super::security::local(headers);
             let control = if !can_start {
-                "<p class=muted style=\"font-size:.85rem\">Open Orbit locally on your Mac at <code>http://127.0.0.1:8787</code> to toggle Tailscale mobile access.</p>".to_string()
+                "<p class=block-note>To turn it on, open Orbit on the Mac itself at <code>http://127.0.0.1:8787</code>.</p>"
+                    .to_string()
             } else if !session.fresh {
                 format!(
-                    "<div class=actions><a class=button href='/ui/login?verify={next}'>Verify identity to start mobile access</a></div>"
+                    "<div class=actions><a class=\"button btn-tonal\" href='/ui/login?verify={next}'>Verify it's you to turn on</a></div>"
                 )
             } else {
                 format!(
                     "<form method=post action='/ui/mac/mobile'><input type=hidden name=csrf value=\"{csrf}\">{ret}\
-                     <div class=actions><button name=action value=on>Start mobile access</button></div></form>"
+                     <div class=actions><button class=btn-tonal name=action value=on>Turn on phone access</button></div></form>"
                 )
             };
-            format!(
-                "<section id=mobile class=panel>\
-                   <div class=panel-head><div><h2>Mobile access (Tailscale)</h2>\
-                     <p class=panel-sub>Start a private Tailscale HTTPS endpoint directly from Orbit. It stays on after restarts until you stop it.</p></div>\
-                     <span class=pill>Off · Local only</span></div>\
-                   {control}\
-                 </section>"
+            card(
+                "Off · this Mac only",
+                false,
+                "Open Orbit from your phone over a private Tailscale connection. It stays on after restarts until you turn it off.",
+                &control,
             )
         }
     }
 }
 
-async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(q): Query<Notice>) -> Response {
     let phone = mac_pair::phone(&s, &headers);
     let mobile = phone.is_some();
     let Some((_, session)) = phone.or(signed_in(&s, &headers).await) else {
@@ -528,165 +566,120 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
     };
     let csrf = esc(&session.csrf);
 
-    // 1. Codex approvals first (time-sensitive 90s TTL, optimized for Tailscale phones).
-    let mut approval_cards = String::new();
-    let approval_count;
-    {
-        let mut pending = s.mac.pending.lock().unwrap();
-        pending.retain(|_, p| !p.reply.is_closed() && p.expires > Instant::now());
-        approval_count = pending.len();
-        for (id, p) in pending.iter() {
-            let r = &p.request;
-            approval_cards.push_str(&format!(
-                "<article class=approval-card>\
-                   <div class=approval-card-head><h3>{tool}</h3><span class=\"tag warn\">Waiting approval</span></div>\
-                   <p class=muted style=\"font-size:.82rem;margin-bottom:.45rem\">Directory <code>{cwd}</code> · Session <code>{session_id}</code></p>\
-                   <pre class=mac-input>{input}</pre>\
-                   <form method=post action='/ui/mac/decision/{id}'>\
-                     <input type=hidden name=csrf value=\"{csrf}\">\
-                     <div class=approval-actions>\
-                       <button name=decision value=allow>{check_ico}<span>Approve once</span></button>\
-                       <button class=secondary name=decision value=deny>Deny</button>\
-                     </div>\
-                   </form>\
-                 </article>",
-                tool = esc(&r.tool_name),
-                cwd = esc(&r.cwd),
-                session_id = esc(&r.session_id),
-                input = esc(&serde_json::to_string_pretty(&r.tool_input).unwrap()),
-                check_ico = icons::CHECK,
-            ));
-        }
-    }
+    let waiting = s.mac.waiting();
+    let approvals = q.snackbar()
+        + &if waiting.is_empty() {
+            String::new()
+        } else {
+            let rows: String = waiting.iter().map(Ask::row).collect();
+            let sheets: String = waiting.iter().map(|ask| ask.sheet(&session.csrf, false)).collect();
+            format!(
+                "<div class=needs-you>{}</div>{sheets}",
+                kit::section(
+                    "Needs you",
+                    "<span class=block-note>Expires after 90 seconds</span>",
+                    &kit::list(&rows)
+                )
+            )
+        };
 
-    let approvals_block = if approval_count == 0 {
+    let check = |class: &str| {
         format!(
-            "<section class=mac-approvals-idle>\
-               <div class=mac-approvals-idle-left><span class=pill>Codex approvals</span><span>No requests waiting.</span></div>\
-               <a class=\"button secondary btn-sm\" href='/ui/mac'>{}<span>Refresh approvals</span></a>\
-             </section>",
-            icons::REFRESH
-        )
-    } else {
-        format!(
-            "<section class=\"panel approval-banner\">\
-               <div class=panel-head>\
-                 <div><h2>Codex approvals</h2><p class=panel-sub>{approval_count} request{} waiting — expires in 90 seconds.</p></div>\
-                 <a class=\"button secondary btn-sm\" href='/ui/mac'>{}<span>Refresh approvals</span></a>\
-               </div>\
-               {approval_cards}\
-             </section>",
-            if approval_count == 1 { "" } else { "s" },
+            "<form method=post action='/ui/mac/check'><input type=hidden name=csrf value=\"{csrf}\">\
+             <button class=\"{class}\">{}<span>Check performance</span></button></form>",
             icons::REFRESH,
         )
     };
-
-    // 2. Mac performance & health snapshot.
-    let health = match &*s.mac.latest.lock().unwrap() {
-        None => {
-            "<p class=empty>Check CPU usage, die temperature, battery, and the busiest processes in a one-second snapshot.</p>"
-                .to_owned()
-        }
+    let (health, processes) = match &*s.mac.latest.lock().unwrap() {
+        None => (
+            format!(
+                "<section class=\"block card\"><h2>How your Mac is doing</h2>\
+                 <p>Read battery, heat, load and the busiest apps in one second.</p><div class=actions>{}</div></section>",
+                check("btn-tonal")
+            ),
+            String::new(),
+        ),
         Some((received, sample)) => {
-            let timestamp = received.format("%d %b %Y · %H:%M:%S %Z");
-            let power_cards = sample.power.as_ref().map(power::Power::render).unwrap_or_default();
-            let temperature = match &sample.hottest_die {
-                Some(t) => format!(
-                    "<div class=metric-card><span class=metric-label>Die temperature</span><b>{:.1} °C</b><span class=metric-sub>Hottest die sensor · {}</span></div>",
-                    t.celsius,
-                    esc(&t.sensor)
-                ),
-                None => "<div class=metric-card><span class=metric-label>Die temperature</span><b>Unavailable</b><span class=metric-sub>Sensor unreadable</span></div>".to_owned(),
+            let tile = |label: &str, value: &str, about: &str| {
+                format!("<div class=metric><span>{label}</span><b>{value}</b><small>{about}</small></div>")
             };
-            let thermal_cls = match sample.thermal.to_ascii_lowercase().as_str() {
-                "nominal" => "pill ok",
-                "fair" => "pill warn",
-                _ => "pill danger",
+            let warm = !sample.thermal.eq_ignore_ascii_case("nominal");
+            let (degrees, sensor) = match &sample.hottest_die {
+                Some(t) => (format!("{:.0} °C", t.celsius), esc(&t.sensor)),
+                None => ("—".into(), "No sensor reading".into()),
             };
+            let metrics = [
+                sample.power.as_ref().map_or(String::new(), |p| p.battery_tile(&tile)),
+                tile("Temperature", &degrees, &format!("Hottest chip sensor, {sensor}")),
+                tile("CPU in use", &format!("{:.0}%", sample.cpu), "Over one second"),
+                sample.power.as_ref().map_or(String::new(), |p| p.lid_tile(&tile)),
+            ]
+            .concat();
             let processes = match &sample.processes {
                 Some(items) if !items.is_empty() => {
-                    let rows = items.iter().map(|p| process_row(p, &session.csrf)).collect::<String>();
-                    format!(
-                        "<div style=\"margin-top:1rem\">\
-                           <div class=panel-head><h3>Busiest processes</h3><span class=muted style=\"font-size:.8rem\">100% CPU = one core</span></div>\
-                           <div class=proc-list>{rows}</div>\
-                         </div>"
-                    )
+                    let rows: String = items.iter().map(|p| process_row(p, &session.csrf)).collect();
+                    format!("<ul class=list>{rows}</ul><p class=block-note>100% is one full processor core.</p>")
                 }
-                _ => "<p class=muted>Per-process readings unavailable.</p>".into(),
+                _ => "<p class=empty>Per-app readings are unavailable.</p>".into(),
             };
-            format!(
-                "<div style=\"display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.45rem;margin-top:.85rem\">\
-                   <div><strong style=\"font-size:.98rem\">{}</strong> <span class=muted style=\"font-size:.84rem\">· Checked {timestamp}</span></div>\
-                   <span class=\"{thermal_cls}\">Thermal state: {}</span>\
-                 </div>\
-                 <div class=mac-metrics>\
-                   <div class=metric-card><span class=metric-label>CPU in use</span><b>{:.1}%</b><span class=metric-sub>1s snapshot</span></div>\
-                   {temperature}{power_cards}\
-                 </div>\
-                 {processes}",
-                esc(&sample.host),
-                esc(&sample.thermal),
-                sample.cpu,
+            (
+                format!(
+                    "<section class=block><div class=block-head><h2>{}</h2>\
+                     <span class=\"tag {}\">Thermal state: {}</span></div><div class=metrics>{metrics}</div>\
+                     <div class=checked><span class=block-note>Checked {}</span>{}</div></section>",
+                    esc(&sample.host),
+                    if warm { "warn" } else { "ok" },
+                    esc(&sample.thermal.to_lowercase()),
+                    received.format("%-d %b, %H:%M:%S"),
+                    check("btn-ghost"),
+                ),
+                kit::section("Busiest apps", "", &processes),
             )
         }
     };
 
-    // 3. Keep awake + Closed-lid controls.
     let awake = power::panel(&s, &session.csrf);
     #[cfg(target_os = "macos")]
-    let lid_panel = lid::panel(&s, &session.csrf);
+    let lid = lid::panel(&s, &session.csrf);
     #[cfg(not(target_os = "macos"))]
-    let lid_panel = String::new();
-    let power_section = if awake.is_empty() && lid_panel.is_empty() {
+    let lid = power::Panel::default();
+    let power = if awake.row.is_empty() {
         String::new()
     } else {
-        format!("<div class=mac-power-grid>{awake}{lid_panel}</div>")
+        kit::section("Power", "", &kit::list(&(awake.row + &lid.row))) + &awake.sheet + &lid.sheet
     };
-
-    let mobile_section = if mobile {
-        String::new()
-    } else {
-        mobile_panel(&s, &headers, &session, "mac")
-    };
-
-    let live = if mobile {
-        ""
-    } else {
-        "<a class=button href='/ui/activity'>Activity</a><a class=button href='/ui/live'>Orbit Live</a>"
-    };
-    let body = format!(
-        "<header class=page-head><div class=page-head-main><p class=eyebrow>Remote control</p><h1>My Mac</h1>\
-         <p class=lede>Answer Codex tool approvals, check thermals, and manage Tailscale mobile access and sleep.</p></div>\
-         {live}<form method=post action='/ui/mac/check'><input type=hidden name=csrf value=\"{csrf}\">\
-         <button>{refresh_ico}<span>Check performance</span></button></form></header>\
-         {approvals_block}\
-         {mobile_section}\
-         <section class=panel><div class=panel-head><h2>Performance</h2></div>{health}</section>\
-         {power_section}",
-        refresh_ico = icons::REFRESH,
+    let refresh = format!(
+        "<a class=\"button btn-ghost\" href='/ui/mac'>{}<span>Refresh approvals</span></a>",
+        icons::REFRESH
     );
 
     if mobile {
-        page::html(
+        return page::html(
             StatusCode::OK,
             "My Mac",
             &format!(
-                "<main class=standalone>\
-                   <div class=standalone-head>{}<a class=\"button secondary btn-sm\" href='/ui/mac/pair'>Pair for full Orbit access</a></div>\
-                   {body}\
-                   <div class=panel style=\"display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap\">\
-                     <span class=muted style=\"font-size:.86rem\">Scoped phone session (My Mac only).</span>\
-                     <form method=post action='/ui/mac/disconnect'><input type=hidden name=csrf value=\"{csrf}\">\
-                     <button class=\"btn-danger-soft btn-sm\">Disconnect phone</button></form>\
-                   </div>\
-                 </main>",
-                page::BRAND,
+                "<main class=standalone><div class=standalone-head>{}<a class=\"button btn-ghost\" href='/ui/mac/pair'>Get full access</a></div>\
+                 <h1>My Mac</h1>{approvals}{health}{power}{processes}{refresh}\
+                 <section class=\"block card\"><p>This phone can only see and manage this Mac.</p>\
+                 <form method=post action='/ui/mac/disconnect'><input type=hidden name=csrf value=\"{csrf}\">\
+                 <button class=\"btn-ghost danger\">Disconnect phone</button></form></section></main>",
+                page::brand(),
+            ),
+        );
+    }
+    let phone_access = mobile_panel(&s, &headers, &session, "mac");
+    Screen::new(Section::Mac, "Mac")
+        .render(
+            &s,
+            &format!(
+                "{}<h1 class=sr-only>Mac</h1>{approvals}<div class=columns><div>{health}\
+                 <a class=\"button btn-lg btn-block open-screen\" href=\"/ui/live\">{}<span>Open Orbit Live</span></a>{processes}</div>\
+                 <div>{power}{phone_access}{refresh}</div></div>",
+                mac_subnav("status"),
+                icons::SCREEN,
             ),
         )
-    } else {
-        render_layout(&s, "My Mac", &session, &body).await
-    }
+        .await
 }
 
 #[cfg(test)]

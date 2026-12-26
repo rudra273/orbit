@@ -3,28 +3,45 @@
 use super::page::esc;
 use orbit_memory::BeliefItem;
 
-/// Renders semantic epistemic tags for a belief.
-pub fn belief_tags(b: &BeliefItem) -> String {
-    let basis_cls = match b.basis.as_str() {
-        "stated" => "tag b-stated",
-        "observed" => "tag b-observed",
-        "reported" => "tag b-reported",
-        "inferred" => "tag b-inferred",
-        _ => "tag",
-    };
-    let standing_cls = match b.standing.as_str() {
-        "confirmed" => "tag s-confirmed",
-        "disputed" => "tag s-disputed",
-        _ => "tag",
-    };
-    let mut out = format!(
-        "<span class=\"{basis_cls}\"><span class=tag-dot aria-hidden=true></span>{}</span>\
-         <span class=\"{standing_cls}\">{}</span>",
-        esc(&b.basis),
-        esc(&b.standing),
-    );
+/// Where a belief comes from, in the owner's words. The technical name stays in the detail view.
+pub fn basis_word(basis: &str) -> &'static str {
+    match basis {
+        "stated" => "You said this",
+        "observed" => "Seen in your files",
+        "reported" => "An AI reported this",
+        "inferred" => "Orbit's guess",
+        _ => "Not certain",
+    }
+}
+
+/// Anything about a belief beyond its source that the owner should notice.
+fn standing_words(b: &BeliefItem) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    match b.standing.as_str() {
+        "confirmed" => out.push("confirmed by you"),
+        "disputed" => out.push("sources disagree"),
+        _ => {}
+    }
     if b.lifecycle != "current" {
-        out.push_str(&format!("<span class=tag>{}</span>", esc(&b.lifecycle)));
+        out.push("no longer current");
+    }
+    out
+}
+
+/// A belief's source and state as labels, for the page about it.
+pub fn belief_tags(b: &BeliefItem) -> String {
+    let mut out = format!(
+        "<span class=\"tag b-{}\"><span class=tag-dot aria-hidden=true></span>{}</span>",
+        esc(&b.basis),
+        basis_word(&b.basis),
+    );
+    for word in standing_words(b) {
+        let class = match word {
+            "confirmed by you" => "tag ok",
+            "sources disagree" => "tag danger",
+            _ => "tag",
+        };
+        out.push_str(&format!("<span class=\"{class}\">{word}</span>"));
     }
     if !b.servable() {
         out.push_str("<span class=\"tag warn\">needs your confirmation</span>");
@@ -32,74 +49,97 @@ pub fn belief_tags(b: &BeliefItem) -> String {
     out
 }
 
-/// Renders a responsive list of beliefs (replaces cramped HTML tables on mobile).
+/// One belief as a list row that opens it.
+pub fn belief_row(b: &BeliefItem) -> String {
+    let mut about: Vec<String> = vec![basis_word(&b.basis).into()];
+    about.extend(standing_words(b).into_iter().map(String::from));
+    about.extend(b.scope.iter().map(|(k, v)| format!("{k}: {v}")));
+    about.push(b.valid_from.format("%-d %b %Y").to_string());
+    format!(
+        "<li><a class=row href=\"/ui/belief/{}\"><span class=\"basis-dot b-{}\" aria-hidden=true></span>\
+         <span class=row-text><span class=row-title>{}</span><span class=row-support>{}</span></span></a></li>",
+        esc(&b.id),
+        esc(if b.standing == "disputed" { "disputed" } else { &b.basis }),
+        esc(&b.text),
+        esc(&about.join(" · ")),
+    )
+}
+
+/// How many rows a list shows before the rest fold away.
+const SHOWN: usize = 8;
+
+/// Rows with everything after the first few behind a disclosure. Each row is HTML.
+pub fn folded(rows: &[String], what: &str) -> String {
+    if rows.len() <= SHOWN + 2 {
+        return format!("<ul class=list>{}</ul>", rows.concat());
+    }
+    format!(
+        "<ul class=list>{}</ul><details class=more><summary>Show {} more {}</summary><ul class=list>{}</ul></details>",
+        rows[..SHOWN].concat(),
+        rows.len() - SHOWN,
+        esc(what),
+        rows[SHOWN..].concat(),
+    )
+}
+
 pub fn belief_list(items: &[BeliefItem], empty_message: &str) -> String {
     if items.is_empty() {
         return format!("<p class=empty>{}</p>", esc(empty_message));
     }
-    let rows: String = items
+    folded(&items.iter().map(belief_row).collect::<Vec<_>>(), "memories")
+}
+
+/// The result of an action, shown at the top of the page it returns to. `text` is escaped here.
+pub fn done(text: Option<&str>) -> String {
+    text.map_or(String::new(), |text| {
+        format!(
+            "<div class=\"callout ok\" role=status>{}<span>{}</span></div>",
+            super::icons::CHECK,
+            esc(text)
+        )
+    })
+}
+
+fn subnav(label: &str, items: &[(&str, &str, String)], active: &str) -> String {
+    let links: String = items
         .iter()
-        .map(|b| {
-            let scope: String = b
-                .scope
-                .iter()
-                .map(|(k, v)| format!("<span class=tag>{}: {}</span>", esc(k), esc(v)))
-                .collect();
+        .map(|(key, href, text)| {
             format!(
-                "<li class=belief-row>\
-                 <a class=belief-link href=\"/ui/belief/{id}\">{text}</a>\
-                 <div class=belief-meta>{tags}{scope}<span class=belief-date>{from}</span></div>\
-                 </li>",
-                id = esc(&b.id),
-                text = esc(&b.text),
-                tags = belief_tags(b),
-                from = b.valid_from.date_naive(),
+                "<a href=\"{href}\"{}>{text}</a>",
+                if *key == active { " aria-current=page" } else { "" }
             )
         })
         .collect();
-    format!("<ul class=belief-list>{rows}</ul>")
+    format!("<nav class=subnav aria-label=\"{label}\">{links}</nav>")
 }
 
-/// Sub-navigation strip for the System section (`Clients`, `Security`, `Embeddings`, `Backups`).
-pub fn system_subnav(active: &str) -> String {
-    let items = [
-        ("clients", "/ui/clients", "Clients"),
-        ("security", "/ui/settings/security", "Security"),
-        ("embeddings", "/ui/settings/embeddings", "Embeddings"),
-        ("backups", "/ui/backups", "Backups"),
-    ];
-    let links: String = items
-        .into_iter()
-        .map(|(key, href, label)| {
-            format!(
-                "<a href=\"{href}\"{}>{label}</a>",
-                if key == active { " aria-current=page" } else { "" }
-            )
-        })
-        .collect();
-    format!("<nav class=subnav aria-label=\"System sections\">{links}</nav>")
-}
-
-/// Sub-navigation strip for the Memory section (`Brain`, `Review`, `Search`).
+/// Sections of Memory. Each opens its own page.
 pub fn memory_subnav(active: &str, review_count: i64) -> String {
-    let badge = if review_count > 0 {
-        format!(" <span class=subnav-count>{review_count}</span>")
+    let review = if review_count > 0 {
+        format!("Review <span class=subnav-count>{review_count}</span>")
     } else {
-        String::new()
+        "Review".into()
     };
-    let items = [
-        ("brain", "/ui/brain", "Brain".to_string()),
-        ("review", "/ui/review", format!("Review{badge}")),
-        ("search", "/ui/search", "Search".to_string()),
-    ];
-    let links: String = items
-        .into_iter()
-        .map(|(key, href, label)| {
-            format!(
-                "<a href=\"{href}\"{}>{label}</a>",
-                if key == active { " aria-current=page" } else { "" }
-            )
-        })
-        .collect();
-    format!("<nav class=subnav aria-label=\"Memory sections\">{links}</nav>")
+    subnav(
+        "Memory sections",
+        &[
+            ("search", "/ui/search", "Search".into()),
+            ("review", "/ui/review", review),
+            ("brain", "/ui/brain", "Map".into()),
+        ],
+        active,
+    )
+}
+
+/// Sections of Mac. Screen opens full-window.
+pub fn mac_subnav(active: &str) -> String {
+    subnav(
+        "Mac sections",
+        &[
+            ("status", "/ui/mac", "Status".into()),
+            ("screen", "/ui/live", "Orbit Live".into()),
+            ("activity", "/ui/activity", "Activity".into()),
+        ],
+        active,
+    )
 }

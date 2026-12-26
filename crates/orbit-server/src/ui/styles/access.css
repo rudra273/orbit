@@ -1,0 +1,175 @@
+/* Sign-in, pairing and consent, connected apps, and Prompt Pad. */
+.auth-shell {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: calc(1rem + var(--safe-top)) 1rem calc(1rem + var(--safe-bottom));
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 26rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.auth-card > .brand {
+  min-height: var(--target);
+  margin-bottom: 1.5rem;
+}
+
+.auth-card h1 {
+  font: var(--type-headline);
+}
+
+.auth-card .sheet-actions {
+  margin-top: 0.5rem;
+}
+
+.auth-card details[open] .form-stack {
+  margin: 0.5rem 0 1rem;
+}
+
+#feedback:empty {
+  display: none;
+}
+
+.auth-footer {
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--md-outline-variant);
+}
+
+.auth-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  font: var(--type-label-large);
+}
+
+@media (min-width: 600px) {
+  .auth-card {
+    padding: 2rem;
+    border-radius: var(--shape-xl);
+    background: var(--md-surface-container-low);
+  }
+}
+
+.pair-qr {
+  display: grid;
+  place-items: center;
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border-radius: var(--shape-l);
+  background: var(--qr-bg);
+}
+
+.pair-qr svg {
+  display: block;
+  width: min(100%, 16rem);
+  height: auto;
+}
+
+.pair-code {
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border-radius: var(--shape-l);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  font: 500 2rem/2.5rem var(--font-mono);
+  letter-spacing: 0.2em;
+  text-align: center;
+}
+
+/* ---- Consent ---- */
+.standalone fieldset {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border: 0;
+  border-radius: var(--shape-l);
+  background: var(--md-surface-container-low);
+}
+
+.standalone legend {
+  float: left;
+  padding: 0;
+  font: var(--type-title);
+}
+
+/* ---- Connected apps ---- */
+.client-group {
+  margin-bottom: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.client-group summary small {
+  display: block;
+  font: var(--type-body);
+}
+
+.grant-row + .grant-row {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--md-outline-variant);
+}
+
+.grant-row p {
+  margin: 0.5rem 0 0;
+  font: var(--type-body);
+}
+
+.client-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  gap: 0.5rem;
+}
+
+/* Sign-in choices show only for the apps that have them, without a script. */
+.client-setup-form:not(:has([value="claude-code"]:checked)) .opt-claude,
+.client-setup-form:not(:has([value="antigravity"]:checked)) .opt-antigravity {
+  display: none;
+}
+
+/* ---- Prompt Pad ---- */
+.pad-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.75rem;
+}
+
+.pad-options select {
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+#pad textarea {
+  margin: 0.25rem 0 1rem;
+  resize: vertical;
+}
+
+#pad .actions + .actions {
+  margin-top: 0.5rem;
+}
+
+.offline-checks {
+  gap: 0.75rem;
+  margin: 1rem 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.offline-checks ~ .block-note {
+  margin-top: 1rem;
+}
+
+.offline-checks li {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.offline-checks .ico {
+  flex: none;
+}

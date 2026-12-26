@@ -1,29 +1,34 @@
 <section id="activity" data-csrf="@csrf">
   <header class="page-head">
-    <div><p class="eyebrow">My Mac</p><h1>Activity</h1><p class="lede" id="stamp">Reading saved snapshot…</p></div>
-    <div class="actions"><button id="refresh">Refresh</button><a class="button secondary" id="ask" href="/ui/pad?activity">Ask Orbit</a></div>
+    <div><h1>Activity</h1><p class="block-note" id="stamp">Reading the last check…</p></div>
+    <div class="actions"><button id="refresh">Refresh</button><a class="button btn-ghost" id="ask" href="/ui/pad?activity">Ask Orbit</a></div>
   </header>
   <p role="status" id="status"></p>
-  <div class="panel">
-    <div class="panel-head"><h2>Five-minute monitoring</h2><button id="toggle" class="secondary">Enable</button></div>
-    <div class="actions"><button class="secondary" id="persist" disabled>Resume after restart</button><button id="alerts" class="secondary">Enable alerts</button><button id="clear" class="secondary">Clear history</button></div>
-    <p class="muted">Enable monitoring first. Resume after restart saves up to 24 hours of host metrics on this Mac. Pause or Clear removes the saved history. Process details stay in memory. Alerts use your Agents notification subscriptions.</p>
-  </div>
   <div id="snapshot" hidden>
-    <section class="panel">
-      <div id="metrics"></div><div id="budgets"></div><h2>Daily report</h2><p class="muted" id="day"></p>
-      <h2>History</h2><div class="filters"><select id="scope" aria-label="History source"><option value="">Mac</option></select><select id="metric" aria-label="Metric"><option value="used">RAM</option><option value="cpu">CPU</option><option value="swap">Swap</option><option value="compressed">Compressed RAM</option><option value="temperature">Temperature</option></select><select id="range" aria-label="Range"><option value="3600">1 hour</option><option value="86400" selected>24 hours</option></select></div>
-      <canvas id="chart" height="120" role="img" aria-label="Sampled usage history"></canvas><p class="muted" id="summary"></p>
+    <section class="block">
+      <div id="metrics" class="metrics"></div><div id="budgets" class="block-note"></div>
     </section>
-    <div class="panel"><div class="panel-head"><h2>Agents</h2><a href="/ui/agents">Manage tasks</a></div><div id="tasks"></div></div>
-    <div class="panel"><h2>Processes</h2>
-      <div class="filters"><input type="search" id="find" aria-label="Filter processes" placeholder="Name, project, PID, port or TTY">
-      <select id="group" aria-label="Group processes"><option value="all">All processes</option><option value="tty">By terminal</option><option value="project">By project</option><option value="ports">Listening ports</option><option value="review">Review suggestions</option></select>
+    <section class="block card">
+      <h2>History</h2>
+      <div class="filters"><select id="scope" aria-label="History source"><option value="">Mac</option></select><select id="metric" aria-label="Metric"><option value="used">RAM</option><option value="cpu">CPU</option><option value="swap">Swap</option><option value="compressed">Compressed</option><option value="temperature">Temperature</option></select><select id="range" aria-label="Range"><option value="3600">1 hour</option><option value="86400" selected>24 hours</option></select></div>
+      <canvas id="chart" height="120" role="img" aria-label="Usage over time"></canvas><p class="block-note" id="summary"></p>
+      <h3>Last 24 hours</h3><p class="block-note" id="day"></p>
+    </section>
+    <section class="block"><div class="block-head"><h2>Agents</h2><a class="button btn-ghost" href="/ui/agents">Manage tasks</a></div><div id="tasks" class="entries"></div></section>
+    <section class="block"><div class="block-head"><h2>Processes</h2></div>
+      <div class="filters"><input type="search" id="find" aria-label="Search processes" placeholder="Name, project, port or terminal">
+      <select id="group" aria-label="Group processes"><option value="all">All processes</option><option value="tty">By terminal</option><option value="project">By project</option><option value="ports">Using a network port</option><option value="review">Worth a look</option></select>
       <select id="sort" aria-label="Sort by"><option value="rss">Highest RAM</option><option value="cpu">Highest CPU</option><option value="age">Longest running</option></select></div>
-      <p class="muted" id="coverage"></p><div id="rows"></div>
-    </div>
-    <div class="panel"><h2>Cleanup history</h2><div id="audit"></div></div>
+      <p class="block-note" id="coverage"></p><div id="rows" class="entries"></div>
+    </section>
+    <section class="block"><div class="block-head"><h2>Cleanup history</h2></div><div id="audit" class="entries"></div></section>
   </div>
-  <div class="panel"><h2>Protected services</h2><p class="muted">Rules persist on this Mac. Matching project and process names share protection in Activity.</p><div id="rules"></div></div>
-  <dialog id="confirm"><h2>Stop this worker?</h2><p id="target"></p><p>Unsaved work may be lost. Confirm within one minute.</p><div class="actions"><button id="cancel" class="secondary">Cancel</button><button id="stop" class="btn-danger">Confirm stop</button></div></dialog>
+  <section class="block card">
+    <div class="card-head"><h2>Check every five minutes</h2><button id="toggle" class="btn-tonal">Enable</button></div>
+    <p>Builds the history above. Turn it on first, then choose whether it carries on after a restart. That keeps up to 24 hours of readings on this Mac until you pause or clear them. Process details are never saved.</p>
+    <div class="actions"><button class="secondary" id="persist" disabled>Resume after restart</button><button id="alerts" class="secondary">Enable alerts</button><button id="clear" class="btn-ghost">Clear history</button></div>
+    <p class="block-note">Alerts go to the devices that get your Agents notifications.</p>
+  </section>
+  <section class="block"><div class="block-head"><h2>Protected services</h2></div><p class="block-note">Orbit never offers to stop these. A name protects every project and process that matches it.</p><div id="rules" class="entries"></div></section>
+  <dialog id="confirm" aria-labelledby="confirm-title"><h2 id="confirm-title">Stop this process?</h2><p id="target"></p><p>Unsaved work may be lost. Confirm within one minute.</p><div class="sheet-actions"><button id="cancel" class="secondary">Cancel</button><button id="stop" class="btn-danger">Confirm stop</button></div></dialog>
 </section>

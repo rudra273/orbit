@@ -1,68 +1,277 @@
-.is-live { margin:0; background:var(--bg-canvas); }
-#live [hidden] { display:none!important }
-#lobby { max-width:48rem; padding:1rem 1.15rem 2rem; margin:auto; }
-#live header { display:flex; align-items:center; justify-content:space-between; gap:.6rem; }
-#lobby article { max-width:27rem; margin:clamp(1.5rem,9vh,6rem) auto 0; }
-#lobby .mark { display:grid; place-items:center; width:78px; height:78px; border-radius:23px; background:var(--accent-soft); color:var(--accent); margin-bottom:1.6rem; }
-#lobby h1 { font-size:clamp(2.2rem,7vw,3.2rem); letter-spacing:-.055em; margin:.2rem 0 .75rem; }
-#lobby article p { line-height:1.55; }
-#lobby details { padding:.9rem 0; border-bottom:1px solid var(--border); }
-#lobby summary { font-weight:550; cursor:pointer; }
-#lobby .muted { font-size:.85rem; margin-top:1rem; }
-#start { margin-top:.8rem; min-height:50px; }
-#notice:not(:empty) { padding:.8rem; margin-top:.8rem; background:var(--bg-surface); border-radius:12px; }
-#viewer { position:fixed; inset:0; height:100dvh; display:flex; flex-direction:column; background:#101515; color:#f4faf8; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overflow:hidden; overscroll-behavior:none; }
-#viewer header,#tray { padding:.45rem .65rem; background:#182020; flex:none; }
-#viewer header { font-size:.86rem; }
-#quality { flex:1; font-variant-numeric:tabular-nums; font-size:.76rem; color:#aabfb7; }
-.signal { display:flex; align-items:center; gap:.45rem; font-weight:650; }
-.signal i { height:8px; width:8px; border-radius:50%; background:#74e4ae; }
-#viewer button { color:#f4faf8; background:#283433; border:1px solid #364340; padding:.4rem .7rem; font-size:.84rem; min-width:39px; min-height:40px; flex:none; box-shadow:none; touch-action:manipulation; }
-#viewer button[aria-pressed=true],#viewer button:active { background:#96edc6; color:#0a3728; }
-#viewer #end { background:#a33237; border-color:#b44248; }
-#stage { position:relative; flex:1; min-height:0; overflow:hidden; touch-action:none; background:#090c0c; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
-#desktop { position:absolute; top:0; left:0; transform-origin:0 0; pointer-events:none; max-width:none; }
-#waiting { position:absolute; top:45%; width:100%; text-align:center; color:#c3d3ce; }
-.tools,#typing { display:flex; gap:.35rem; align-items:center; overflow-x:auto; scrollbar-width:none; justify-content:safe center; }
-#words { min-width:0; flex:1; font-size:16px; }
-#keys .tools,#typing { margin-top:.42rem; }
-@media (orientation:landscape) and (max-height:560px) {
-  #viewer header,#tray {padding:.18rem .45rem}
-  #viewer button {min-height:34px;padding:.22rem .65rem}
-  #viewer:has(#keys:not([hidden])) #tray>.tools {display:none}
-  #typing {margin-top:.2rem}
+/* Screen: a page that starts the session, then the viewer with its controls. */
+#lobby article {
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem calc(2rem + var(--safe-bottom));
 }
-@media(max-width:385px){#viewer button{padding:.4rem .48rem;font-size:.78rem;min-width:35px}#tray{padding:.35rem}}
-#shortcuts { gap:4px; margin-bottom:.35rem; }
-#viewer #shortcuts button { padding:.25rem .38rem; color:#a5ebcf; font-size:13px; min-width:34px; }
-#viewer #shortcuts button:active { background:#305449; }
-#viewer #shortcuts button:is(:first-child,:last-child) { font-size:19px; }
-@media(max-width:400px) {
-  #viewer #shortcuts button { padding:.2rem .25rem; font-size:12px; min-width:31px; }
+
+#lobby .mark {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  margin-bottom: 1.5rem;
+  border-radius: var(--shape-xl);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
 }
-@media(orientation:landscape) and (min-width:720px) {
-  #tray:not(:has(#keys:not([hidden]))) { display:flex; align-items:center; justify-content:space-evenly; gap:.5rem; }
-  #shortcuts { margin-bottom:0; }
-  #viewer #tray>.tools button { padding:.2rem .32rem; font-size:12px; }
+
+#lobby .mark .ico {
+  width: 36px;
+  height: 36px;
 }
-#pointerModes {display:flex;gap:2px;background:#0c1515;padding:2px;border-radius:11px}
-#viewer #pointerModes button {font-size:13px;min-height:34px;padding:.28rem .45rem;border:0;border-radius:9px}
-#viewer #pointerModes button[aria-pressed=false] {background:transparent;color:#c6d6d2}
-#pointer {position:absolute;pointer-events:none;transform:translate(-50%,-50%);width:18px;height:18px;border-radius:50%;border:2px solid #63fac0;box-shadow:0 0 0 1px #111,inset 0 0 0 1px #111}
-@media(max-width:430px){
-  #viewer header{gap:.3rem;padding:.3rem}
-  #viewer header button {font-size:12px;padding:.25rem .4rem}
-  #quality {font-size:11px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+#lobby h1 {
+  margin-bottom: 0;
 }
-@media(max-width:350px){#quality{display:none}}
-#gestureHint { position:absolute; top:8%; left:50%; transform:translateX(-50%); pointer-events:none; background:#102520ed; color:#a5ebcf; border-radius:20px; padding:.42rem .85rem; white-space:nowrap; font-size:13px; }
-#buzzOption {display:flex;gap:.5rem;align-items:center;font-size:.93rem}
-#clipPanel {position:absolute;z-index:2;inset:0;margin:auto;width:min(100%,28rem);height:fit-content;max-height:100%;overflow:auto;overscroll-behavior:contain;padding:1rem;box-sizing:border-box;background:#182020;border-radius:16px;box-shadow:0 0 0 100vmax #000a}
-#clipPanel header {padding:0}
-#clipPanel p {margin:.55rem 0;color:#cadbd4;font-size:.86rem}
-#clipPanel textarea {display:block;width:100%;box-sizing:border-box;margin:.65rem 0;resize:none;background:#0c1515;color:#fff;font:16px/1.4 system-ui;padding:.5rem;border:1px solid #526361;border-radius:10px}
-#viewer #clipPanel .tools button {flex:1;padding:.4rem .15rem;font-size:13px}
-#viewer #clipPanel #toMac,#viewer #clipPanel #toPhone {background:#96edc6;color:#0a3728}
-#clipPanel button:disabled {opacity:.5}
-#viewer:has(#clipPanel:not([hidden])) #stage,#viewer:has(#clipPanel:not([hidden])) #tray {visibility:hidden}
-@media(max-width:430px){#viewer #tray>.tools:not(#shortcuts) button {padding:.25rem .27rem;min-width:30px;font-size:12px}}
+
+#lobby h2 {
+  font: var(--type-headline);
+}
+
+#lobby article > .block-note {
+  margin: 1rem 0;
+}
+
+#notice:not(:empty) {
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--shape-m);
+  background: var(--md-surface-container-high);
+  font: var(--type-body);
+}
+
+/* ---- Viewer ---- */
+#viewer {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: var(--safe-top) env(safe-area-inset-right) var(--safe-bottom) env(safe-area-inset-left);
+  background: var(--viewer-bg);
+  color: var(--viewer-ink);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+#viewer header,
+#tray {
+  flex: none;
+  padding: 0.25rem;
+  background: var(--viewer-bar);
+}
+
+#viewer header {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+#viewer button {
+  flex: none;
+  min-width: 44px;
+  min-height: var(--target);
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: var(--shape-m);
+  background: var(--viewer-key);
+  color: var(--viewer-ink);
+  font: var(--type-label);
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+#viewer button .ico {
+  width: 22px;
+  height: 22px;
+}
+
+#viewer button[aria-pressed="true"],
+#viewer button:active {
+  background: var(--viewer-on);
+  color: var(--viewer-on-ink);
+}
+
+#viewer #end {
+  background: var(--viewer-end);
+}
+
+#pointerModes {
+  display: flex;
+  gap: 2px;
+}
+
+#pointerModes button:first-child {
+  border-radius: var(--shape-m) 0 0 var(--shape-m);
+}
+
+#pointerModes button:last-child {
+  border-radius: 0 var(--shape-m) var(--shape-m) 0;
+}
+
+#quality {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 0.25rem;
+  color: var(--viewer-ink-soft);
+  font: var(--type-body-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--viewer-stage);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+#desktop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+#waiting {
+  position: absolute;
+  top: 45%;
+  width: 100%;
+  color: var(--viewer-ink-soft);
+  text-align: center;
+}
+
+#gestureHint {
+  position: absolute;
+  top: 8%;
+  left: 50%;
+  padding: 0.5rem 1rem;
+  border-radius: var(--shape-full);
+  background: var(--viewer-shade);
+  color: var(--viewer-on);
+  font: var(--type-body);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+#pointer {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--viewer-on);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--viewer-stage), inset 0 0 0 1px var(--viewer-stage);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+#viewer .tools,
+#typing {
+  display: flex;
+  align-items: center;
+  justify-content: safe center;
+  gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#tray > * + *,
+#keys > * + * {
+  margin-top: 0.25rem;
+}
+
+#words {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- Clipboard, over the picture ---- */
+#clipPanel {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  width: min(100%, 28rem);
+  height: fit-content;
+  max-height: 100%;
+  margin: auto;
+  padding: 1rem;
+  border-radius: var(--shape-xl);
+  background: var(--viewer-bar);
+  box-shadow: 0 0 0 100vmax var(--viewer-shade);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+#clipPanel header {
+  justify-content: space-between;
+  padding: 0;
+}
+
+#clipPanel p {
+  margin: 0.5rem 0;
+  color: var(--viewer-ink-soft);
+  font: var(--type-body);
+}
+
+#clipPanel textarea {
+  margin: 0.5rem 0;
+  background: var(--viewer-stage);
+  color: var(--viewer-ink);
+  resize: none;
+}
+
+#viewer #clipPanel .tools button {
+  flex: 1;
+}
+
+#viewer #clipPanel :is(#toMac, #toPhone) {
+  background: var(--viewer-on);
+  color: var(--viewer-on-ink);
+}
+
+#viewer:has(#clipPanel:not([hidden])) :is(#stage, #tray) {
+  visibility: hidden;
+}
+
+/* ---- A phone on its side: one row of controls, slightly lower, so the picture keeps its room ---- */
+@media (orientation: landscape) and (max-height: 560px) {
+  #viewer button {
+    min-height: 44px;
+  }
+
+  #viewer header,
+  #tray {
+    padding-block: 0.125rem;
+  }
+
+  #viewer:has(#keys:not([hidden])) #tray > .tools {
+    display: none;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 720px) {
+  #tray:not(:has(#keys:not([hidden]))) {
+    display: flex;
+    justify-content: space-evenly;
+    gap: 0.25rem;
+  }
+
+  #tray:not(:has(#keys:not([hidden]))) > * + * {
+    margin-top: 0;
+  }
+
+  #viewer #tray > .tools button {
+    padding-inline: 0.375rem;
+  }
+}

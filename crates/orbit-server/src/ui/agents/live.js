@@ -3,22 +3,11 @@
   const el = name => document.getElementById("agent-" + name);
   const form = el("compose"), feed = el("feed"), stream = el("stream");
   const promptField = el("prompt");
-  const listDesktop = el("list-desktop"), listMobile = el("list-mobile");
-  const drawer = document.getElementById("agents-drawer");
   const params = new URLSearchParams(location.search);
   const id = params.get("id");
   // The page opens on the workspace. A draft or New opens the composer.
   const browsing = !id && !params.has("new") && !(location.pathname || "").endsWith("/draft");
-  el("browse").href = "/ui/agents";
-  el("browse").hidden = browsing;
-  // Share one set of form controls across the desktop toolbar and mobile sheet.
-  if (window.matchMedia && "showPopover" in el("settings")) {
-    const phone = window.matchMedia("(max-width: 860px)");
-    const layout = () => { el("settings").popover = phone.matches ? "auto" : null; };
-    layout();
-    phone.addEventListener("change", layout);
-  }
-  let enabled = false, projects = [], running = 0, here = null, liveTimer;
+  let projects = [], running = 0, here = null, liveTimer;
   let revision, run, timer, busy = false, loading = false, refresh = false;
 
   // Keep only resized JPEG blobs and small canvas previews in this page.
@@ -90,6 +79,7 @@
           if (busy || preparing) return;
           attachments.splice(attachments.indexOf(image),1);
           button.remove();
+          [...el("previews").children].forEach((n, i) => n.setAttribute("aria-label", "Remove image " + (i + 1)));
           imageStatus();
         };
         attachments.push(image);
@@ -170,7 +160,11 @@
   function modeName(provider, edit) {
     if (provider === "antigravity") return edit ? "Accept edits" : "Review";
     if (provider === "claude" && edit) return "Review edits";
-    return edit ? "Workspace write" : "Read only";
+    return edit ? "Can edit files" : "Read only";
+  }
+  // "Improve prompt" adds what Orbit remembers about the linked Brain project.
+  function rememberBrain(path) {
+    el("improve").dataset.brain = projects.find(p => p.path === path)?.brain || "";
   }
   function updateScopeHint() {
     const provider = form.elements.provider.value;
@@ -183,11 +177,9 @@
       claude: edit ? "Claude Code requests approval for edits and commands under its manual permission rules." : "Claude Code can read, search and list files. Shell and editing tools are off.",
       antigravity: edit ? "Antigravity can edit workspace files automatically. Your CLI rules also apply." : "Antigravity asks before edits and commands unless your CLI rules already allow them."
     };
-    el("scope").textContent = el("settings-help").textContent = hints[provider];
-    const project = form.elements.project.selectedOptions?.[0]?.textContent;
-    el("selection").textContent = [project, names[provider]].filter(Boolean).join(" · ");
-    el("access").textContent = modeName(provider, edit);
+    el("scope").textContent = hints[provider];
     el("access").dataset.edit = String(edit);
+    rememberBrain(form.elements.project.value);
     promptField.placeholder = "What should " + names[provider] + " work on?";
   }
   form.elements.provider.onchange = () => {
@@ -254,7 +246,6 @@
       a.className = "agent-item";
       a.href = link(row.id);
       if (row.id === id) a.setAttribute("aria-current", "page");
-      a.onclick = () => { if (drawer?.matches(":popover-open")) drawer.hidePopover(); };
 
       const dot = document.createElement("span");
       const isRowActive = row.active;
@@ -288,6 +279,20 @@
       return a;
     });
     container.replaceChildren(...items);
+  }
+
+  function renderQueue(queued) {
+    el("queue-list").replaceChildren(...queued.map(row => {
+      const line = document.createElement("div"), text = document.createElement("span"), button = document.createElement("button");
+      line.className = "queue-row";
+      text.textContent = (row.failed ? "Unable to start: " : "Queued: ") + row.title;
+      button.type = "button";
+      button.className = "secondary";
+      button.textContent = row.failed ? "Dismiss" : "Cancel";
+      button.onclick = () => post({action: "cancel-queued", queued: row.id});
+      line.append(text, button);
+      return line;
+    }));
   }
 
   function appendInline(parent, text) {
@@ -386,33 +391,101 @@
     return row;
   }
 
+  // The same request sheet Home shows. It stays until it is answered or withdrawn.
+  function approval(a, c, selected) {
+    const make = (tag, className, text) => {
+      const n = document.createElement(tag);
+      if (className) n.className = className;
+      if (text !== undefined) n.textContent = text;
+      return n;
+    };
+    const request = JSON.parse(a.details);
+    const box = make("section", "agent-approval");
+    box.append(make("h2", "", a.kind),
+      make("p", "ask-reason", request.reason || "Check the exact request before you approve it."));
+
+    const facts = make("dl", "ask-facts");
+    for (const [label, value] of [["Agent", names[c.provider]], ["Project", selected?.project || shortProject(c.project)],
+      ["Folder", request.cwd], ["Asks to change anything in", request.grantRoot]]) {
+      if (!value) continue;
+      const row = make("div");
+      row.append(make("dt", "", label), make("dd", "", value));
+      facts.append(row);
+    }
+    box.append(facts);
+
+    const others = ["changes", "permissions", "additionalPermissions", "networkApprovalContext", "grantRoot"]
+      .map(key => request[key]).filter(Boolean);
+    const other = others[0];
+    const effect = typeof request.command === "string" ? request.command
+      : request.command || other ? JSON.stringify(request.command || other, null, 2) : "";
+    if (effect) box.append(make("pre", "ask-effect", effect));
+
+    const more = make("details");
+    // The summary shows one thing. Anything asked for beside it must be seen before approving.
+    more.open = !effect || !!request.networkApprovalContext || others.length + !!request.command > 1;
+    more.append(make("summary", "", "Full request"), make("pre", "", a.details));
+
+    const actions = make("div", "sheet-actions");
+    for (const action of ["decline", "approve"]) {
+      const button = make("button", action === "decline" ? "secondary" : "",
+        action === "decline" ? "Deny" : request.permissions ? "Approve for this turn" : "Approve");
+      button.type = "button";
+      button.onclick = () => {
+        for (const b of actions.querySelectorAll("button")) b.disabled = true;
+        button.textContent = action === "approve" ? "Approving…" : "Denying…";
+        post({action, approval: a.id, run: c.run});
+      };
+      actions.append(button);
+    }
+    box.append(more, actions);
+    return box;
+  }
+
+  // Redraws only what changed, so reading position, selection and focus survive a running task.
+  let shown = [];
+  function renderFeed(events) {
+    const next = events.map(ev => JSON.stringify(ev));
+    const start = next.findIndex((key, i) => key !== shown[i]);
+    const from = start < 0 ? next.length : start;
+    [...feed.children].slice(from).forEach(n => n.remove());
+    feed.append(...events.slice(from).map(renderEvent));
+    shown = next;
+  }
+
+  // Says when a turn ends, and puts focus somewhere sensible when its control has gone.
+  let wasActive = false;
   function render(data) {
+    const at = document.activeElement;
+    draw(data);
+    if (browsing) return;
+    const chat = data.chat, current = !!data.chats.find(row => row.id === id)?.active;
+    if (wasActive && !current && chat) el("news").textContent = "Task " + chat.status.toLowerCase() + ".";
+    else if (current) el("news").textContent = "";
+    wasActive = current;
+    document.title = (current && data.pending.length ? "Approval needed · " : "") + el("heading").textContent + " · Orbit";
+    if (at && at !== document.body && (!at.isConnected || at.closest("[hidden]"))) el("heading").focus({preventScroll: true});
+  }
+
+  function draw(data) {
     last = data;
     const c = data.chat;
     const selected = data.chats.find(row => row.id === id);
     const active = data.chats.filter(row => row.active);
     running = active.length;
     const pendingCount = data.pending.length;
-    enabled = c ? !!selected?.available : data.projects.length > 0;
-    el("setup").hidden = enabled;
-    if (!id) syncProjects(data.projects);
+    const enabled = c ? !!selected?.available : data.projects.length > 0;
+    el("setup").hidden = !!id || enabled;
+    el("disabled").hidden = !c || enabled;
+    if (id) projects = data.projects;
+    else syncProjects(data.projects);
     serviceControls();
     el("desktop").hidden = !(c?.provider==="codex" && c.thread && selected?.available);
-    el("manage").hidden = !!c;
+    el("more").hidden = !c;
     el("queue").hidden=!!id;
-    for(const list of [el("queue-list"),el("mobile-queue")]){
-      list.replaceChildren();
-      for(const row of data.queued||[]){
-        const b=document.createElement("button");
-        b.className="secondary";b.textContent=(row.failed?"Unable to start · dismiss · ":"Cancel queued · ")+row.title;
-        b.onclick=()=>post({action:"cancel-queued",queued:row.id});
-        list.append(b);
-      }
-    }
-    renderTaskList(listDesktop, data.chats);
-    renderTaskList(listMobile, data.chats);
+    renderQueue(data.queued || []);
+    renderTaskList(el("list"), data.chats);
     if (browsing) {
-      el("heading").textContent = "Agents";
       el("intro").hidden = true;
       if (data.saveFailed) showError("Could not save history on the Mac. Keep Orbit running.");
       workspace.update(data);
@@ -420,7 +493,6 @@
     }
     if (id && !c) {
       form.hidden = true;
-      el("scope").hidden = true;
       el("bar").hidden = true;
       el("intro").hidden = true;
       el("requests").replaceChildren();
@@ -484,8 +556,7 @@
     el("intro").hidden = !enabled || !!c;
     const previousTop = stream.scrollTop;
     const follow = !feed.childElementCount || stream.scrollHeight - stream.clientHeight - stream.scrollTop < 72;
-    const entries = (c?.events || []).map(renderEvent);
-    feed.replaceChildren(...entries);
+    renderFeed(c?.events || []);
     if (c) stream.scrollTop = follow ? stream.scrollHeight : previousTop;
 
     // Running status bar
@@ -507,73 +578,17 @@
     if (requests.dataset.key !== key) {
       requests.dataset.key = key;
       requests.replaceChildren();
-      for (const a of pending) {
-        const box = document.createElement("section");
-        box.className = "agent-approval";
-
-        const head = document.createElement("div");
-        head.className = "agent-approval-head";
-        const title = document.createElement("strong");
-        title.textContent = a.kind;
-        const badge = document.createElement("span");
-        badge.className = "tag warn";
-        badge.textContent = "Action required";
-        head.append(title, badge);
-
-        const request = JSON.parse(a.details);
-        const reason = document.createElement("p");
-        reason.className = "agent-approval-reason";
-        reason.textContent = request.reason || "Review the requested access before approving.";
-
-        const context = request.cwd || request.grantRoot;
-        const effect = request.command || JSON.stringify(request.changes || request.permissions || request.networkApprovalContext, null, 2);
-        const summaryText = [context, effect].filter(Boolean).join("\n\n");
-
-        const more = document.createElement("details");
-        const label = document.createElement("summary");
-        label.textContent = "Full request";
-        const details = document.createElement("pre");
-        details.textContent = a.details;
-        more.open = !effect || !!request.networkApprovalContext;
-        more.append(label, details);
-
-        const actions = document.createElement("div");
-        actions.className = "approval-actions";
-        for (const action of ["approve", "decline"]) {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.textContent = action === "approve"
-            ? (request.permissions ? "Approve for turn" : "Approve once")
-            : "Decline";
-          if (action === "decline") button.className = "secondary";
-          button.onclick = () => {
-            for (const b of actions.querySelectorAll("button")) b.disabled = true;
-            button.textContent = action === "approve" ? "Approving…" : "Declining…";
-            post({action, approval: a.id, run: c.run});
-          };
-          actions.append(button);
-        }
-
-        box.append(head, reason);
-        if (summaryText) {
-          const summary = document.createElement("pre");
-          summary.textContent = summaryText;
-          box.append(summary);
-        }
-        box.append(more, actions);
-        requests.append(box);
-      }
+      requests.append(...pending.map(a => approval(a, c, selected)));
     }
 
     // Composer visibility & labels
     const place = c ? elsewhere(c, current, selected) : {};
     form.hidden = !enabled || current || !!place.locked;
-    el("config").hidden = el("settings").hidden = !!c;
-    el("scope").hidden = form.hidden || !!c;
+    el("chips").hidden = el("scope").hidden = !!c;
+    if (c) rememberBrain(c.project);
     el("label").textContent = c ? "Follow-up" : "Task";
     el("monitor").href="/ui/activity"+(c?"?task="+c.id:"");
     el("pad").href="/ui/pad"+(c?"?task="+c.id:"");
-    el("mobile-activity").href=el("monitor").href;el("mobile-pad").href=el("pad").href;
     if (c) promptField.placeholder = place.placeholder || "Send a follow-up to " + names[c.provider] + "…";
     else updateScopeHint();
     el("send").textContent = c ? "Send" : "Start task";
@@ -615,7 +630,7 @@
     el("elsewhere-text").textContent = text;
     action.hidden = !button;
     action.textContent = button;
-    action.className = active ? "btn-danger-soft btn-sm" : "btn-sm";
+    action.className = active ? "btn-danger-soft" : "";
     action.onclick = () => release(c, host, active);
     fresh.hidden = !c.viewOnly;
     fresh.href = "/ui/agents?new&agent=" + c.provider + "&project=" + encodeURIComponent(selected?.project || "");
@@ -732,7 +747,7 @@
       if (!response.ok) throw Error(await response.text());
       const result = await response.json();
       if (result.delivered) delivered = Date.now();
-      if(result.queued){promptField.value="";resizePrompt();revision=undefined;}
+      if (result.queued) return location.assign("/ui/agents");
       if (result.id) {
         clearImages();
         promptField.value = "";

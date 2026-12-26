@@ -1,151 +1,200 @@
-//! Server-rendered pages: one layout, escaping, and the headers every page carries.
+//! One document builder for every page: escaping, linked assets and security headers.
 //!
-//! Chat and authentication allow one nonce-bound script and same-origin requests. The content
-//! security policy allows inline styles only, forms may post to this origin, and pages cannot
+//! A page is either script-free or names one [`Script`], which loads as a versioned file bound to
+//! a per-page nonce. Inline scripts never run, forms may post only to this origin, and pages cannot
 //! be framed or cached. OAuth consent also allows navigation to the client's validated callback
 //! origin after submitting the form.
 
+use super::{assets, theme::Theme};
 use axum::{
     http::{HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Response},
 };
 
-const STYLE: &str = concat!(
-    include_str!("styles/tokens.css"),
-    "\n",
-    include_str!("styles/base.css"),
-    "\n",
-    include_str!("styles/shell.css"),
-    "\n",
-    include_str!("styles/components.css"),
-    "\n",
-    include_str!("styles/pages.css"),
-    "\n",
-    include_str!("styles/brain.css"),
-);
-
-pub const BRAND: &str = concat!(
-    "<a class=brand href=\"/ui\"><span class=brand-mark aria-hidden=true>",
-    "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">",
-    "<circle cx=\"12\" cy=\"12\" r=\"3.2\" fill=\"currentColor\" stroke=\"none\" />",
-    "<ellipse cx=\"12\" cy=\"12\" rx=\"9.5\" ry=\"4.4\" transform=\"rotate(-30 12 12)\" />",
-    "<circle cx=\"18.2\" cy=\"7.4\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\" /></svg>",
-    "</span>Orbit</a>"
-);
-
-/// A complete page with Orbit's headers.
-pub fn html(status: StatusCode, title: &str, body: &str) -> Response {
-    html_full(status, title, "", body, None)
+/// The logo and name, linking Home.
+pub fn brand() -> String {
+    format!(
+        "<a class=brand href=\"/ui\"><span class=brand-mark aria-hidden=true>{}</span><span class=brand-name>Orbit</span></a>",
+        super::icons::BRAND_SVG
+    )
 }
 
-/// A complete page with an optional `<body>` CSS class (e.g. `is-chat`, `is-wide`).
-pub fn html_class(status: StatusCode, title: &str, body_class: &str, body: &str) -> Response {
-    html_full(status, title, body_class, body, None)
+/// The script a page runs. Pages without one get no script permission at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Script {
+    Access,
+    Activity,
+    Agents,
+    Chat,
+    Home,
+    Live,
+    Notifications,
+    Pad,
+    Phone,
 }
 
-pub(crate) fn html_with_callback(
+impl Script {
+    fn file(self) -> &'static str {
+        match self {
+            Self::Access => "access.js",
+            Self::Activity => "activity.js",
+            Self::Agents => "agents.js",
+            Self::Chat => "chat.js",
+            Self::Home => "home.js",
+            Self::Live => "live.js",
+            Self::Notifications => "notifications.js",
+            Self::Pad => "pad.js",
+            Self::Phone => "phone.js",
+        }
+    }
+}
+
+/// A complete page before its headers are attached.
+pub struct Document<'a> {
     status: StatusCode,
-    title: &str,
-    body: &str,
-    callback: Option<&reqwest::Url>,
-) -> Response {
-    html_full(status, title, "", body, callback)
+    title: &'a str,
+    class: &'a str,
+    script: Option<Script>,
+    callback: Option<&'a reqwest::Url>,
+    retry: Option<u32>,
 }
 
-fn html_full(
-    status: StatusCode,
-    title: &str,
-    body_class: &str,
-    body: &str,
-    callback: Option<&reqwest::Url>,
-) -> Response {
-    let (script, extra) = if matches!(
-        title,
-        "Prompt Pad"
-            | "Activity"
-            | "Orbit Live"
-            | "Agents"
-            | "Chat"
-            | "Security"
-            | "Sign in to Orbit"
-            | "Pair device"
-            | "Set up Orbit"
-    ) {
-        let nonce = orbit_auth::token::generate(orbit_auth::token::Kind::Session);
-        (
-            format!(
-                "<script nonce=\"{nonce}\">{}</script>",
-                if title == "Activity" {
-                    include_str!("activity.js")
-                } else if title == "Prompt Pad" {
-                    include_str!("pad.js")
-                } else if title == "Orbit Live" {
-                    include_str!("live/control.js")
-                } else if title == "Agents" {
-                    concat!(
-                        include_str!("agents/workspace.js"),
-                        "\n",
-                        include_str!("agents/live.js"),
-                        "\n",
-                        include_str!("agents/notifications.js")
-                    )
-                } else if title == "Chat" {
-                    include_str!("chat/live.js")
-                } else {
-                    include_str!("security/access.js")
-                }
-            ),
-            format!(
-                "; script-src 'nonce-{nonce}'; connect-src 'self'{}",
-                if title == "Agents" { "; worker-src 'self'" } else { "" }
-            ),
-        )
-    } else {
-        (String::new(), String::new())
-    };
-    let class_attr = if body_class.is_empty() {
-        String::new()
-    } else {
-        format!(" class=\"{}\"", esc(body_class))
-    };
-    let page = format!(
-        "<!doctype html><html lang=en><head><meta charset=utf-8>\
-         <meta name=viewport content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\
-         <meta name=theme-color content=\"#f7f7f4\" media=\"(prefers-color-scheme: light)\">\
-         <meta name=theme-color content=\"#0e100f\" media=\"(prefers-color-scheme: dark)\">\
-         <meta name=apple-mobile-web-app-capable content=yes>\
-         <meta name=apple-mobile-web-app-title content=Orbit>\
-         <link rel=manifest href=\"/ui/manifest.webmanifest\">\
-         <link rel=icon href=\"/ui/icon.svg\" type=\"image/svg+xml\">\
-         <link rel=apple-touch-icon href=\"/ui/icon.svg\">\
-         <title>{}</title>\
-         <style>{STYLE}</style></head><body{class_attr}>{body}{script}</body></html>",
-        esc(title)
-    );
-    let mut response = (status, Html(page)).into_response();
-    let h = response.headers_mut();
+impl<'a> Document<'a> {
+    pub fn new(status: StatusCode, title: &'a str) -> Self {
+        Self {
+            status,
+            title,
+            class: "",
+            script: None,
+            callback: None,
+            retry: None,
+        }
+    }
+
+    /// CSS classes on `<body>`.
+    pub fn class(mut self, class: &'a str) -> Self {
+        self.class = class;
+        self
+    }
+
+    pub fn script(mut self, script: impl Into<Option<Script>>) -> Self {
+        self.script = script.into();
+        self
+    }
+
+    /// Loads the same address again after this many seconds.
+    pub(super) fn retry(mut self, seconds: u32) -> Self {
+        self.retry = Some(seconds);
+        self
+    }
+
+    /// Lets the page's form continue to this validated OAuth callback.
+    pub(crate) fn callback(mut self, callback: Option<&'a reqwest::Url>) -> Self {
+        self.callback = callback;
+        self
+    }
+
+    pub fn render(self, body: &str) -> Response {
+        let (script, script_policy) = match self.script {
+            None => (String::new(), String::new()),
+            Some(script) => {
+                let nonce = orbit_auth::token::generate(orbit_auth::token::Kind::Session);
+                (
+                    format!(
+                        "<script nonce=\"{nonce}\" src=\"{}\"></script>",
+                        assets::url(script.file())
+                    ),
+                    format!(
+                        "; script-src 'nonce-{nonce}'; connect-src 'self'{}",
+                        if matches!(script, Script::Notifications | Script::Phone) {
+                            "; worker-src 'self'"
+                        } else {
+                            ""
+                        }
+                    ),
+                )
+            }
+        };
+        let class = if self.class.is_empty() {
+            String::new()
+        } else {
+            format!(" class=\"{}\"", esc(self.class))
+        };
+        let retry = self
+            .retry
+            .map_or(String::new(), |s| format!("<meta http-equiv=refresh content={s}>"));
+        let theme = Theme::current();
+        let page = format!(
+            "<!doctype html><html lang=en{}><head><meta charset=utf-8>\
+             <meta name=viewport content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\
+             {}\
+             <meta name=apple-mobile-web-app-capable content=yes>\
+             <meta name=apple-mobile-web-app-title content=Orbit>\
+             <link rel=manifest href=\"/ui/manifest.webmanifest\">\
+             <link rel=icon href=\"/ui/icon.svg?v=2\" type=\"image/svg+xml\">\
+             <link rel=apple-touch-icon href=\"/ui/icons/touch-180.png?v=2\">\
+             {retry}<title>{}</title>\
+             <link rel=stylesheet href=\"{}\"></head><body{class}>{body}{script}</body></html>",
+            theme.attribute(),
+            theme.bars(),
+            esc(self.title),
+            assets::url("orbit.css"),
+        );
+        let mut response = (self.status, Html(page)).into_response();
+        secure(&mut response);
+        let form_action = self
+            .callback
+            .filter(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+            .map_or_else(
+                || "'self'".into(),
+                |url| format!("'self' {}", url.origin().ascii_serialization()),
+            );
+        let policy = format!(
+            "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; manifest-src 'self'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'{script_policy}"
+        );
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_str(&policy).expect("valid CSP"),
+        );
+        response
+    }
+}
+
+fn secure(response: &mut Response) {
     for (name, value) in [
         (header::X_FRAME_OPTIONS, "DENY"),
         (header::CACHE_CONTROL, "no-store"),
         (header::REFERRER_POLICY, "no-referrer"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ] {
-        h.insert(name, HeaderValue::from_static(value));
+        response.headers_mut().insert(name, HeaderValue::from_static(value));
     }
-    let form_action = callback
-        .filter(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
-        .map_or_else(
-            || "'self'".into(),
-            |url| format!("'self' {}", url.origin().ascii_serialization()),
-        );
-    let policy = format!(
-        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'{extra}"
-    );
-    h.insert(
+}
+
+/// Part of a page, fetched by that page's own script.
+pub(super) fn fragment(body: String) -> Response {
+    let mut response = Html(body).into_response();
+    secure(&mut response);
+    response.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_str(&policy).expect("valid CSP"),
+        HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; base-uri 'none'"),
     );
     response
+}
+
+/// A complete script-free page.
+pub fn html(status: StatusCode, title: &str, body: &str) -> Response {
+    Document::new(status, title).render(body)
+}
+
+/// A page outside the shell with one decision on it: sign-in, pairing, a confirmation.
+/// `title` is escaped, `body` is HTML.
+pub(crate) fn card(title: &str, body: &str) -> String {
+    format!(
+        "<main class=auth-shell><div class=auth-card>{brand}<h1>{}</h1>{body}</div></main>",
+        esc(title),
+        brand = brand(),
+    )
 }
 
 /// HTML-escapes text for element content and quoted attributes.

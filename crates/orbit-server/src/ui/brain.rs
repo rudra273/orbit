@@ -2,17 +2,20 @@
 //!
 //! The layout is computed here, on the server, with a force-directed pass
 //! (Fruchterman–Reingold: linked things pull together, everything pushes apart, a gentle pull
-//! keeps it centred) and drawn as inline SVG. No script runs: hovering a link or a node shows
-//! what it says through SVG titles and CSS, clicking a node refocuses the graph on it, and
-//! clicking a link opens the belief.
+//! keeps it centred) and drawn as inline SVG. No script runs. Choosing a node redraws the graph
+//! around it, choosing a link opens the belief, and zoom is a set of radio buttons that CSS reads:
+//! the drawing grows inside a scrolling frame, which starts on the chosen node.
 
-use super::page::{esc, query};
+use super::{
+    components::{basis_word, folded},
+    page::{esc, query},
+};
 use orbit_memory::{BrainGraph, GraphEdge, Overview};
 use std::collections::HashMap;
 use std::fmt::Write;
 
-const W: f64 = 1200.0;
-const H: f64 = 720.0;
+const W: f64 = 1100.0;
+const H: f64 = 840.0;
 
 /// CSS token colour for each kind of entity node.
 fn node_colour(kind: &str) -> &'static str {
@@ -35,17 +38,6 @@ pub fn basis_colour(basis: &str) -> &'static str {
         "reported" => "var(--basis-reported)",
         "inferred" => "var(--basis-inferred)",
         _ => "var(--basis-assumed)",
-    }
-}
-
-/// What each basis means, in a few words.
-pub fn basis_meaning(basis: &str) -> &'static str {
-    match basis {
-        "stated" => "in your own words",
-        "observed" => "seen in your files",
-        "reported" => "relayed by an AI",
-        "inferred" => "Orbit's guess from your choices",
-        _ => "assumed, never said",
     }
 }
 
@@ -188,8 +180,9 @@ fn label_of(v: &orbit_memory::GraphNode) -> String {
 }
 
 /// Which nodes keep their label on: the most connected first, each only where it overlaps no
-/// label already placed. The rest show theirs on hover.
-fn placed_labels(graph: &BrainGraph, pos: &[(f64, f64)], degree: &[usize]) -> Vec<bool> {
+/// label already placed. `size` is how much larger than normal the labels are drawn. The rest
+/// show theirs on hover.
+fn placed_labels(graph: &BrainGraph, pos: &[(f64, f64)], degree: &[usize], size: f64) -> Vec<bool> {
     let small = graph.nodes.len() <= 40;
     let mut order: Vec<usize> = (0..graph.nodes.len())
         .filter(|&i| {
@@ -208,10 +201,11 @@ fn placed_labels(graph: &BrainGraph, pos: &[(f64, f64)], degree: &[usize]) -> Ve
     let mut shown = vec![false; graph.nodes.len()];
     for i in order {
         let (x, y) = pos[i];
-        let half = label_of(&graph.nodes[i]).chars().count() as f64 * 3.5 + 4.0;
+        let half = label_of(&graph.nodes[i]).chars().count() as f64 * 3.5 * size + 4.0;
         let r = 5.0 + 1.8 * (degree[i] as f64).sqrt();
-        let b = (x - half, y + r + 2.0, x + half, y + r + 18.0);
-        if boxes.iter().all(|o| b.2 < o.0 || b.0 > o.2 || b.3 < o.1 || b.1 > o.3) {
+        let b = (x - half, y + r + 2.0, x + half, y + r + 2.0 + 16.0 * size);
+        let inside = size == 1.0 || (b.0 >= 0.0 && b.2 <= W);
+        if inside && boxes.iter().all(|o| b.2 < o.0 || b.0 > o.2 || b.3 < o.1 || b.1 > o.3) {
             boxes.push(b);
             shown[i] = true;
         }
@@ -242,11 +236,19 @@ fn edge_style(e: &GraphEdge) -> (&'static str, &'static str) {
     (colour, class)
 }
 
+fn edge_source(e: &GraphEdge) -> String {
+    match e.standing.as_str() {
+        "disputed" => format!("{} · sources disagree", basis_word(&e.basis)),
+        "confirmed" => format!("{} · confirmed by you", basis_word(&e.basis)),
+        _ => basis_word(&e.basis).into(),
+    }
+}
+
 /// The graph as inline SVG, styled dynamically via Orbit's Light/Dark CSS custom properties.
 pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
     if graph.nodes.is_empty() {
-        return "<div class=brain-empty>Nothing in memory yet. Connect an AI and talk to it; what you tell it \
-                lands here.</div>"
+        return "<p class=empty>Nothing in memory yet. Connect an AI app and talk to it; what you tell it \
+                lands here.</p>"
             .into();
     }
     let pos = layout(graph);
@@ -267,7 +269,7 @@ pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
     let mut out = String::new();
     let _ = write!(
         out,
-        "<svg class=brain viewBox=\"0 0 {W} {H}\" role=img aria-label=\"Your memory as a graph: {} things, {} beliefs\">\
+        "<svg class=brain viewBox=\"0 0 {W} {H}\" role=group aria-label=\"Your memory as a graph: {} things, {} beliefs\">\
          <defs>\
            <pattern id=brain-dots width=24 height=24 patternUnits=userSpaceOnUse>\
              <circle cx=2 cy=2 r=1 fill=\"var(--brain-grid)\" />\
@@ -290,19 +292,20 @@ pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
         let (colour, class) = edge_style(e);
         let _ = write!(
             out,
-            "<a href=\"/ui/belief/{id}\"><path class=\"{class}\" d=\"M{x1:.1} {y1:.1} Q{cx:.1} {cy:.1} {x2:.1} {y2:.1}\" \
-             stroke=\"{colour}\" /><title>{text}\n{basis} ({meaning}) · {standing}</title></a>",
+            "<a href=\"/ui/belief/{id}\" tabindex=-1><path class=\"{class}\" d=\"M{x1:.1} {y1:.1} Q{cx:.1} {cy:.1} {x2:.1} {y2:.1}\" \
+             stroke=\"{colour}\" /><title>{text}\n{source}</title></a>",
             id = esc(&e.belief),
             text = esc(&format!("{}{}", if e.negated { "NOT: " } else { "" }, e.text)),
-            basis = esc(&e.basis),
-            meaning = basis_meaning(&e.basis),
-            standing = esc(&e.standing),
+            source = edge_source(e),
         );
     }
     out.push_str("</g><g class=nodes>");
-    let shown = placed_labels(graph, &pos, &degree);
+    let shown = placed_labels(graph, &pos, &degree, 1.0);
+    // A phone shows the whole map at a third of its size, so only a few large labels are readable.
+    let large = placed_labels(graph, &pos, &degree, 3.4);
     let mut order: Vec<usize> = (0..graph.nodes.len()).collect();
-    order.sort_by_key(|&i| degree[i]);
+    // Named things are drawn last, so no circle covers a name.
+    order.sort_by_key(|&i| (large[i], shown[i], degree[i]));
     for i in order {
         let v = &graph.nodes[i];
         let (x, y) = pos[i];
@@ -334,23 +337,74 @@ pub fn svg(graph: &BrainGraph, focus: Option<&str>) -> String {
         }
         let _ = write!(
             out,
-            "<a class=\"n k-{kind}\" href=\"{href}\">{core}<circle cx={x:.1} cy={y:.1} r={r:.1} fill=\"{colour}\" stroke=\"var(--brain-bg)\" stroke-width=1.8 />\
+            "<a class=\"n k-{kind}\" href=\"{href}\">{core}<circle class=hit cx={x:.1} cy={y:.1} r={hit:.1} /><circle cx={x:.1} cy={y:.1} r={r:.1} fill=\"{colour}\" stroke=\"var(--brain-bg)\" stroke-width=1.8 />\
              <text class=\"{lc}\" x={x:.1} y={ty:.1}>{label}</text>\
-             <title>{full} · {kind_title} · {deg} link{s}</title></a>",
+             <title>{full} · {deg} link{s}</title></a>",
             kind = esc(&v.kind),
             href = esc(&href),
+            // Small neighbours sit close together, so only named things get a wide touch area.
+            hit = if labelled || large[i] { 24.0 } else { r + 5.0 },
             colour = node_colour(&v.kind),
-            lc = if labelled { "lbl" } else { "lbl hide" },
+            lc = match (labelled, large[i]) {
+                (_, true) => "lbl top",
+                (true, _) => "lbl",
+                _ => "lbl hide",
+            },
             ty = y + r + 14.0,
             label = esc(&label),
             full = esc(&v.label),
-            kind_title = esc(&v.kind),
             deg = degree[i],
             s = if degree[i] == 1 { "" } else { "s" },
         );
     }
     out.push_str("</g></svg>");
-    out
+    let centre = graph
+        .nodes
+        .iter()
+        .position(|v| focus == Some(v.id.as_str()))
+        .or_else(|| graph.nodes.iter().position(|v| v.kind == "self"))
+        .map_or((W / 2.0, H / 2.0), |i| pos[i]);
+    let zoom: String = [("fit", "Fit"), ("closer", "Closer"), ("closest", "Closest")]
+        .into_iter()
+        .map(|(id, label)| {
+            format!(
+                "<label><input type=radio name=zoom id=zoom-{id}{}>{label}</label>",
+                if id == "fit" { " checked" } else { "" }
+            )
+        })
+        .collect();
+    format!(
+        "<div class=map><div class=map-frame tabindex=0 role=group aria-label=\"Map. Scroll to move around it.\">\
+         <div class=map-plane>{out}<i class=map-centre style=\"left:{:.1}%;top:{:.1}%\" aria-hidden=true></i></div></div>\
+         <div class=map-zoom role=radiogroup aria-label=Zoom>{zoom}</div></div>",
+        centre.0 / W * 100.0,
+        centre.1 / H * 100.0,
+    )
+}
+
+/// Everything drawn around one thing, as a list: easier to tap than lines, and readable aloud.
+pub fn around(graph: &BrainGraph, focus: &str) -> String {
+    let rows: Vec<String> = graph
+        .edges
+        .iter()
+        .filter(|e| e.from == focus || e.to == focus)
+        .map(|e| {
+            format!(
+                "<li><a class=row href=\"/ui/belief/{}\"><span class=\"basis-dot b-{}\" aria-hidden=true></span>\
+                 <span class=row-text><span class=row-title>{}{}</span><span class=row-support>{}</span></span></a></li>",
+                esc(&e.belief),
+                esc(if e.standing == "disputed" { "disputed" } else { &e.basis }),
+                if e.negated { "Not: " } else { "" },
+                esc(&e.text),
+                edge_source(e),
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        "<p class=empty>Nothing with this source is connected to it.</p>".into()
+    } else {
+        folded(&rows, "memories")
+    }
 }
 
 /// `2026-12` as `Dec 2026`.
@@ -387,11 +441,11 @@ pub fn stats(o: &Overview) -> String {
     };
     let tile = |n: String, what: &str| format!("<div class=stat><b>{n}</b><span>{what}</span></div>");
     [
-        tile(o.beliefs.to_string(), "things Orbit believes now"),
+        tile(o.beliefs.to_string(), "memories"),
         tile(o.entities.to_string(), "people, tools and things"),
         tile(o.projects.to_string(), "projects"),
         tile(o.conversations.to_string(), "conversations and files"),
-        tile(span, "of your history"),
+        tile(span, "of history"),
         tile(o.open_reviews.to_string(), "waiting for you"),
     ]
     .concat()
@@ -401,7 +455,7 @@ pub fn stats(o: &Overview) -> String {
 pub fn points(o: &Overview) -> Vec<String> {
     let mut out = Vec::new();
     if o.beliefs == 0 {
-        out.push("Orbit holds nothing yet. Connect an AI client and talk; what you say becomes memory.".into());
+        out.push("Orbit holds nothing yet. Connect an AI app and talk; what you say becomes memory.".into());
         return out;
     }
     let count = |name: &str, list: &[(String, i64)]| list.iter().find(|(b, _)| b == name).map_or(0, |(_, n)| *n);
@@ -425,7 +479,7 @@ pub fn points(o: &Overview) -> Vec<String> {
     }
     out.push(format!("{first}."));
     out.push(format!(
-        "<b>{:.0}%</b> rests on your own words or your own files; {:.0}% was relayed by an AI without your exact words.",
+        "<b>{:.0}%</b> rests on your own words or your own files; {:.0}% was reported by an AI without your exact words.",
         pct(stated + observed, o.beliefs),
         pct(reported, o.beliefs)
     ));
@@ -494,9 +548,10 @@ pub fn cards(o: &Overview) -> String {
         .filter(|(_, n)| *n > 0)
         .map(|(b, n)| {
             format!(
-                "<i style=\"width:{:.2}%;background:{}\" title=\"{b}: {n}\"></i>",
+                "<i style=\"width:{:.2}%;background:{}\" title=\"{}: {n}\"></i>",
                 pct(*n, total),
-                basis_colour(b)
+                basis_colour(b),
+                basis_word(b)
             )
         })
         .collect();
@@ -506,9 +561,9 @@ pub fn cards(o: &Overview) -> String {
         .map(|(b, n)| {
             format!(
                 "<li><a href=\"/ui/brain?basis={b}\"><span class=dot style=\"background:{}\"></span></a>\
-                 <span class=grow><a href=\"/ui/brain?basis={b}\">{b}</a> <span class=muted>{}</span></span><b>{n}</b></li>",
+                 <span class=grow><a href=\"/ui/brain?basis={b}\">{}</a></span><b>{n}</b></li>",
                 basis_colour(b),
-                basis_meaning(b)
+                basis_word(b)
             )
         })
         .collect();
@@ -524,7 +579,7 @@ pub fn cards(o: &Overview) -> String {
         .take(8)
         .map(|(k, n)| {
             format!(
-                "<li><span style=\"min-width:7.5rem;max-width:45%\">{}</span><span class=meter><i style=\"width:{:.1}%\"></i></span><b>{n}</b></li>",
+                "<li><span class=meter-name>{}</span><span class=meter><i style=\"width:{:.1}%\"></i></span><b>{n}</b></li>",
                 esc(&kind_name(k)),
                 *n as f64 * 100.0 / top as f64
             )
@@ -541,7 +596,7 @@ pub fn cards(o: &Overview) -> String {
         .map(|(id, name, kind, n)| {
             format!(
                 "<li><span class=dot style=\"background:{}\"></span><span class=grow>\
-                 <a href=\"/ui/brain?focus={}\">{}</a> <span class=muted>{}</span></span><b>{n}</b></li>",
+                 <a href=\"/ui/brain?focus={}\">{}</a> <span class=block-note>{}</span></span><b>{n}</b></li>",
                 node_colour(kind),
                 id.simple(),
                 esc(if kind == "self" { "You" } else { name }),
@@ -558,13 +613,13 @@ pub fn cards(o: &Overview) -> String {
         .by_standing
         .iter()
         .map(|(s, n)| {
-            let meaning = match s.as_str() {
-                "confirmed" => "you said so again",
-                "unconfirmed" => "said once",
-                _ => "sources disagree",
+            let name = match s.as_str() {
+                "confirmed" => "Confirmed by you",
+                "unconfirmed" => "Said once",
+                _ => "Sources disagree",
             };
             format!(
-                "<li><span class=grow>{s} <span class=muted>{meaning}</span></span><b{}>{n}</b></li>",
+                "<li><span class=grow>{name}</span><b{}>{n}</b></li>",
                 if s == "disputed" && *n > 0 { " class=warn" } else { "" }
             )
         })
@@ -572,8 +627,8 @@ pub fn cards(o: &Overview) -> String {
     let _ = write!(
         out,
         "<div class=card><h2>How settled it is</h2><ul class=rows>{standing}\
-         <li><span class=grow>changed over time <span class=muted>older versions kept</span></span><b>{}</b></li>\
-         <li><span class=grow><a href=\"/ui/review\">waiting for your review</a></span><b>{}</b></li></ul></div>",
+         <li><span class=grow>Changed over time</span><b>{}</b></li>\
+         <li><span class=grow><a href=\"/ui/review\">Waiting for your answer</a></span><b>{}</b></li></ul></div>",
         o.changed, o.open_reviews
     );
     // Growth.
@@ -593,83 +648,72 @@ pub fn cards(o: &Overview) -> String {
             .collect();
         let _ = write!(
             out,
-            "<div class=card><h2>How it grew</h2><p class=muted style=\"margin:0;font-size:.83rem\">Beliefs by the month they became true (last 12 active months)</p><div class=months>{bars}</div></div>"
+            "<div class=card><h2>How it grew</h2><p class=block-note>Memories by the month they became true, last 12 active months</p><div class=months>{bars}</div></div>"
         );
     }
     out.push_str("</div>");
     out
 }
 
-/// Filter chips and focus breadcrumb toolbar above the canvas.
-pub fn toolbar(basis: Option<&str>, focus: Option<(&str, &str)>) -> String {
-    let mut out = String::from("<div class=brain-toolbar><div class=brain-bar>");
-    if let Some((id, name)) = focus {
-        let _ = write!(
-            out,
-            "<span class=\"chip on\">Around <b>{}</b></span>\
-             <a class=chip href=\"/ui/about/{}\">Everything about it</a>\
-             <a class=chip href=\"/ui/brain\">← Whole brain</a>",
-            esc(name),
-            esc(id)
-        );
-    }
-    let _ = write!(
-        out,
-        "<a class=\"chip{}\" href=\"/ui/brain{}\">All</a>",
-        if basis.is_none() { " on" } else { "" },
-        focus.map(|(id, _)| format!("?focus={}", query(id))).unwrap_or_default()
-    );
+/// Where the shown memories come from. One row that scrolls sideways on a phone.
+pub fn filters(basis: Option<&str>, focus: Option<&str>) -> String {
+    let link = |value: Option<&str>, label: &str, dot: String| {
+        let query: Vec<String> = [
+            value.map(|b| format!("basis={b}")),
+            focus.map(|id| format!("focus={}", query(id))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        format!(
+            "<a class=\"chip{}\" href=\"/ui/brain{}{}\"{}>{dot}{label}</a>",
+            if basis == value { " on" } else { "" },
+            if query.is_empty() { "" } else { "?" },
+            query.join("&amp;"),
+            if basis == value { " aria-current=true" } else { "" },
+        )
+    };
+    let mut out = String::from("<nav class=\"chips chips-scroll\" aria-label=\"Where memories come from\">");
+    out += &link(None, "All", String::new());
     for b in ["stated", "observed", "reported", "inferred", "assumed"] {
-        let href = match focus {
-            Some((id, _)) => format!("/ui/brain?basis={b}&amp;focus={}", query(id)),
-            None => format!("/ui/brain?basis={b}"),
-        };
-        let _ = write!(
-            out,
-            "<a class=\"chip{}\" href=\"{href}\" title=\"{}\"><span class=dot style=\"background:{}\"></span>{b}</a>",
-            if basis == Some(b) { " on" } else { "" },
-            basis_meaning(b),
-            basis_colour(b)
-        );
+        let dot = format!("<span class=dot style=\"background:{}\"></span>", basis_colour(b));
+        out += &link(Some(b), basis_word(b), dot);
     }
-    out.push_str("</div></div>");
-    out
+    out + "</nav>"
 }
 
-/// Touch-friendly quick focus pills for top connected entities (ideal on phones over Tailscale).
-pub fn focus_pills(o: &Overview, current_focus: Option<&str>, basis: Option<&str>) -> String {
+/// The things with the most memories, as shortcuts into the map.
+pub fn hubs(o: &Overview, current: Option<&str>, basis: Option<&str>) -> String {
     if o.hubs.is_empty() {
         return String::new();
     }
-    let mut out = String::from("<div class=focus-pills><span class=focus-pills-label>Focus</span>");
+    let mut out = String::from("<nav class=\"chips chips-scroll\" aria-label=\"Most connected\">");
     for (id, name, kind, n) in o.hubs.iter().take(10) {
-        let simple = id.simple().to_string();
-        let active = current_focus == Some(simple.as_str());
-        let href = match basis {
-            Some(b) => format!("/ui/brain?focus={simple}&amp;basis={b}"),
-            None => format!("/ui/brain?focus={simple}"),
-        };
-        let display = if kind == "self" { "You" } else { name.as_str() };
+        let id = id.simple().to_string();
+        let on = current == Some(id.as_str());
         let _ = write!(
             out,
-            "<a class=\"chip{}\" href=\"{href}\"><span class=dot style=\"background:{}\"></span>{} <span class=muted>{n}</span></a>",
-            if active { " on" } else { "" },
+            "<a class=\"chip{}\" href=\"/ui/brain?focus={id}{}\"><span class=dot style=\"background:{}\"></span>{} <span class=chip-count>{n}</span></a>",
+            if on { " on" } else { "" },
+            basis.map(|b| format!("&amp;basis={b}")).unwrap_or_default(),
             node_colour(kind),
-            esc(display),
+            esc(if kind == "self" { "You" } else { name }),
         );
     }
-    out.push_str("</div>");
-    out
+    out + "</nav>"
 }
 
-/// Caption bar beneath the SVG canvas.
+/// What is drawn, and how to use it.
 pub fn note(shown: usize, omitted: i64) -> String {
     let more = if omitted > 0 {
-        format!(" · {omitted} more not drawn; tap a node or focus pill to narrow")
+        format!(", {omitted} more not drawn")
     } else {
         String::new()
     };
-    format!("<div class=brain-note>{shown} beliefs drawn{more} · Scroll canvas on mobile · Tap a link to inspect</div>")
+    format!(
+        "<p class=block-note>{shown} {}{more}. Tap a circle to see what connects to it.</p>",
+        if shown == 1 { "memory" } else { "memories" }
+    )
 }
 
 #[cfg(test)]

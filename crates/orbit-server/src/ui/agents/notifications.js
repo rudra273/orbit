@@ -1,3 +1,4 @@
+// Alerts for this browser: subscribe, test and turn off.
 (() => {
   "use strict";
   const panel = document.getElementById("push-panel");
@@ -7,18 +8,18 @@
   let registration, key, subscription, enabled = false, busy = false;
 
   async function api(action) {
-    const body = new URLSearchParams({action, csrf:document.getElementById("agent-compose").elements.csrf.value});
+    const body = new URLSearchParams({action, csrf: panel.dataset.csrf});
     if (subscription) body.set("subscription", JSON.stringify(subscription));
-    const response = await fetch("/ui/agents/push", {method:"POST", body, signal:AbortSignal.timeout(35000)});
-    if (response.redirected || [401,403].includes(response.status)) throw Error("Sign in again to manage notifications.");
-    if (!response.ok) throw Error("Could not update notifications. Check your connection and reopen this panel.");
+    const response = await fetch("/ui/agents/push", {method: "POST", body, signal: AbortSignal.timeout(35000)});
+    if (response.redirected || [401, 403].includes(response.status)) throw Error("Sign in again to manage notifications.");
+    if (!response.ok) throw Error("Could not update notifications. Check your connection and reload this page.");
     return response.json();
   }
 
   function show(on) {
     enabled = on;
     toggle.hidden = false;
-    toggle.textContent = on ? "Turn off" : "Enable notifications";
+    toggle.textContent = on ? "Turn off" : "Turn on";
     test.hidden = !on;
     status.textContent = on ? "On for this device" : "Off for this device";
   }
@@ -34,34 +35,36 @@
     } finally { busy = toggle.disabled = test.disabled = false; }
   }
 
-  document.getElementById("push-close").onclick = () => panel.close();
-  for (const button of document.querySelectorAll("[data-notifications]")) {
-    button.onclick = () => {
-      const drawer = document.getElementById("agents-drawer");
-      if (drawer.matches(":popover-open")) drawer.hidePopover();
-      panel.showModal();
-      perform(async () => {
-        test.hidden = toggle.hidden = true;
-        if (location.protocol !== "https:") {
-          status.textContent = "Open Orbit using its private HTTPS address to enable alerts.";
-          return;
-        }
-        if (!("serviceWorker" in navigator) || !window.PushManager || !window.Notification ||
-            (/iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches)) {
-          status.textContent = "On iPhone or iPad, use Share → Add to Home Screen, then open Orbit from that icon. On Android, try Chrome.";
-          return;
-        }
-        status.textContent = "Checking this device…";
-        await navigator.serviceWorker.register("/ui/agent-worker.js", {scope:"/ui/agents"});
-        registration = await Promise.race([navigator.serviceWorker.ready, new Promise((_,reject) =>
-          setTimeout(() => reject(Error("Registration timed out. Reopen this panel to retry.")), 12000))]);
-        subscription = await registration.pushManager.getSubscription();
-        const result = await api(subscription ? "status" : "key");
-        key = Uint8Array.from(atob(result.key.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0));
-        show(result.enabled);
+  // The worker serves Agents pages only, so `serviceWorker.ready` never settles on this page.
+  // Wait for the registration itself instead.
+  function activated(reg) {
+    if (reg.active) return reg;
+    const worker = reg.installing || reg.waiting;
+    return new Promise((resolve, reject) => {
+      setTimeout(() => reject(Error("Registration timed out. Reload this page to retry.")), 12000);
+      worker.addEventListener("statechange", () => {
+        if (worker.state === "activated") resolve(reg);
+        if (worker.state === "redundant") reject(Error("Could not register alerts. Reload this page to retry."));
       });
-    };
+    });
   }
+
+  perform(async () => {
+    if (location.protocol !== "https:") {
+      status.textContent = "Open Orbit at its private HTTPS address to turn on alerts.";
+      return;
+    }
+    if (!("serviceWorker" in navigator) || !window.PushManager || !window.Notification ||
+        (/iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches)) {
+      status.textContent = "On iPhone or iPad, use Share → Add to Home Screen, then open Orbit from that icon. On Android, try Chrome.";
+      return;
+    }
+    registration = await activated(await navigator.serviceWorker.register("/ui/agent-worker.js", {scope: "/ui/agents"}));
+    subscription = await registration.pushManager.getSubscription();
+    const result = await api(subscription ? "status" : "key");
+    key = Uint8Array.from(atob(result.key.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+    show(result.enabled);
+  });
 
   toggle.onclick = () => perform(async () => {
     if (enabled) {
@@ -77,7 +80,7 @@
       await subscription.unsubscribe();
       subscription = null;
     }
-    subscription = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:key});
+    subscription = await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: key});
     await api("enable");
     show(true);
   });

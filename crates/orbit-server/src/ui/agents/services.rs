@@ -122,7 +122,7 @@ async fn review(s: &AppState, session: &Session, f: &Form) -> Result<String> {
         };
     let mut items = inventory(&p).await?;
     let mut body = format!(
-        "<header class=page-head><div><p class=eyebrow>Local Docker · {}</p><h1>Project services</h1></div><a href='/ui/settings/projects'>Projects</a></header>",
+        "<header class=page-head><div><h1>Project services</h1><p class=block-note>Docker containers for {}</p></div><a class='button btn-ghost' href='/ui/settings/projects'>Projects</a></header>",
         esc(&p.name)
     );
     if let Some(t) = ticket {
@@ -152,9 +152,9 @@ async fn review(s: &AppState, session: &Session, f: &Form) -> Result<String> {
             esc(&t.target.name)
         );
     }
-    body += "<p>Check dependencies first. Starting runs the existing container entrypoint. Stopping sends TERM and may interrupt work. Confirm one container within 60 seconds.</p>";
+    body += "<p>First check what else uses it. <b>Start</b> runs the container again as it was set up. <b>Stop</b> asks it to quit, which can interrupt work. Confirm one at a time, within 60 seconds.</p>";
     if items.is_empty() {
-        body += "<p>No matching containers. Check saved service names and the Compose folder.</p>";
+        body += "<p>No matching containers. Check the service names saved for this folder.</p>";
     }
     let mut pending = manager.pending.lock().unwrap();
     pending.retain(|_, t| t.expires > Instant::now() && t.session != session.id);
@@ -162,7 +162,7 @@ async fn review(s: &AppState, session: &Session, f: &Form) -> Result<String> {
     for target in items {
         let key = Uuid::new_v4();
         body += &format!(
-            "<form class=panel action='/ui/agents/services' method=post><input type=hidden name=csrf value='{}'><input type=hidden name=project value=\"{}\"><input type=hidden name=ticket value='{key}'><h2>{}</h2><p>{} · {} · {}</p><button>Confirm {}</button></form>",
+            "<form class='block card' action='/ui/agents/services' method=post><input type=hidden name=csrf value='{}'><input type=hidden name=project value=\"{}\"><input type=hidden name=ticket value='{key}'><h2>{}</h2><p>{} · {} · {}</p><button>Confirm {}</button></form>",
             esc(&session.csrf),
             esc(&p.name),
             esc(&target.service),
@@ -193,10 +193,10 @@ pub(super) async fn handle(State(s): State<Arc<AppState>>, headers: HeaderMap, R
         return security::verify();
     }
     match review(&s, &session, &f).await {
-        Ok(body) => render_layout(&s, "Projects", &session, &body).await,
+        Ok(body) => Screen::setting("Agent folders").render(&s, &body).await,
         Err(_) => failure(
             StatusCode::CONFLICT,
-            "Check Docker, agent activity and the current container state. Reopen Projects for a fresh review before retrying.",
+            "Could not do that. Check that Docker is running and no agent is working in this folder. Then open Agent folders and try again.",
         ),
     }
 }

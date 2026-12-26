@@ -25,13 +25,13 @@ fn authenticator(s: &AppState) -> Option<Webauthn> {
 
 pub(super) fn control(s: &AppState, h: &HeaderMap, register: bool) -> String {
     if authenticator(s).is_none() {
-        return "<div class=callout>Passkeys require Orbit’s private HTTPS address. Turn on <strong>Mobile access (Tailscale)</strong> below or in My Mac.</div>"
+        return "<div class=callout>Passkeys require Orbit’s private HTTPS address. Turn on <strong>Phone access</strong> under Mac first.</div>"
             .into();
     }
     let issuer = s.active_issuer();
     if local(h) && issuer.starts_with("https://") {
         if register {
-            return "<a class=button href='/ui/setup'>Create passkey on this Mac</a>".into();
+            return "<a class=\"button btn-tonal\" href='/ui/setup'>Create passkey on this Mac</a>".into();
         }
         return format!(
             "<a class=\"button btn-lg btn-block\" href='{}/ui/login'>Sign in with passkey</a>",
@@ -39,7 +39,7 @@ pub(super) fn control(s: &AppState, h: &HeaderMap, register: bool) -> String {
         );
     }
     if register {
-        "<button type=button data-key=register>Add passkey</button>".into()
+        "<button type=button class=btn-tonal data-key=register>Add passkey</button>".into()
     } else {
         "<button type=button class=\"btn-lg btn-block\" data-key=login>Sign in with passkey</button>".into()
     }

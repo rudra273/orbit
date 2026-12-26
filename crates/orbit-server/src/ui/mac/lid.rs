@@ -1,6 +1,9 @@
 //! The web process never runs sudo. A root-owned LaunchDaemon enforces
 //! limits independently and restores sleep when this socket goes away.
-use super::{AppState, Arc, HeaderMap, RawForm, Redirect, Response, State, StatusCode, checked_mac, esc, stop_page};
+use super::power::Panel;
+use super::{
+    AppState, Arc, HeaderMap, RawForm, Redirect, Response, State, StatusCode, checked_mac, esc, icons, stop_page,
+};
 use axum::response::IntoResponse;
 use std::{sync::Mutex, time::Duration};
 use tokio::{
@@ -27,45 +30,42 @@ impl Lid {
     }
 }
 
-pub(super) fn panel(s: &AppState, csrf: &str) -> String {
+pub(super) fn panel(s: &AppState, csrf: &str) -> Panel {
     let lid = s.mac.lid.lock().unwrap();
     let status = if lid.status.is_empty() { "Off" } else { &lid.status };
-    let pill_cls = if lid.busy() { "pill ok" } else { "pill" };
     let controls = if lid.restoring {
         String::new()
     } else if lid.busy() {
-        "<div class=actions><button class=btn-danger name=action value=off>Turn off and restore sleep</button></div>"
+        "<div class=sheet-actions><button class=btn-danger name=action value=off>Turn off and restore sleep</button></div>"
             .to_owned()
     } else {
         let start = if std::path::Path::new(SOCKET).exists() {
-            "<label style=\"margin-bottom:.85rem\"><input type=checkbox name=ready value=yes required> My Mac is locked or attended and on a hard, ventilated surface.</label>\
-             <div class=actions><button name=action value=on>Start closed-lid mode</button></div>"
+            "<label><input type=checkbox name=ready value=yes required> My Mac is locked or attended and on a hard, ventilated surface.</label>\
+             <div class=sheet-actions><button name=action value=on>Start closed-lid mode</button></div>"
         } else {
             "<div class=callout>One-time Mac setup required. Run <code>make lid-install</code> in the Orbit repository and approve the administrator prompt, then refresh.</div>"
         };
         format!(
-            "<div class=mac-settings>\
-               <label>Power mode<select name=mode><option value=battery selected>Power or battery</option>\
+            "<div class=field-grid>\
+               <label>Power<select name=mode><option value=battery selected>Power or battery</option>\
                  <option value=ac>Plugged in only</option></select></label>\
                <label>Stop after<select name=minutes><option value=15>15 minutes</option>\
                  <option value=30>30 minutes</option><option value=60>1 hour</option>\
                  <option value=120>2 hours</option><option value=180>3 hours</option>\
                  <option value=240>4 hours (plugged in only)</option></select></label>\
-               <label>Battery cutoff (10–95%)<input type=number name=floor min=10 max=95 value=20 required></label>\
-               <label>Thermal cutoff (60–70 °C)<input type=number name=ceiling min=60 max=70 value=65 required></label>\
+               <label>Stop at battery level (10–95%)<input type=number name=floor min=10 max=95 value=20 required></label>\
+               <label>Stop at temperature (60–70 °C)<input type=number name=ceiling min=60 max=70 value=65 required></label>\
              </div>{start}"
         )
     };
-    format!(
-        "<section class='panel mac-awake' id=lid>\
-         <div class=panel-head><h2>Closed-lid mode</h2><span class=\"{pill_cls}\" role=status>{}</span></div>\
-         <p style=\"font-size:.88rem\">Temporarily disables system sleep. Lock your Mac before closing it — never put it in a bag while enabled.</p>\
-         <form method=post action='/ui/mac/lid'><input type=hidden name=csrf value=\"{}\">{controls}</form>\
-         <p class=muted style=\"margin-top:.85rem;font-size:.82rem\">Battery mode allows up to 3 h; plugged-in allows up to 4 h and stops on unplug. Stops automatically on high temp, missing sensors, or helper disconnect. Turn off Keep awake first. <a href='/ui/mac#lid'>Refresh status</a></p>\
-         </section>",
-        esc(status),
+    let body = format!(
+        "<div class=\"callout warn\">{}<span>Turns off system sleep for a while. Lock your Mac before closing it, and never put it in a bag while this is on.</span></div>\
+         <form class=form-stack method=post action='/ui/mac/lid'><input type=hidden name=csrf value=\"{}\">{controls}</form>\
+         <p class=field-hint>Up to 3 hours on battery, or 4 hours plugged in, stopping if you unplug. It also stops if the Mac gets hot, a sensor goes missing or its helper disconnects. Turn off Keep awake first. <a href='/ui/mac#lid'>Refresh status</a></p>",
+        icons::ALERT,
         esc(csrf)
-    )
+    );
+    Panel::new("lid", icons::MAC, "Closed-lid mode", status, &body)
 }
 
 // Codes shared with ResultCode in mac/lid.swift.

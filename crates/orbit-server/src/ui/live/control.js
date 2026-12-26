@@ -108,7 +108,10 @@
     clip.blur();
     clip.value = "";
     $("clipStatus").textContent = "";
-    $("clipPanel").hidden = true;
+    if (!$("clipPanel").hidden) {
+      $("clipPanel").hidden = true;
+      $("clipboard").focus({preventScroll:true});
+    }
   }
   $("clipboard").onclick = () => {
     if (!live?.ready || fingers.size || panel) return;
@@ -117,8 +120,10 @@
     clipBusy(false);
     $("clipStatus").textContent = "Plain text up to 32 KiB. Copy replaces the destination clipboard.";
     $("clipPanel").hidden = false;
+    $("clipClose").focus({preventScroll:true});
   };
   $("clipClose").onclick = closePanel;
+  $("clipPanel").onkeydown = event => { if (event.key === "Escape") { event.stopPropagation(); closePanel(); } };
   function validateText(text) {
     if (!text || text.includes("\0")) throw Error("Load or paste plain text first.");
     if (text.length > 32768 || new TextEncoder().encode(text).length > 32768)
@@ -275,6 +280,7 @@
       if (leftPage || document.hidden) {end();return;}
       $("viewer").hidden = false;
       $("lobby").hidden = true;
+      $("end").focus({preventScroll:true});
       await frames(session);
     } catch (err) {
       if (!session || live === session) end(err.message);

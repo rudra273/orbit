@@ -54,14 +54,10 @@ pub(super) async fn manage(State(s): State<Arc<AppState>>, h: HeaderMap, RawForm
             secret,
             claim: None,
         });
-        return html(
-            StatusCode::OK,
-            "Pair device",
+        return page::Document::new(StatusCode::OK, "Pair device").script(page::Script::Access).render(&page::card(
+            "Pair a device",
             &format!(
-                "<main class=auth-shell><div class=auth-card>\
-                 <div class=auth-card-brand>{}<span class=\"pill ok\">2 min expiry</span></div>\
-                 <h1>Pair device</h1>\
-                 <p class=muted style=\"font-size:.88rem\">Scan with your phone on Tailscale, or <a href='{}' target=_blank rel=noreferrer>open in this browser</a>. Then verify the 6-character code.</p>\
+                "<p>Scan this with your phone's camera while it is on Tailscale. The code works for two minutes. You can also <a href='{}' target=_blank rel=noreferrer>open it in this browser</a>.</p>\
                  <div class=pair-qr>{svg}</div>\
                  <div id=pair-code class=pair-code hidden></div>\
                  <p id=feedback role=status class=callout>Waiting for a device to scan…</p>\
@@ -70,13 +66,11 @@ pub(super) async fn manage(State(s): State<Arc<AppState>>, h: HeaderMap, RawForm
                    <input type=hidden name=code>\
                    <button hidden class=\"btn-lg btn-block\" name=action value=approve>Approve full owner access</button>\
                    <button class=\"secondary btn-block\" name=action value=cancel>Cancel</button>\
-                 </form>\
-                 </div></main>",
-                page::BRAND,
+                 </form>",
                 esc(&url),
                 esc(&session.csrf)
             ),
-        );
+        ));
     }
     let Some(inv) = pending
         .as_mut()
@@ -99,20 +93,14 @@ pub(super) async fn manage(State(s): State<Arc<AppState>>, h: HeaderMap, RawForm
 }
 
 pub(super) async fn screen() -> Response {
-    html(
-        StatusCode::OK,
-        "Pair device",
-        &format!(
-            "<main class=auth-shell><div class=auth-card>\
-             <div class=auth-card-brand>{}<span class=\"pill ok\">Tailscale</span></div>\
-             <h1>Connect to Orbit</h1>\
-             <div id=pair-code class=pair-code hidden></div>\
+    page::Document::new(StatusCode::OK, "Pair device")
+        .script(page::Script::Access)
+        .render(&page::card(
+            "Connect to Orbit",
+            "<div id=pair-code class=pair-code hidden></div>\
              <p id=feedback role=status class=callout>Requesting approval from your Mac…</p>\
-             <div class=auth-footer><a href='/ui/login'>Back to sign-in</a></div>\
-             </div></main>",
-            page::BRAND
-        ),
-    )
+             <div class=auth-footer><a href='/ui/login'>Back to sign-in</a></div>",
+        ))
 }
 
 pub(super) async fn exchange(State(s): State<Arc<AppState>>, h: HeaderMap, Json(f): Json<Value>) -> Response {
