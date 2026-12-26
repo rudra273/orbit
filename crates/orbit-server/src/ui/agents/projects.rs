@@ -305,7 +305,7 @@ pub(super) async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -
         <p class=lede>Choose folders on your Mac for coding agents. Changes apply to all owner devices. Removing a project keeps its files and history.</p></div>
         <a class='button secondary' href='/ui/agents?new'>New task</a></header><div class=form-stack>");
     if !session.fresh {
-        body += "<p class=callout><a href='/ui/login?verify=1'>Verify your identity</a> before changing project access.</p>";
+        body += "<p class=callout><a href='/ui/login?verify=projects'>Verify your identity</a> before changing project access.</p>";
     }
     let brain = match s.memory.projects().await {
         Ok(v) => v,

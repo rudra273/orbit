@@ -94,7 +94,7 @@ async fn render(s: &AppState, h: &HeaderMap, session: &Session) -> sqlx::Result<
         String::new()
     } else {
         format!(
-            "<div class=\"callout warn\">{}<span><a href='/ui/login?verify=1'><strong>Verify your identity</strong></a> before changing credentials, adding passkeys, or pairing a device.</span></div>",
+            "<div class=\"callout warn\">{}<span><a href='/ui/login?verify=security'><strong>Verify your identity</strong></a> before changing credentials, adding passkeys, or pairing a device.</span></div>",
             icons::ALERT
         )
     };

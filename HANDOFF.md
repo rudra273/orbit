@@ -498,4 +498,7 @@ five-minute sign-in check on starting is unchanged. Skipped when `ORBIT_PUBLIC_U
 
 - Verified: unit test for save, reload, retry and stop; UI test for the not-connected state; all
   workspace, UI and JavaScript tests, fmt and clippy.
-- Not verified: the real tunnel coming back after a restart of the installed service.
+- Fixed with it: verifying your identity always ended on the home page, so mobile access looked
+  started when it was not. `security::landing` now returns to the page that asked.
+- Verified live: after a restart of the installed service, the tailnet address answered again in
+  about a second, with no new sign-in on the Mac. Not verified: a Tailscale outage or a reboot.

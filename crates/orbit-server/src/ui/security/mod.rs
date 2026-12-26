@@ -195,7 +195,24 @@ pub(super) async fn create(
     Ok((value, age))
 }
 
+/// Where to go after verifying, so the owner lands on the action that asked for it. Only these
+/// names are accepted, never a path from the request.
+fn landing(name: Option<&String>) -> Option<&'static str> {
+    Some(match name?.as_str() {
+        "live" => "/ui/live",
+        "mac" => "/ui/mac#mobile",
+        "security" => "/ui/settings/security",
+        "projects" => "/ui/settings/projects",
+        _ => return None,
+    })
+}
+
 pub(crate) fn verify() -> Response {
+    verify_for("1")
+}
+
+/// Ask for a recent sign-in, then return to the page `name` stands for in [`landing`].
+pub(crate) fn verify_for(name: &str) -> Response {
     html(
         StatusCode::FORBIDDEN,
         "Verify your identity",
@@ -204,9 +221,10 @@ pub(crate) fn verify() -> Response {
              <div class=auth-card-brand>{}<span class=\"pill warn\">Step-up check</span></div>\
              <h1>Verify your identity</h1>\
              <p class=muted>Sign in again to confirm it’s you, then retry this action within five minutes.</p>\
-             <div class=actions style=\"margin-top:1.1rem\"><a class=\"button btn-lg btn-block\" href='/ui/login?verify=1'>Verify now</a></div>\
+             <div class=actions style=\"margin-top:1.1rem\"><a class=\"button btn-lg btn-block\" href='/ui/login?verify={}'>Verify now</a></div>\
              </div></main>",
-            page::BRAND
+            page::BRAND,
+            esc(name)
         ),
     )
 }
@@ -269,10 +287,11 @@ pub(super) async fn login_page(State(s): State<Arc<AppState>>, h: HeaderMap, Que
         )
     };
     let live = q.get("verify").is_some_and(|v| v == "live");
-    let destination = if live {
-        "<input type=hidden name=destination value=live>"
-    } else {
-        ""
+    let destination = match (q.get("verify"), landing(q.get("verify"))) {
+        (Some(name), Some(path)) => {
+            format!("<input type=hidden name=destination value={name} data-next=\"{path}\">")
+        }
+        _ => String::new(),
     };
     let (heading, subtitle) = if live && !first {
         (
@@ -354,12 +373,7 @@ pub(super) async fn login(State(s): State<Arc<AppState>>, h: HeaderMap, RawForm(
         f.contains_key("remember"),
         method,
         None,
-        Redirect::to(if f.get("destination").is_some_and(|v| v == "live") {
-            "/ui/live"
-        } else {
-            "/ui"
-        })
-        .into_response(),
+        Redirect::to(landing(f.get("destination")).unwrap_or("/ui")).into_response(),
     )
     .await
 }

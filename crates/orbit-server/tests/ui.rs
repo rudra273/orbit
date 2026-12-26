@@ -1738,6 +1738,20 @@ async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
     let (status, headers, _) = send(&app, post("/ui/live", cookie, &[("csrf", &csrf), ("action", "start")])).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(headers["x-orbit-verify"], "live");
+    state.tailscale.configure_loopback("127.0.0.1:8787".parse().unwrap());
+    // Verifying from the mobile access panel returns to it, with the start button ready.
+    let (_, _, page) = send(&app, get("/ui/mac", cookie)).await;
+    assert!(page.contains("/ui/login?verify=mac") && !page.contains("value=on>Start mobile access"));
+    let (_, _, login) = send(&app, get("/ui/login?verify=mac", cookie)).await;
+    assert!(login.contains(r#"name=destination value=mac data-next="/ui/mac#mobile""#));
+    for (destination, expected) in [("mac", "/ui/mac#mobile"), ("//evil.example", "/ui")] {
+        let fields = [("owner_key", OWNER_KEY), ("destination", destination)];
+        let (_, headers, _) = send(&app, post("/ui/login", None, &fields)).await;
+        assert_eq!(headers[header::LOCATION], expected);
+        let verified = headers[header::SET_COOKIE].to_str().unwrap().split(';').next();
+        let (_, _, page) = send(&app, get("/ui/mac", verified)).await;
+        assert!(page.contains("value=on>Start mobile access"));
+    }
     let (_, _, login) = send(&app, get("/ui/login?verify=live", cookie)).await;
     assert!(login.contains("name=destination value=live"));
     let (_, headers, _) = send(

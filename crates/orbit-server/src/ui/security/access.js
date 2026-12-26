@@ -41,8 +41,8 @@
         id, credential: credential.toJSON(), csrf, remember: document.querySelector('#remember')?.checked
       });
       if (!result.ok) throw Error();
-      const live = action === 'login' && document.querySelector('[name=destination]')?.value === 'live';
-      location.replace(action === 'register' ? '/ui/settings/security' : live ? '/ui/live' : '/ui');
+      const next = document.querySelector('[name=destination]')?.dataset.next;
+      location.replace(action === 'register' ? '/ui/settings/security' : next || '/ui');
     } catch {
       feedback.textContent = setup ? 'Passkey setup did not finish. Try again or return to sign-in.' : adding ? 'Could not add a passkey. Verify your identity again or check for an existing key.' : 'Sign-in cancelled or unavailable. Try again or use another method.';
     } finally { key.disabled = false; }

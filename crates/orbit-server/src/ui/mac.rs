@@ -395,7 +395,11 @@ async fn toggle_mobile(State(s): State<Arc<AppState>>, headers: HeaderMap, RawFo
         Err(response) => return *response,
     };
     if !session.fresh {
-        return super::security::verify();
+        return super::security::verify_for(if fields.get("return").is_some_and(|v| v == "security") {
+            "security"
+        } else {
+            "mac"
+        });
     }
     let back = if fields.get("return").is_some_and(|v| v == "security") {
         "/ui/settings/security#mobile"
@@ -435,6 +439,8 @@ pub(super) fn mobile_panel(s: &AppState, headers: &HeaderMap, session: &super::S
     use crate::tailscale::Status;
     let csrf = esc(&session.csrf);
     let ret = format!("<input type=hidden name=return value=\"{}\">", esc(return_to));
+    // Verifying ends on the page with this panel, where the next step is.
+    let next = esc(return_to);
     match s.mobile_status() {
         Status::Managed(origin) => {
             let ui_url = format!("{origin}/ui");
@@ -444,7 +450,7 @@ pub(super) fn mobile_panel(s: &AppState, headers: &HeaderMap, session: &super::S
                      <button name=action value=new>Pair device (QR)</button></form>"
                 )
             } else {
-                "<a class=\"button secondary\" href='/ui/login?verify=1'>Verify to pair or stop</a>".to_string()
+                format!("<a class=\"button secondary\" href='/ui/login?verify={next}'>Verify to pair or stop</a>")
             };
             format!(
                 "<section id=mobile class=panel>\
@@ -493,7 +499,9 @@ pub(super) fn mobile_panel(s: &AppState, headers: &HeaderMap, session: &super::S
             let control = if !can_start {
                 "<p class=muted style=\"font-size:.85rem\">Open Orbit locally on your Mac at <code>http://127.0.0.1:8787</code> to toggle Tailscale mobile access.</p>".to_string()
             } else if !session.fresh {
-                "<div class=actions><a class=button href='/ui/login?verify=1'>Verify identity to start mobile access</a></div>".to_string()
+                format!(
+                    "<div class=actions><a class=button href='/ui/login?verify={next}'>Verify identity to start mobile access</a></div>"
+                )
             } else {
                 format!(
                     "<form method=post action='/ui/mac/mobile'><input type=hidden name=csrf value=\"{csrf}\">{ret}\
