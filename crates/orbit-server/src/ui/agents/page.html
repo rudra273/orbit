@@ -18,7 +18,7 @@
         </div>
       </div>
       <div class="agents-header-right">
-        <a class="tag" href="/ui/agents?history" id="agent-browse">Past chats</a>
+        <a class="tag" href="/ui/agents?history" id="agent-browse">Sessions</a>
         <a href="/ui/settings/projects" class="tag" id="agent-manage">Projects</a>
         <button type="button" class="secondary btn-sm" id="agent-desktop" hidden title="Open on Mac"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><span>Open on Mac</span></button>
         <a class="icon-btn agents-new-mobile" href="/ui/agents?new" aria-label="New task">{plus_ico}</a>
@@ -35,20 +35,29 @@
           <h2>Choose a project</h2>
           <p>Add a trusted Mac folder or enable this agent in <a href="/ui/settings/projects">Projects</a>.</p>
         </div>
+        <section id="agent-overview" hidden aria-label="Orbit sessions">
+          <div class="session-heading"><strong id="agent-count"></strong><a id="agent-from-mac" href="/ui/agents?history">Continue from Mac</a></div>
+          <div id="agent-providers" aria-label="Filter by provider"></div>
+          <p id="agent-count-detail" class="muted"></p>
+        </section>
+        <section id="agent-dashboard" hidden>
+          <h2 class="agents-list-label">Active in Orbit</h2>
+          <nav id="agent-running" aria-label="Running tasks"></nav>
+        </section>
         <section id="agent-history" hidden>
+          <div class="session-heading"><h2>Saved on Mac</h2><button type="button" class="secondary" id="agent-all-projects">All projects</button></div>
+          <button type="button" class="secondary" id="agent-check-mac">Check Mac processes</button>
+          <p id="agent-processes" class="muted" role="status"></p>
           <p class="muted" id="agent-history-hint"></p>
-          <input type="search" id="agent-filter" aria-label="Search chats" placeholder="Search by title" hidden>
+          <input type="search" id="agent-filter" aria-label="Search chats" placeholder="Search title, project or agent" hidden>
           <p id="agent-history-status" role="status" class="muted"></p>
           <div id="agent-results"></div>
         </section>
         <div class="actions" id="agent-services" hidden><button class="secondary" type="button" id="agent-start-services">Prepare startup</button><a id="agent-review-services" href="/ui/activity">Review shutdown</a></div>
-        <section id="agent-dashboard" hidden>
-          <h2 class="agents-list-label">Active tasks</h2>
-          <nav id="agent-running" aria-label="Running tasks"></nav>
-        </section>
+
 
         <section id="agent-recent" hidden>
-          <h2>Recent tasks</h2>
+          <h2>Recent in Orbit</h2>
           <nav id="agent-recent-list" aria-label="Recent tasks"></nav>
         </section>
         <div id="agent-intro" class="agents-intro" hidden>

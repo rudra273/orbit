@@ -79,6 +79,7 @@ async fn browse(agents: &Agents, fields: super::super::Form) -> Result<Value> {
         provider,
         edit: fields.get("mode").is_some_and(|v| v == "edit"),
         thread: None,
+        updated: 0,
         title: String::new(),
         status: "Ready".into(),
         events: vec![],
@@ -127,6 +128,7 @@ async fn browse(agents: &Agents, fields: super::super::Form) -> Result<Value> {
                 .any(|c| c.provider == provider && c.thread.as_deref() == Some(thread)),
             "Session already linked to a different folder."
         );
+        chat.updated = row.updated;
         chat.title = row.title;
         chat.thread = Some(row.thread);
         if chat.events.is_empty() {

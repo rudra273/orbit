@@ -308,6 +308,7 @@ mod tests {
             run: Uuid::new_v4(),
             provider: Provider::Codex,
             thread: None,
+            updated: 0,
             edit: true,
             project: "/private".into(),
             title: "secret".into(),

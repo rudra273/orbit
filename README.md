@@ -329,7 +329,11 @@ Each turn has a one-hour limit. Keep the service and Mac awake. Orbit checkpoint
 
 ### Continue existing conversations
 
-Choose **Agents → Past chats** on desktop or phone. Select a project and agent, then search by title. Choose the desired permission mode before opening an external chat. Opening it saves a recent text preview locally in Orbit without sending a prompt. Send a follow-up to resume the original provider session. A chat marked **In Orbit** opens its existing local conversation and keeps its previous mode. Avoid sending turns from two clients to the same session at once.
+Open **Agents** on desktop or phone. The live count includes Orbit turns that are running, awaiting approval or stopping. Queued work is separate. Tap Codex, Claude Code or Antigravity to filter the list. Open an active conversation to monitor its progress or respond to approvals. The latest six available inactive Orbit conversations appear under **Recent in Orbit**.
+
+Choose **Sessions → Saved on Mac** to browse all allowed providers for the selected project. Tap **All projects** for a wider search. Orbit checks up to two project and provider combinations concurrently, shows partial failures and sorts by the provider's update time. Search by title, project or agent. **Check Mac processes** counts unassigned CLI process names separately. Helpers and idle clients may appear, and Orbit cannot attach to an arbitrary live terminal. Finish work in that client before sending a follow-up from Orbit.
+
+The combined view opens new previews in read-only mode for Codex and Claude Code and review mode for Antigravity. Select a single provider to choose a different mode. Opening it saves a recent text preview locally in Orbit without sending a prompt. Send a follow-up to resume the original provider session. A chat marked **In Orbit** opens its existing local conversation and keeps its previous mode. Avoid sending turns from two clients to the same session at once.
 
 History is limited to enabled project folders and allowed agents. Orbit reads matching non-archived Codex threads via the app server, Claude Code project transcripts under `~/.claude/projects`, and sessions listed by Antigravity CLI over ACP. Antigravity App and IDE-only chats and Claude web chats do not appear. The preview can omit older messages and non-text activity. The provider retains the underlying thread and must still have it available to resume.
 

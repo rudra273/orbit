@@ -90,6 +90,8 @@ struct Chat {
     project: PathBuf,
     edit: bool,
     thread: Option<String>,
+    #[serde(default)]
+    updated: i64,
     title: String,
     status: String,
     events: Vec<Event>,
@@ -211,6 +213,7 @@ impl Agents {
         if let Some(chat) = chats.iter_mut().find(|c| c.run == run) {
             let previous = task.pending.len();
             task.progress = chrono::Utc::now().timestamp();
+            chat.updated = task.progress;
             f(chat, &mut task.pending);
             if chat.status == "Stopping" {
                 task.pending.clear();
@@ -245,6 +248,7 @@ impl Agents {
             if let Some(message) = error {
                 chat.add("Error", &message, None);
             }
+            chat.updated = chrono::Utc::now().timestamp();
             chat.status = status.into();
             if let Some(push) = &self.push
                 && status != "Stopped"
@@ -299,6 +303,7 @@ impl Agents {
                 project,
                 edit: fields.get("mode").is_some_and(|m| m == "edit"),
                 thread: None,
+                updated: 0,
                 title: prompt.chars().take(72).collect(),
                 status: String::new(),
                 events: vec![],
@@ -324,6 +329,7 @@ impl Agents {
         }
         chat.run = Uuid::new_v4();
         chat.status = "Running".into();
+        chat.updated = chrono::Utc::now().timestamp();
         if count == 0 {
             chat.add("You", prompt, None);
         } else {
@@ -586,6 +592,7 @@ async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view
             json!({"id":c.id,"title":c.title,"status":c.status,
             "project":project.map(|p|p.name.clone()).unwrap_or_else(||project_label(&c.project)),
             "usage":c.reported_usage(),"provider":c.provider,"edit":c.edit,"active":active.is_some(),
+            "updated":c.updated,"since":active.map(|a|a.since),"resumable":c.thread.is_some(),
             "pending":active.map_or(0,|a|a.pending.len()),
             "available":project.is_some_and(|p|p.enabled && p.allowed.contains(&c.provider))})
         })

@@ -471,6 +471,25 @@ async fn action(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
+// A CLI process may be waiting for input, a helper or an unassigned Orbit child.
+// Never promote a process match to a live conversation or expose its command line.
+fn agent_processes(snap: &Snapshot) -> BTreeMap<&'static str, usize> {
+    let mut counts = BTreeMap::new();
+    for job in &snap.jobs {
+        if job.task.is_some() {
+            continue;
+        }
+        let provider = match job.name.to_ascii_lowercase().as_str() {
+            "codex" => "codex",
+            "claude" => "claude",
+            "agy" | "antigravity" => "antigravity",
+            _ => continue,
+        };
+        *counts.entry(provider).or_default() += 1;
+    }
+    counts
+}
+
 async fn update(s: &Arc<AppState>, csrf: &str, f: Form) -> Result<Value> {
     let m = &s.mac.monitor;
     let action = f.get("action").context("action")?.as_str();
@@ -479,6 +498,12 @@ async fn update(s: &Arc<AppState>, csrf: &str, f: Form) -> Result<Value> {
             let mut h = m.state.lock().unwrap();
             h.prefs(s)?;
             h.samples.retain(|p| p.at > now() - 86400);
+        }
+        "agent-processes" => {
+            sample(s, None, false).await?;
+            let h = m.state.lock().unwrap();
+            let snap = h.last.as_ref().context("inventory")?;
+            return Ok(json!({"at":snap.at,"truncated":snap.truncated,"processes":agent_processes(snap)}));
         }
         "refresh" => sample(s, None, false).await?,
         "enable" => {
@@ -871,6 +896,22 @@ mod tests {
             count: 0,
         }
     }
+    #[test]
+    fn cli_matches_exclude_managed_jobs_and_unrelated_processes() {
+        let mut s = Snapshot::default();
+        for name in ["codex", "claude", "agy", "antigravity", "node", "codex-helper", "codex"] {
+            s.jobs.push(Job {
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+        s.jobs.last_mut().unwrap().task = Some(Uuid::new_v4());
+        assert_eq!(
+            agent_processes(&s),
+            BTreeMap::from([("codex", 1), ("claude", 1), ("antigravity", 2)])
+        );
+    }
+
     #[test]
     fn descendants_go_to_nearest_live_turn_and_reused_pid_is_excluded() {
         let mut s = Snapshot {
