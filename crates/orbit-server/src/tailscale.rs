@@ -3,6 +3,9 @@
 //! Spawns `tailscale serve --https=<port> http://127.0.0.1:<port>` as a supervised child
 //! process (`kill_on_drop(true)`), mirroring `mac/mobile.py` without requiring a separate
 //! terminal session.
+//!
+//! Turning mobile access on is remembered, so [`MobileAccess::keep`] brings it back after a restart
+//! or a Tailscale outage until the owner turns it off.
 
 use serde_json::Value;
 use std::{
@@ -21,6 +24,7 @@ use tokio::{
 const MACOS_TAILSCALE_APP: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 const CMD_TIMEOUT: Duration = Duration::from_secs(6);
 const READY_TIMEOUT: Duration = Duration::from_secs(14);
+const CHECK_EVERY: Duration = Duration::from_secs(20);
 
 struct ActiveTunnel {
     origin: String,
@@ -32,6 +36,17 @@ pub struct MobileAccess {
     listener: Mutex<Option<SocketAddr>>,
     tunnel: Mutex<Option<ActiveTunnel>>,
     busy: tokio::sync::Mutex<()>,
+    memory: Mutex<Memory>,
+}
+
+/// The owner's saved choice.
+#[derive(Default)]
+struct Memory {
+    file: Option<PathBuf>,
+    /// This Mac's tailnet host while mobile access is meant to be on.
+    host: Option<String>,
+    /// Why it is not up yet.
+    problem: Option<String>,
 }
 
 /// Snapshot of Tailscale mobile access state for rendering in the UI.
@@ -41,6 +56,8 @@ pub enum Status {
     Off,
     /// Managed live by `orbit-server` (started from the UI).
     Managed(String),
+    /// Turned on, but not reachable at the moment. Orbit keeps trying.
+    Waiting(String),
     /// Configured externally at startup (e.g. `make mobile` or `ORBIT_PUBLIC_URL=https://...`).
     External(String),
 }
@@ -74,13 +91,102 @@ impl MobileAccess {
         } else if configured_issuer.starts_with("https://") {
             Status::External(configured_issuer.to_string())
         } else {
-            Status::Off
+            let memory = self.memory.lock().unwrap();
+            match memory.host {
+                Some(_) => Status::Waiting(
+                    memory
+                        .problem
+                        .clone()
+                        .unwrap_or_else(|| "Connecting to Tailscale.".into()),
+                ),
+                None => Status::Off,
+            }
+        }
+    }
+
+    /// Load the saved choice. Returns the tailnet host when mobile access was left on.
+    pub fn configure(&self, file: PathBuf) -> Option<String> {
+        let host = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|saved| saved["host"].as_str().map(str::to_owned))
+            .filter(|host| is_valid_ts_host(host));
+        let mut memory = self.memory.lock().unwrap();
+        memory.file = Some(file);
+        memory.host = host.clone();
+        host
+    }
+
+    fn remember(&self, origin: &str) -> std::io::Result<()> {
+        let host = origin.trim_start_matches("https://");
+        let host = host.split(':').next().unwrap_or(host).to_owned();
+        let mut memory = self.memory.lock().unwrap();
+        if let Some(file) = &memory.file {
+            let dir = file.parent().unwrap_or(Path::new("."));
+            std::fs::create_dir_all(dir)?;
+            let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+            serde_json::to_writer(&mut temp, &serde_json::json!({ "host": host }))?;
+            temp.persist(file)?;
+        }
+        memory.host = Some(host);
+        memory.problem = None;
+        Ok(())
+    }
+
+    fn forget(&self) -> std::io::Result<()> {
+        let mut memory = self.memory.lock().unwrap();
+        memory.host = None;
+        memory.problem = None;
+        match memory.file.as_ref().map(std::fs::remove_file) {
+            Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Turn mobile access on until [`Self::disable`].
+    pub async fn enable(&self) -> Result<String, String> {
+        let _guard = self.busy.lock().await;
+        let origin = self.start().await?;
+        self.remember(&origin)
+            .map_err(|e| format!("Mobile access is on, but it will not come back after a restart: {e}"))?;
+        Ok(origin)
+    }
+
+    /// Turn mobile access off, and keep it off.
+    pub async fn disable(&self) -> Result<(), String> {
+        // Forget first: a restore that is waiting for `busy` checks again once it has it.
+        let forgotten = self.forget();
+        self.stop().await;
+        forgotten.map_err(|e| format!("Mobile access is off, but it may come back after a restart: {e}"))
+    }
+
+    /// Bring the tunnel up if the owner left it on and it is down.
+    async fn restore(&self) {
+        let _guard = self.busy.lock().await;
+        if self.memory.lock().unwrap().host.is_none() || self.active_origin().is_some() {
+            return;
+        }
+        let problem = self.start().await.err();
+        let mut memory = self.memory.lock().unwrap();
+        if let Some(problem) = &problem
+            && memory.problem.as_ref() != Some(problem)
+        {
+            tracing::warn!(%problem, "Mobile access is not up yet");
+        }
+        memory.problem = problem;
+    }
+
+    /// Keep the owner's choice in effect. Tailscale can connect long after Orbit starts.
+    pub async fn keep(&self) {
+        loop {
+            self.restore().await;
+            tokio::time::sleep(CHECK_EVERY).await;
         }
     }
 
     /// Starts `tailscale serve --https=<port> http://127.0.0.1:<port>` and waits for `/healthz`.
-    pub async fn start(&self) -> Result<String, String> {
-        let _guard = self.busy.lock().await;
+    /// The caller holds `busy`.
+    async fn start(&self) -> Result<String, String> {
         if let Some(origin) = self.active_origin() {
             return Ok(origin);
         }
@@ -171,7 +277,7 @@ impl MobileAccess {
             ));
         }
 
-        tracing::info!(origin = %origin, "Tailscale mobile access enabled from UI");
+        tracing::info!(origin = %origin, "Tailscale mobile access enabled");
         *self.tunnel.lock().unwrap() = Some(ActiveTunnel {
             origin: origin.clone(),
             child,
@@ -179,7 +285,7 @@ impl MobileAccess {
         Ok(origin)
     }
 
-    /// Cleanly terminates the managed `tailscale serve` child process.
+    /// Cleanly terminates the managed `tailscale serve` child process. The saved choice stays.
     pub async fn stop(&self) {
         let _guard = self.busy.lock().await;
         let active = self.tunnel.lock().unwrap().take();
@@ -296,6 +402,36 @@ mod tests {
         assert!(!is_valid_ts_host("bad..tail.ts.net"));
         assert!(!is_valid_ts_host("bad host.ts.net"));
         assert!(!is_valid_ts_host("mac.ts.net:8787"));
+    }
+
+    #[tokio::test]
+    async fn the_choice_survives_a_restart_until_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mobile.json");
+        let first = MobileAccess::default();
+        assert_eq!(first.configure(file.clone()), None);
+        assert_eq!(first.status("http://127.0.0.1:8787"), Status::Off);
+        // A failed attempt is not remembered. There is no loopback listener here.
+        assert!(first.enable().await.is_err());
+        assert!(!file.exists());
+        first.remember("https://mac.tail1.ts.net:8787").unwrap();
+        // Stopping for a restart keeps the choice.
+        first.stop().await;
+
+        let next = MobileAccess::default();
+        assert_eq!(next.configure(file.clone()).as_deref(), Some("mac.tail1.ts.net"));
+        next.restore().await;
+        let Status::Waiting(problem) = next.status("http://127.0.0.1:8787") else {
+            panic!("the choice was lost");
+        };
+        assert!(problem.contains("loopback"));
+        next.disable().await.unwrap();
+        next.restore().await;
+        assert_eq!(next.status("http://127.0.0.1:8787"), Status::Off);
+        assert_eq!(MobileAccess::default().configure(file.clone()), None);
+
+        std::fs::write(&file, r#"{"host":"evil.example.com"}"#).unwrap();
+        assert_eq!(MobileAccess::default().configure(file), None);
     }
 
     #[test]

@@ -1708,6 +1708,22 @@ async fn mobile_toggle_enforces_local_fresh_owner_boundaries(pool: PgPool) {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION], "/ui/settings/security#mobile");
 
+    // A choice saved before a restart shows as on, and turning it off removes it.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mobile.json");
+    std::fs::write(&file, r#"{"host":"mac.tail1.ts.net"}"#).unwrap();
+    state.tailscale.configure(file.clone());
+    let (_, _, page) = send(&app, get("/ui/mac", cookie)).await;
+    assert!(page.contains("Not connected") && page.contains("Stop mobile access"));
+    let off = [("csrf", csrf.as_str()), ("action", "off")];
+    assert_eq!(
+        send(&app, post("/ui/mac/mobile", cookie, &off)).await.0,
+        StatusCode::SEE_OTHER
+    );
+    assert!(!file.exists());
+    let (_, _, page) = send(&app, get("/ui/mac", cookie)).await;
+    assert!(page.contains("Off · Local only"));
+
     // Stale session requires step-up verification.
     let mut tx = orbit_core::access::db::system(&pool, T, &orbit_core::Access::Owner)
         .await

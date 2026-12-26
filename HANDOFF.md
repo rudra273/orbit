@@ -488,3 +488,14 @@ conversations" describes the behaviour. Nothing is committed.
   approvals and stop since chats are filed by project; the new page wording in a browser.
 - Limits: a Codex turn waiting for approval in another app looks like a working one; Orbit can
   stop an outside session only for Claude.
+
+## Continuation: mobile access is remembered (2026-12-26)
+
+The owner asked to verify once instead of after every restart. `orbit-server/src/tailscale.rs`
+saves the choice in `~/.config/orbit/mobile-<tenant>.json` when mobile access starts, and `keep`
+restores the tunnel every 20 seconds if it is down. **Stop mobile access** deletes the file. The
+five-minute sign-in check on starting is unchanged. Skipped when `ORBIT_PUBLIC_URL` is HTTPS.
+
+- Verified: unit test for save, reload, retry and stop; UI test for the not-connected state; all
+  workspace, UI and JavaScript tests, fmt and clippy.
+- Not verified: the real tunnel coming back after a restart of the installed service.

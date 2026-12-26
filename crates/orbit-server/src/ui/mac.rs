@@ -410,7 +410,7 @@ async fn toggle_mobile(State(s): State<Arc<AppState>>, headers: HeaderMap, RawFo
                     "Start Tailscale mobile access directly on the Mac running Orbit.",
                 );
             }
-            match s.tailscale.start().await {
+            match s.tailscale.enable().await {
                 Ok(_) => Redirect::to(back).into_response(),
                 Err(msg) => stop_page(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -419,10 +419,14 @@ async fn toggle_mobile(State(s): State<Arc<AppState>>, headers: HeaderMap, RawFo
                 ),
             }
         }
-        Some("off") => {
-            s.tailscale.stop().await;
-            Redirect::to(back).into_response()
-        }
+        Some("off") => match s.tailscale.disable().await {
+            Ok(()) => Redirect::to(back).into_response(),
+            Err(msg) => stop_page(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not save this change",
+                &format!("<div class=\"callout danger\">{}</div>", esc(&msg)),
+            ),
+        },
         _ => failure(StatusCode::BAD_REQUEST, "Unknown mobile access action."),
     }
 }
@@ -445,7 +449,7 @@ pub(super) fn mobile_panel(s: &AppState, headers: &HeaderMap, session: &super::S
             format!(
                 "<section id=mobile class=panel>\
                    <div class=panel-head><div><h2>Mobile access (Tailscale)</h2>\
-                     <p class=panel-sub>Private HTTPS tunnel running on your tailnet. Local MCP stays active.</p></div>\
+                     <p class=panel-sub>Private HTTPS tunnel running on your tailnet. It comes back after a restart until you stop it.</p></div>\
                      <span class=\"pill ok\"><span class=tag-dot aria-hidden=true></span>On · Tailscale HTTPS</span></div>\
                    <p style=\"margin-bottom:.75rem\">Phone &amp; remote URL: <a href=\"{url}\"><code>{url}</code></a></p>\
                    <div class=actions>\
@@ -456,6 +460,19 @@ pub(super) fn mobile_panel(s: &AppState, headers: &HeaderMap, session: &super::S
                    </div>\
                  </section>",
                 url = esc(&ui_url),
+            )
+        }
+        Status::Waiting(problem) => {
+            format!(
+                "<section id=mobile class=panel>\
+                   <div class=panel-head><div><h2>Mobile access (Tailscale)</h2>\
+                     <p class=panel-sub>Turned on. Orbit keeps trying until it connects or you stop it.</p></div>\
+                     <span class=\"pill warn\">Not connected</span></div>\
+                   <p style=\"margin-bottom:.75rem\">{}</p>\
+                   <form method=post action='/ui/mac/mobile'><input type=hidden name=csrf value=\"{csrf}\">{ret}\
+                     <div class=actions><button class=btn-danger-soft name=action value=off>Stop mobile access</button></div></form>\
+                 </section>",
+                esc(&problem)
             )
         }
         Status::External(origin) => {
@@ -486,7 +503,7 @@ pub(super) fn mobile_panel(s: &AppState, headers: &HeaderMap, session: &super::S
             format!(
                 "<section id=mobile class=panel>\
                    <div class=panel-head><div><h2>Mobile access (Tailscale)</h2>\
-                     <p class=panel-sub>Start a private Tailscale HTTPS endpoint directly from Orbit — no terminal needed.</p></div>\
+                     <p class=panel-sub>Start a private Tailscale HTTPS endpoint directly from Orbit. It stays on after restarts until you stop it.</p></div>\
                      <span class=pill>Off · Local only</span></div>\
                    {control}\
                  </section>"

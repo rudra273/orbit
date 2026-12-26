@@ -59,6 +59,18 @@ async fn main() -> anyhow::Result<()> {
     state.ui.local_port = local_addr.port();
     state.tailscale.configure_loopback(local_addr);
     let mut allowed_hosts = config.allowed_hosts;
+    // Tailscale may still be starting, so the host saved with the choice is accepted as well.
+    if local_addr.ip().is_loopback()
+        && let Some(home) = std::env::var_os("HOME")
+        && let Some(host) = state.tailscale.configure(
+            std::path::Path::new(&home)
+                .join(".config/orbit")
+                .join(format!("mobile-{}.json", config.tenant_id)),
+        )
+        && !allowed_hosts.contains(&host)
+    {
+        allowed_hosts.push(host);
+    }
     if local_addr.ip().is_loopback()
         && let Some(ts_host) = orbit_server::tailscale::detect_tailnet_host().await
         && !allowed_hosts.iter().any(|h| h == &ts_host)
@@ -100,6 +112,11 @@ async fn main() -> anyhow::Result<()> {
     ));
     let state = Arc::new(state);
     orbit_server::ui::activity::restore(&state);
+    // With an HTTPS public URL, something else provides the tunnel.
+    if !state.issuer.starts_with("https://") {
+        let state = state.clone();
+        tokio::spawn(async move { state.tailscale.keep().await });
+    }
     let router = routes::router(state.clone(), allowed_hosts);
     tracing::info!("orbit listening on {} as {}", config.bind, config.public_url);
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
