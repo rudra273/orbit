@@ -2758,6 +2758,7 @@ dependencies = [
  "orbit-core",
  "orbit-embed",
  "orbit-formation",
+ "orbit-graph",
  "orbit-index",
  "orbit-ledger",
  "orbit-memory",

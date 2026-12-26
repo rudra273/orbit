@@ -112,6 +112,9 @@ pub struct SearchResult {
     pub related: Vec<Related>,
     /// The intent the graph walk used: fact, episode, evolution, rationale, associative or project.
     pub intent: orbit_graph::Intent,
+    /// A compact evidence preview. Full records above remain authoritative.
+    pub woven: String,
+    pub omitted: usize,
 }
 
 /// Something connected to the matches, found by spreading activation.
@@ -134,12 +137,48 @@ struct DenseRun {
     space_id: String,
 }
 
+/// Rank only records already visible to this caller. Keep provenance at every resolution.
+fn preview(slot: &crate::slot::SlotAnswer, hits: &[Hit], budget: usize) -> orbit_memory::weave::Woven {
+    use orbit_memory::weave::{Piece, weave};
+    let mut pieces = vec![];
+    for b in slot.beliefs.iter().chain(&slot.path).take(50) {
+        let tag = format!("[{} · {} · {} · {}]", b.id, b.basis, b.standing, b.lifecycle);
+        let statement = format!("{tag} {}", b.text);
+        let source = b
+            .sources
+            .first()
+            .map(|s| format!(" · {} · {}", s.evidence_id, s.quote))
+            .unwrap_or_default();
+        pieces.push(Piece {
+            id: b.id.clone(),
+            facets: vec![b.subject.clone(), b.predicate.clone()],
+            importance: 1.,
+            stable: true,
+            renderings: [
+                format!("{tag} {}", clip(&b.text, 200).0),
+                statement.clone(),
+                statement + &source,
+            ],
+        });
+    }
+    for (i, h) in hits.iter().enumerate() {
+        let tag = format!("[raw · {} · {} · {}]", h.author, h.at.date_naive(), h.evidence_id);
+        pieces.push(Piece {
+            id: h.evidence_id.clone(),
+            facets: vec![h.conversation.clone().unwrap_or_else(|| h.evidence_id.clone())],
+            importance: 0.55 / (i + 1) as f32,
+            stable: false,
+            renderings: [120, 400, 1500].map(|n| format!("{tag} {}", clip(&h.text, n).0)),
+        });
+    }
+    weave(&pieces, budget)
+}
+
 impl Recall {
     /// Ranked search: by meaning when an embedding space is active, and by words, fused.
     pub async fn search(&self, request: &SearchRequest) -> Result<SearchResult, RecallError> {
         let limit = request.limit.clamp(1, MAX_LIMIT) as usize;
-        let lexical = self.lexical(request).await?;
-        let dense = self.dense(&request.query).await?;
+        let (lexical, dense) = tokio::try_join!(self.lexical(request), self.dense(&request.query))?;
         let embedded = match &dense {
             Some(run) => self.embedded(&run.space_id, &lexical).await?,
             None => Default::default(),
@@ -206,7 +245,10 @@ impl Recall {
         let related = self
             .related(&request.query, &slot, &hits, intent, request.as_of)
             .await?;
+        let preview = preview(&slot, &hits, 1200);
         Ok(SearchResult {
+            woven: preview.text,
+            omitted: preview.omitted,
             status,
             channels,
             beliefs: slot.beliefs,

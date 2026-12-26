@@ -28,10 +28,12 @@ pub enum Scope {
     /// Extraction and consolidation tasks, drawn only from what the grant can see.
     #[serde(rename = "orbit:learn")]
     Learn,
+    #[serde(rename = "orbit:activity")]
+    Activity,
 }
 
 impl Scope {
-    pub const ALL: [Scope; 7] = [
+    pub const ALL: [Scope; 8] = [
         Scope::Context,
         Scope::Recall,
         Scope::Exact,
@@ -39,6 +41,7 @@ impl Scope {
         Scope::Write,
         Scope::Correct,
         Scope::Learn,
+        Scope::Activity,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -50,6 +53,7 @@ impl Scope {
             Scope::Write => "orbit:write",
             Scope::Correct => "orbit:correct",
             Scope::Learn => "orbit:learn",
+            Scope::Activity => "orbit:activity",
         }
     }
 

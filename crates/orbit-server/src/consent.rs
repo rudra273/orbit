@@ -100,6 +100,11 @@ pub fn page(
     } else {
         ""
     };
+    let telemetry = if v.scopes.contains(orbit_auth::Scope::Activity) {
+        "<label><input type=checkbox name=activity> Share measured agent status, CPU and RAM for allowed projects (read only)</label>"
+    } else {
+        ""
+    };
     let controls = match csrf {
         None => {
             let recovery = if local {
@@ -116,7 +121,7 @@ pub fn page(
             )
         }
         Some(token) => format!(
-            "<fieldset><legend>What it may do</legend><div class=radio-cards>{profiles}</div></fieldset>\
+            "<fieldset><legend>What it may do</legend><div class=radio-cards>{profiles}</div>{telemetry}</fieldset>\
              <fieldset><legend>What it may see</legend>{project_boxes}\
              <div class=form-stack style=\"gap:.55rem\">\
                <label><input type=checkbox name=all_projects> All projects, including future ones</label>\

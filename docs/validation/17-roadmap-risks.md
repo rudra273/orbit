@@ -4,6 +4,8 @@
 
 ## 1. Phases
 
+See the [next feature plan](18-activity-plan.md) for the December product review, remaining Brain work and proposed releases for Mac and agent monitoring.
+
 Priorities follow the brief: the brain, then connectivity, then the interface, then autonomy. Connectivity and a minimal interface start early because the brain cannot be evaluated without real use. Durations are rough estimates for one or two engineers.
 
 ```mermaid

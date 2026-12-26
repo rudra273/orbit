@@ -88,21 +88,29 @@ pub fn spread(graph: &Graph, seeds: &[(u32, f32)], intent: Intent, at: DateTime<
                 || (n.valid_from.is_none_or(|f| f <= at) && n.valid_to.is_none_or(|t| at < t))
                 || intent == Intent::Evolution)
     };
+    let mut edges = Vec::new();
     while let Some(u) = queue.pop_front() {
         let r = residue.get(&u).copied().unwrap_or(0.0);
-        let edges: Vec<_> = graph.edges[u as usize]
-            .iter()
-            .filter(|e| walkable(e.to))
-            .map(|e| {
-                (
-                    e.to,
-                    theta(intent, e.kind) * e.weight * graph.nodes[e.to as usize].trust,
-                )
-            })
-            .filter(|(_, w)| *w > 0.0)
-            .collect();
+        // No node can meet the push threshold below epsilon. Avoid rescanning
+        // high-degree neighborhoods when a duplicate queue entry has no work.
+        if r < EPSILON {
+            continue;
+        }
+        edges.clear();
+        edges.extend(
+            graph.edges[u as usize]
+                .iter()
+                .filter(|e| walkable(e.to))
+                .map(|e| {
+                    (
+                        e.to,
+                        theta(intent, e.kind) * e.weight * graph.nodes[e.to as usize].trust,
+                    )
+                })
+                .filter(|(_, w)| *w > 0.0),
+        );
         let out: f32 = edges.iter().map(|(_, w)| w).sum();
-        if r <= 0.0 || r < EPSILON * out.max(1.0) {
+        if r < EPSILON * out.max(1.0) {
             continue;
         }
         residue.insert(u, 0.0);
@@ -112,7 +120,7 @@ pub fn spread(graph: &Graph, seeds: &[(u32, f32)], intent: Intent, at: DateTime<
             *kept.entry(u).or_default() += flow;
             continue;
         }
-        for (v, w) in edges {
+        for &(v, w) in &edges {
             *residue.entry(v).or_default() += flow * w / out;
             queue.push_back(v);
         }
@@ -203,6 +211,26 @@ mod tests {
         assert!(how[&older] > how[&reason]);
         assert_eq!(intent_in("Why did we pick Postgres?"), Intent::Rationale);
         assert_eq!(intent_in("How did Heron's database change?"), Intent::Evolution);
+    }
+
+    #[test]
+    fn associations_retrieve_cross_project_links_only_for_relevant_intent() {
+        for question in [
+            "Which projects are related?",
+            "What connects these two apps?",
+            "Find similar work",
+        ] {
+            let mut g = Graph::default();
+            let seed = node(&mut g, NodeKind::Belief);
+            let linked = node(&mut g, NodeKind::Belief);
+            let unrelated = node(&mut g, NodeKind::Belief);
+            g.link(seed, linked, EdgeKind::Associated, 1.);
+            let results = spread(&g, &[(seed, 1.)], intent_in(question), Utc::now());
+            assert!(results[&linked] > 0.);
+            assert!(!results.contains_key(&unrelated));
+            let facts = spread(&g, &[(seed, 1.)], Intent::Fact, Utc::now());
+            assert_eq!(facts.get(&linked).copied().unwrap_or_default(), 0.);
+        }
     }
 
     #[test]

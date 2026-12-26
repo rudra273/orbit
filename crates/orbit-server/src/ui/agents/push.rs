@@ -55,6 +55,18 @@ impl Alert {
             ..Self::new(chat, "approval")
         }
     }
+    pub(super) fn budget() -> Self {
+        Self {
+            kind: "budget",
+            ..Self::test()
+        }
+    }
+    pub(super) fn pressure() -> Self {
+        Self {
+            kind: "pressure",
+            ..Self::test()
+        }
+    }
     fn test() -> Self {
         Self {
             kind: "test",

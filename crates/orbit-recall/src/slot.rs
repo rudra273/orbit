@@ -267,6 +267,14 @@ mod tests {
     }
 
     #[test]
+    fn project_questions_accept_common_paraphrases() {
+        assert!(predicates_in("Who maintains Quill?").contains(&"lead"));
+        assert!(predicates_in("What are my pending tasks for Quill?").contains(&"intends"));
+        assert!(predicates_in("What is Heron implemented in?").contains(&"language"));
+        assert!(predicates_in("What does Asha use for its persistence layer?").contains(&"database"));
+    }
+
+    #[test]
     fn first_values_are_asked_for_in_words() {
         assert_eq!(when_in("Which database did Quill start out on?", None), When::First);
         assert_eq!(when_in("What language was Ember first written in?", None), When::First);

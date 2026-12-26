@@ -4,7 +4,7 @@
     <a class="button btn-block agents-new-btn" href="/ui/agents?new">{plus_ico}<span>New task</span></a>
     <a class="button secondary" href="/ui/agents?history">Past chats</a>
     <button type="button" class="secondary" data-notifications>Notifications</button>
-    <div class="agents-list-label">Tasks</div>
+    <a href="/ui/activity" id="agent-monitor">Activity</a><a href="/ui/pad" id="agent-pad">Prompt Pad &amp; handoff</a><div id="agent-queue-list"></div><div class="agents-list-label">Tasks</div>
     <nav id="agent-list-desktop" class="agents-list" aria-label="Task history"></nav>
   </aside>
 
@@ -41,6 +41,7 @@
           <p id="agent-history-status" role="status" class="muted"></p>
           <div id="agent-results"></div>
         </section>
+        <div class="actions" id="agent-services" hidden><button class="secondary" type="button" id="agent-start-services">Prepare startup</button><a id="agent-review-services" href="/ui/activity">Review shutdown</a></div>
         <section id="agent-dashboard" hidden>
           <h2 class="agents-list-label">Active tasks</h2>
           <nav id="agent-running" aria-label="Running tasks"></nav>
@@ -102,7 +103,7 @@
             <input hidden id="agent-photo" type="file" accept="image/*" capture="environment">
           </div>
           <label class="sr-only" for="agent-prompt" id="agent-label">Task</label>
-          <textarea id="agent-prompt" rows="2" name="prompt" required maxlength="16000" placeholder="What should the agent work on?"></textarea>
+          <textarea id="agent-prompt" rows="2" name="prompt" required maxlength="16000" placeholder="What should the agent work on?">{draft}</textarea>
           <div class="composer-bar">
             <div id="agent-settings" class="agents-settings">
               <h2>Task settings</h2>
@@ -128,6 +129,7 @@
               <p class="agents-footnote" id="agent-settings-help"></p>
               <button type="button" popovertarget="agent-settings" popovertargetaction="hide">Done</button>
             </div>
+            <button id="agent-queue" type="button" class="secondary" title="Start after other writers finish">Queue</button>
             <button id="agent-send" class="composer-send">Start task</button>
           </div>
         </form>
@@ -148,7 +150,7 @@
     <a class="button secondary" href="/ui/agents?history">Past chats</a>
     <button type="button" class="secondary" data-notifications>Notifications</button>
     <div class="agents-list-label">Tasks</div>
-    <nav id="agent-list-mobile" class="agents-list" aria-label="Task history"></nav>
+    <a id="agent-mobile-activity" href="/ui/activity">Activity</a><a id="agent-mobile-pad" href="/ui/pad">Prompt Pad &amp; handoff</a><div id="agent-mobile-queue"></div><nav id="agent-list-mobile" class="agents-list" aria-label="Task history"></nav>
   </div>
 </div>
 

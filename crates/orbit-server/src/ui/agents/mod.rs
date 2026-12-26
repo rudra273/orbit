@@ -1,7 +1,11 @@
 //! Owner-only agent conversations. A turn belongs to the server, never to a browser connection.
+mod activity;
 mod codex;
 mod history;
 mod images;
+mod queue;
+mod services;
+mod usage;
 use images::Images;
 mod interactive;
 mod projects;
@@ -33,6 +37,8 @@ pub struct Agents {
     home: PathBuf,
     file: Option<PathBuf>,
     state: Mutex<Registry>,
+    queue: Mutex<Vec<queue::Waiting>>,
+    services: services::Manager,
     push: Option<Arc<push::Push>>,
 }
 
@@ -47,6 +53,9 @@ struct Registry {
 }
 
 struct Active {
+    root: Option<(i32, String)>,
+    since: i64,
+    progress: i64,
     tx: mpsc::UnboundedSender<Control>,
     pending: Vec<Approval>,
     writer: bool,
@@ -201,6 +210,7 @@ impl Agents {
         let Some(task) = active.get_mut(&run) else { return };
         if let Some(chat) = chats.iter_mut().find(|c| c.run == run) {
             let previous = task.pending.len();
+            task.progress = chrono::Utc::now().timestamp();
             f(chat, &mut task.pending);
             if chat.status == "Stopping" {
                 task.pending.clear();
@@ -325,6 +335,9 @@ impl Agents {
         state.active.insert(
             chat.run,
             Active {
+                root: None,
+                since: chrono::Utc::now().timestamp(),
+                progress: chrono::Utc::now().timestamp(),
                 tx,
                 pending: vec![],
                 writer,
@@ -351,6 +364,8 @@ impl Chat {
         if let Some(old) = self
             .events
             .iter_mut()
+            .rev()
+            .take_while(|e| e.kind != "You")
             .find(|e| event.item.is_some() && e.item == event.item)
         {
             *old = event;
@@ -457,6 +472,8 @@ pub(super) fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/ui/agents", get(screen).post(action))
         .route("/ui/agents/state", get(snapshot))
+        .route("/ui/agents/draft", axum::routing::post(draft))
+        .route("/ui/agents/services", axum::routing::post(services::handle))
         .route("/ui/agents/push", axum::routing::post(push::handle))
         .route(
             "/ui/agent-worker.js",
@@ -519,7 +536,12 @@ async fn action(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body
         Ok(v) => v,
         Err(r) => return *r,
     };
-    let result = if fields.get("action").is_some_and(|v| v == "send") {
+    let result = if fields
+        .get("action")
+        .is_some_and(|v| v == "queue" || v == "cancel-queued")
+    {
+        queue::change(&s, &fields)
+    } else if fields.get("action").is_some_and(|v| v == "send") {
         launch_turn(&s, &fields, Images::default())
     } else if fields.get("action").is_some_and(|v| v == "open-desktop") {
         open_desktop(&s, &fields).await
@@ -550,6 +572,7 @@ async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view
     if signed_in(&s, &headers).await.is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    let queued = queue::list(&s.agents);
     let state = s.agents.state.lock().unwrap();
     if view.revision == Some(state.revision) {
         return StatusCode::NO_CONTENT.into_response();
@@ -562,7 +585,7 @@ async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view
             let project = state.projects.iter().find(|p| p.path == c.project);
             json!({"id":c.id,"title":c.title,"status":c.status,
             "project":project.map(|p|p.name.clone()).unwrap_or_else(||project_label(&c.project)),
-            "provider":c.provider,"edit":c.edit,"active":active.is_some(),
+            "usage":c.reported_usage(),"provider":c.provider,"edit":c.edit,"active":active.is_some(),
             "pending":active.map_or(0,|a|a.pending.len()),
             "available":project.is_some_and(|p|p.enabled && p.allowed.contains(&c.provider))})
         })
@@ -582,7 +605,7 @@ async fn snapshot(State(s): State<Arc<AppState>>, headers: HeaderMap, Query(view
     (
         [(header::CACHE_CONTROL, "no-store")],
         Json(
-            json!({"revision":state.revision,"chats":chats,"active":active.first(),"running":active,"projects":projects,
+            json!({"queued":queued,"revision":state.revision,"chats":chats,"active":active.first(),"running":active,"projects":projects,
         "chat":selected,"pending":pending,"saveFailed":state.save_failed}),
         ),
     )
@@ -593,6 +616,22 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
     let Some((_, session)) = signed_in(&s, &headers).await else {
         return to_login();
     };
+    compose(&s, &session, "", None).await
+}
+async fn draft(State(s): State<Arc<AppState>>, headers: HeaderMap, RawForm(body): RawForm) -> Response {
+    let (session, fields) = match checked(&s, &headers, &body).await {
+        Ok(v) => v,
+        Err(e) => return *e,
+    };
+    compose(
+        &s,
+        &session,
+        fields.get("draft").map(String::as_str).unwrap_or(""),
+        fields.get("brain").and_then(|v| Uuid::parse_str(v).ok()),
+    )
+    .await
+}
+async fn compose(s: &AppState, session: &super::Session, draft: &str, brain: Option<Uuid>) -> Response {
     let options = s
         .agents
         .state
@@ -603,8 +642,13 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
         .filter(|p| p.enabled)
         .map(|p| {
             format!(
-                "<option value=\"{}\">{}</option>",
+                "<option value=\"{}\"{}>{}</option>",
                 esc(&p.path.display().to_string()),
+                if brain.is_some() && p.brain == brain {
+                    " selected"
+                } else {
+                    ""
+                },
                 esc(&p.name)
             )
         })
@@ -613,13 +657,14 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
         include_str!("page.html"),
         csrf = esc(&session.csrf),
         options = options,
+        draft = esc(draft),
         css = include_str!("style.css"),
         menu_ico = icons::MENU,
         plus_ico = icons::PLUS,
         close_ico = icons::CLOSE,
         agents_ico = icons::AGENTS,
     );
-    render_layout(&s, "Agents", &session, &body).await
+    render_layout(s, "Agents", session, &body).await
 }
 
 async fn run(s: Arc<AppState>, chat: Chat, prompt: String, rx: mpsc::UnboundedReceiver<Control>, images: Images) {
@@ -663,6 +708,23 @@ mod parallel_tests {
         fields.insert("provider".into(), provider.to_owned());
         fields.insert("mode".into(), mode.to_owned());
         fields
+    }
+
+    #[test]
+    fn provider_item_ids_can_repeat_across_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let agents = Agents::default();
+        agents.state.lock().unwrap().projects.push(Project::new(path.clone()));
+        let (mut chat, _, _rx) = agents.launch(&task(&path, "codex", "read")).unwrap();
+        chat.add("Claude Code", "earlier", Some("answer-1".into()));
+        chat.add("You", "next", None);
+        chat.add("Claude Code", "partial", Some("answer-1".into()));
+        chat.add("Claude Code", "latest", Some("answer-1".into()));
+        assert_eq!(
+            chat.events.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+            ["Test", "earlier", "next", "latest"]
+        );
     }
 
     #[test]

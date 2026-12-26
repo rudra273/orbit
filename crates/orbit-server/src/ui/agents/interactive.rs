@@ -188,6 +188,7 @@ impl Turn<'_> {
                 pending.retain(|a| a.request["request_id"] != m["request_id"])
             }),
             Some("result") => {
+                self.agents.usage(self.chat, m);
                 let text = m["result"].as_str().unwrap_or_default();
                 if m["is_error"] == true || m["subtype"] != "success" {
                     bail!("Claude Code failed. Check `claude auth login` on the Mac. {text}")
@@ -249,6 +250,9 @@ impl Turn<'_> {
             return Ok(Step::Continue);
         }
         let r = &m["result"];
+        if m["id"] == 4 {
+            self.agents.usage(self.chat, r);
+        }
         Ok(match m["id"].as_u64() {
             Some(1) => {
                 let mut params = json!({"cwd":self.chat.project,"mcpServers":[]});
@@ -329,6 +333,7 @@ pub(super) async fn execute(
         "Check Antigravity CLI and run ~/.local/bin/agy login on your Mac."
     };
     let mut child = command(chat).spawn().context(help)?;
+    agents.register(chat.run, child.id()).await;
     let mut input = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut turn = Turn {

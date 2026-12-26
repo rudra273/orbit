@@ -2,7 +2,7 @@
 
 Research, architecture and system design for Orbit's memory: a persistent, human-inspired memory layer that belongs to one person and is shared by every AI they use.
 
-> **Status: design, not yet built.** Nothing here has been implemented or measured. Mechanisms marked *Hypothesis* are original proposals with a test attached; figures in the evaluation and cost documents are targets and estimates. Research pass dated 2026-11-11.
+> **Status.** These documents include both proposals and implemented features. See the [product README](../README.md) for current capabilities and [roadmap](validation/17-roadmap-risks.md) for dated evaluation results. Mechanisms marked *Hypothesis* are original proposals with a test attached; figures in the evaluation and cost documents are targets and estimates. Research pass dated 2026-11-11.
 
 > **Deployment decision (2026-11-11).** Orbit is built first for its owner alone: **one brain per deployment, running in the owner's own cloud**. When it works, others get the same codebase to deploy in their cloud. A hosted service holding many people's brains is not planned for now. No memory feature is reduced for this; only fleet infrastructure is deferred. See [12 §8](system-design/12-system-design.md#8-deployment-model-and-upgrade-path).
 
@@ -85,6 +85,7 @@ Read in order for the full argument, or jump by question.
 | 15 | [Evaluation](validation/15-evaluation.md) | How to know it works |
 | 16 | [Cost and scale](validation/16-cost-and-scale.md) | What it costs; what breaks first |
 | 17 | [Roadmap and risks](validation/17-roadmap-risks.md) | Order of work, risks, open questions |
+| 18 | [Activity and cleanup plan](validation/18-activity-plan.md) | Proposed Mac, Agents and Brain releases |
 | — | [References](references.md) | Sources |
 
 ## Where each requested deliverable lives

@@ -414,7 +414,13 @@ async fn decide(State(state): State<Arc<AppState>>, headers: HeaderMap, RawForm(
         .clamp(1, MAX_GRANT_DAYS);
     let spec = GrantSpec {
         profile,
-        scopes: profile.scopes().intersect(&v.scopes),
+        scopes: Scopes::new(
+            profile
+                .scopes()
+                .iter()
+                .chain(one("activity").map(|_| orbit_auth::Scope::Activity)),
+        )
+        .intersect(&v.scopes),
         projects: if all_projects { None } else { Some(chosen) },
         include_general: one("include_general").is_some(),
         ceiling: one("ceiling")

@@ -7,6 +7,7 @@
 //! here is their own word: corrections and confirmations are `user_direct` evidence
 //! ([`orbit_memory::Memory::correct_as_owner`]), so a confirmed inference becomes `stated`.
 
+pub mod activity;
 pub mod agents;
 mod assets;
 mod backups;
@@ -19,6 +20,7 @@ pub(crate) mod icons;
 pub mod live;
 pub mod mac;
 pub(crate) mod mac_pair;
+mod pad;
 pub mod page;
 pub mod security;
 pub mod session;
@@ -46,6 +48,8 @@ pub fn router() -> Router<Arc<AppState>> {
         .merge(agents::router())
         .merge(security::router())
         .merge(mac::router())
+        .merge(activity::router())
+        .merge(pad::router())
         .merge(live::router())
         .merge(chat::router())
         .merge(clients::router())
@@ -187,6 +191,7 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
             && !is_agents
             && !is_chat
             && !is_mac
+            && !matches!(title, "Activity" | "Prompt Pad")
             && !title.starts_with("Connected clients")
             && !title.starts_with("Backups")
             && !title.starts_with("Embeddings")
@@ -197,8 +202,15 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     let is_security = title == "Security";
     let is_embeddings = title.starts_with("Embeddings");
     let is_backups = title.starts_with("Backups");
-    let is_more_active =
-        is_projects || is_home || is_review || is_search || is_clients || is_security || is_embeddings || is_backups;
+    let is_more_active = matches!(title, "Activity" | "Prompt Pad")
+        || is_projects
+        || is_home
+        || is_review
+        || is_search
+        || is_clients
+        || is_security
+        || is_embeddings
+        || is_backups;
 
     let review_badge = if meta.reviews > 0 {
         format!("<span class=\"nav-badge urgent\">{}</span>", meta.reviews)
@@ -246,6 +258,8 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
         nav_link("/ui", icons::HOME, "Home", is_home, ""),
         nav_link("/ui/chat", icons::CHAT, "Chat", is_chat, ""),
         nav_link("/ui/agents", icons::AGENTS, "Agents", is_agents, agents_dot),
+        nav_link("/ui/pad", icons::CHAT, "Prompt Pad", title == "Prompt Pad", ""),
+        nav_link("/ui/activity", icons::MAC, "Activity", title == "Activity", ""),
         nav_link("/ui/brain", icons::BRAIN, "Brain", is_brain, ""),
         nav_link("/ui/review", icons::REVIEW, "Review", is_review, &review_badge),
         nav_link("/ui/live", icons::MAC, "Orbit Live", false, ""),
@@ -276,6 +290,8 @@ pub(super) fn workspace_with(status: StatusCode, title: &str, s: &Session, meta:
     };
 
     let more_items = [
+        sheet_link("/ui/pad", icons::CHAT, "Prompt Pad", title == "Prompt Pad", ""),
+        sheet_link("/ui/activity", icons::MAC, "Activity", title == "Activity", ""),
         sheet_link("/ui/live", icons::MAC, "Orbit Live", false, ""),
         sheet_link("/ui", icons::HOME, "Home", is_home, ""),
         "<div class=sheet-section>Memory</div>".to_string(),

@@ -18,6 +18,7 @@ pub(super) async fn execute(
     let mut child = command(&chat.project)
         .spawn()
         .context("Cannot start codex app-server. Check the Mac's PATH and Codex installation")?;
+    agents.register(chat.run, child.id()).await;
     let input = child.stdin.take().unwrap();
     let output = child.stdout.take().unwrap();
     let result = drive(agents, chat, prompt, rx, input, output, images).await;
@@ -267,12 +268,15 @@ async fn drive(
             continue;
         }
         match method {
+            "thread/tokenUsage/updated" => agents.usage(chat, p),
             "item/agentMessage/delta" => agents.update(chat.run, |chat, _| {
                 let id = p["itemId"].as_str().map(str::to_owned);
                 let mut text = chat
                     .events
                     .iter()
-                    .find(|e| e.item == id)
+                    .rev()
+                    .take_while(|e| e.kind != "You")
+                    .find(|e| id.is_some() && e.item == id)
                     .map(|e| e.text.clone())
                     .unwrap_or_default();
                 text.push_str(p["delta"].as_str().unwrap_or_default());

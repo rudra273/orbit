@@ -8,6 +8,8 @@ Use [My Mac over Tailscale](#my-mac-over-tailscale) to check Mac health and answ
 
 The design is in [docs/](docs/README.md).
 
+Use [Activity](#activity-and-cleanup) for Mac resources and [Prompt Pad](#prompt-pad) to prepare a task with project memory. See the [implementation notes](docs/validation/18-activity-plan.md) for coverage and remaining validation.
+
 ## Status
 
 **Phase 0 (floor and yardstick):** built, with its evaluation harness (invariants and OrbitBench baselines). What remains needs the owner: the dogfood questions and daily use.
@@ -56,6 +58,8 @@ make run
 
 Sign in and open **Backups → Download backup** to save a PostgreSQL archive. You can take a backup during normal use. The archive contains private memory. Store it securely and keep the displayed `ORBIT_TENANT_ID` alongside it. Store deployment secrets separately. `make run` uses the PostgreSQL tools in the local Compose service. Other deployments need `pg_dump` on the server and a database login that can dump all Orbit tables.
 
+To rehearse a restore on a local Docker engine, run `python3 evals/invariants/restore/verify.py orbit-backup.dump "$ORBIT_TENANT_ID"` with a trusted UI backup and the local `pgvector/pgvector:pg18-trixie` image. The check uses an isolated container with temporary in-memory storage. Allow enough RAM for the expanded database. It checks for sources in the selected tenant, evidence hashes, failed migrations and excluded owner state. Compare the printed counts with the source. This does not test application sign-in or AI access.
+
 For a move, select **Pause writes** before taking your final backup. Orbit lets in-flight memory changes finish, then pauses new changes and indexing while browsing and search remain available. The pause survives a restart on the source. **Resume writes** turns ingestion and indexing back on. Retry any imports or capture that failed during the pause.
 
 Restore the downloaded archive into an empty PostgreSQL 18 database with pgvector while the destination Orbit server is stopped. On a new PostgreSQL cluster, create the restricted role with `CREATE ROLE orbit_client NOLOGIN NOBYPASSRLS;`, then grant membership to the destination Orbit database login, for example `GRANT orbit_client TO orbit;`. Restore as the destination database owner to keep the archive’s table privileges, using `pg_restore --exit-on-error --single-transaction --no-owner --dbname=orbit orbit-backup.dump` with the destination connection settings. Start Orbit with the saved tenant ID. The restored instance starts with writes active. If the public URL changes, reconnect your MCP clients to the new address.
@@ -91,6 +95,10 @@ Instead of re-running the import, Claude Code can send each turn as it finishes.
 The hook reads the transcript Claude Code names and stores only new turns. A failure is printed and never blocks the agent. For Codex, run `make import` on a schedule for now.
 
 ## Projects
+
+In **Settings → Projects**, save the comma-separated Compose service names for an enabled project and select **Review Docker services**. Orbit matches existing containers by exact project folder and service. Confirm one start or graceful stop within 60 seconds after review. Starting executes the existing entrypoint. A stop sends TERM only, so check the state again if shutdown is slow or a restart policy applies. Finish active agent runs first.
+
+Project memory summaries quote visible user turns from up to four recent episodes. Each excerpt carries a date and evidence handle. Connected clients should submit consolidation judgments under the same client name within 15 minutes. After expiry, request fresh work.
 
 In a repository, bind it once, then write its brief as `AGENTS.md` whenever you like:
 
@@ -242,6 +250,33 @@ Send shows **Thinking** while Orbit fetches context and waits for the model. Bot
 
 PostgreSQL stores completed chats and their retrieved excerpts separately from long-term memory. They are included in backups. Chat cannot run commands or add beliefs. Each message accepts up to 4,000 characters and each chat holds up to 60 replies. Use **New chat** to start fresh or **Delete chat** to remove a conversation from the live database. Earlier backups retain their copies.
 
+## Prompt Pad
+
+Open [Prompt Pad](http://127.0.0.1:8787/ui/pad) with a full owner session. On mobile use **More**. Select an existing Brain project to preview its brief, open intentions, latest checkpoints and recent episode excerpts. You can edit the context or remove it before generation. Choose **No project memory** to work from a draft alone. Project settings can link an agent folder to a Brain project. Check the destination when several folders belong to one project.
+
+1. Enter rough notes and choose Improve prompt, Correct English, Plan implementation, Write handoff or Review Mac activity.
+2. Pick local Ollama or a configured OpenRouter model. A hosted request requires approval each time. It shares the project name, draft and edited context. Check for secrets before sharing. Orbit uses the same model configuration as Chat.
+3. Edit the result, copy it or open it in Agents. Review the selected folder, provider and permissions before starting a task. Opening the composer does not run it. Drafts and results are transient. **Save handoff to Brain** records the reviewed output as an agent checkpoint after confirmation.
+
+**Saved prompts and templates** provides feature, debugging and daily briefing drafts. Select a Brain project, review its context and choose **Daily briefing** to prepare an on-demand summary. Generation still requires a separate click. **Save draft** stores a local copy under the selected project, with a separate list for drafts without a project. **Show saved prompts** lets you reuse, favorite or delete entries. The local library holds up to 500 explicitly saved prompts. It lives outside Brain backups in the account's Orbit configuration directory. Review for secrets before saving.
+
+From an enabled agent conversation, **Prompt Pad & handoff** uses the title, the latest turn’s reported file changes, recognized check commands and their statuses, and the last agent reply. Command events omit arguments. Agent replies may contain sensitive text. Review the draft before sharing. Check events depend on provider support and a completed command alone does not establish test coverage.
+
+Refresh Activity before opening a handoff to include observed TCP listeners for the project folder. Measurements expire after 330 seconds. A listener in the same folder might belong to other work. **Review without AI** opens an editable copy that you can copy, transfer to Agents or explicitly save to the selected Brain project without sending it to a model.
+
+## Activity and cleanup
+
+Open [Activity](http://127.0.0.1:8787/ui/activity) on desktop or through **More** on mobile. Use a full owner session. Limited My Mac pairings cannot inspect this inventory. **Refresh** makes one local measurement. **Enable** starts the server's five-minute sampler, including when the browser is closed. It does not wake the Mac. By default restarting Orbit pauses collection and clears samples. **Resume after restart** opts into storing up to 288 host readings locally and restarting checks whenever Orbit starts. The macOS LaunchAgent runs Orbit at login when installed. **Pause** removes the saved history and disables automatic resumption. Process details, per-turn metrics and names stay out of the activity archive. **Clear history** pauses collection and removes snapshots. No GitHub Actions or model calls run on a timer.
+
+- The daily report and charts use up to 288 scheduled checks over 24 hours. Gaps and short tasks can be missed. Alerts use existing Agents Web Push subscriptions and require two consecutive elevated memory pressure readings. Two normal readings rearm alerts. Unavailable pressure readings cannot trigger alerts.
+- Inspect active turns, CPU, estimated RAM, compressed memory, swap, thermals and listening TCP ports. Some counters may be unavailable. Process RSS includes shared pages. Per-process CPU uses 100% per core. Agent totals walk visible descendants of a verified root. A quiet turn is a reason to inspect progress.
+- Group local owner processes by TTY or enabled project, including detached processes, or filter by port. Orbit checks working folders for attribution without exposing them in the inventory. No shell history, argument strings, environment, terminal output or remote SSH jobs are collected.
+- **History** shows sampled RAM, CPU, swap, compressed RAM and temperature. Choose an active run to see its attributed RSS or CPU. Missing measurements leave gaps.
+- **Ask Orbit** opens an editable report in Prompt Pad. Review project context, sample age and service dependencies. Suggestions are advisory. **Keep today** hides a suggestion for 24 hours and **Later** for 30 minutes, subject to new samples. Protection rules persist in the per-tenant activity settings file beside agent preferences. Outside enabled projects they apply by executable name.
+- Use the task's existing Stop for managed turns. Activity allows individual termination requests for eligible standalone development workers without visible children while no managed task is active. Reconfirm within one minute. A fresh check validates the worker before requesting termination. Unsaved work can be lost. The last 50 approval outcomes remain in server memory. The older My Mac panel also blocks stops during agent work and conservatively respects protected executable names.
+
+For connected clients, link folders in **Projects** and explicitly enable read-only agent metrics when granting OAuth access with `orbit:activity`. Default profiles exclude this scope. The `orbit_activity` tool returns only recent measurements for currently running, linked turns in allowed projects at work sensitivity. It cannot enumerate unrelated processes, return host totals or stop jobs.
+
 ## Control coding agents from Orbit
 
 In new or resumed Codex, Claude Code, and Antigravity chats, choose **＋ Image**, use **Camera** on mobile, or paste a screenshot into the prompt. Tap a preview to remove it. Sending images without text asks for a description. Attach up to five images. The browser converts supported raster files up to 25 MB each to JPEG, up to 2048 pixels on the longest edge and 5 MB each after conversion.
@@ -265,6 +300,16 @@ The server looks for executables on its PATH and also checks `~/.local/bin/agy`.
 Open **Projects** from Agents or **More → Projects** on your phone. In **Discover projects**, check the trusted repositories to enable and choose **Add selected projects**. The list includes direct Git folders under `~/projects` that are not already enabled. Orbit validates the full selection before saving. The batch enables all three agents with Codex in read-only mode by default. Use **Manage** to change those settings or **Add project** for an individual folder with a custom name, allowed agents, default agent and starting mode. Save after signing in or verifying within five minutes. Mobile registration accepts folders beneath `~/projects` and suggests immediate Git repositories. Open Orbit directly on the Mac to add other folders. The project selection refers to the agent’s working directory, independent of memory search.
 
 Changes apply without restarting. Settings are stored locally under `~/.config/orbit/agents/`. Removing a project disables launches and follow-ups for that folder and preserves files and past conversations. Finish its running tasks first. The optional colon-separated `ORBIT_CODEX_PROJECTS` variable still supplies initial folders on startup. A folder removed in the UI stays disabled across restarts until you add it again.
+
+### Queue and project services
+
+Use **Queue** on a new text task to start it automatically once conflicting writers finish. Orbit rechecks permissions and the project folder before dispatch. Cancel from the task list. Pending tasks are held in memory and disappear on server restart. Attachments and follow-ups use normal Send.
+
+In **Projects**, set a RAM threshold in MiB per folder. Zero disables it. Activity sums visible process RSS attributed to each project. Shared pages can inflate this estimate. Enable alerts and subscribe to notifications to receive a generic warning after two consecutive over-budget readings. A sustained growth hint requires three successive increases totaling at least 256 MiB for the same tracked process. It is a reason to investigate and cannot establish a leak.
+
+Agents shows the latest numeric usage reported by the provider when available. Codex thread totals and turn-level counts are labeled separately. Claude cost appears only when its result supplies USD. Missing data is left blank. These figures are partial and should not be summed as an invoice.
+
+In **Projects**, set comma-separated development service names. **Prepare startup** creates an editable request for the selected agent to inspect the project and propose commands. **Review shutdown** opens Activity filtered to the project. Review each job individually.
 
 ### Manage concurrent tasks
 

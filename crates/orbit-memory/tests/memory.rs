@@ -726,6 +726,13 @@ async fn similar_names_are_judged_and_linked_without_merging(pool: PgPool) {
         .unwrap()
         .expect("a pair of names");
     assert_eq!(task.kind, "entity");
+    assert!(memory.next_consolidation("other").await.unwrap().is_none());
+    assert!(
+        memory
+            .complete_consolidation(&task.task_id, "other", &[])
+            .await
+            .is_err()
+    );
     let names: Vec<&str> = task.pairs[0].iter().map(|s| s.text.as_str()).collect();
     assert!(
         names.contains(&"Postgres") && names.contains(&"PostgreSQL 18"),

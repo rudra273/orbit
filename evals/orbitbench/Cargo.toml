@@ -11,6 +11,7 @@ chrono.workspace = true
 clap.workspace = true
 evalkit.workspace = true
 orbit-core.workspace = true
+orbit-graph.workspace = true
 orbit-embed = { workspace = true, features = ["testing"] }
 orbit-formation.workspace = true
 orbit-index.workspace = true

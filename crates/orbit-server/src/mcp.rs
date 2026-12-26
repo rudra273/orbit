@@ -55,6 +55,7 @@ pub struct OrbitMcp {
 /// The scopes a tool call needs. `orbit_project` binding is a write.
 pub fn tool_scopes(tool: &str, arguments: &serde_json::Value) -> Scopes {
     let scopes: &[Scope] = match tool {
+        "orbit_activity" => &[Scope::Activity],
         "orbit_context" => &[Scope::Context],
         "orbit_recall" | "orbit_timeline" => &[Scope::Recall],
         "orbit_exact" => &[Scope::Exact],
@@ -116,6 +117,18 @@ impl OrbitMcp {
     /// Recall as the caller's grant sees it.
     fn recall_for(&self, principal: &Principal) -> Recall {
         self.state.recall.with_access(principal.access())
+    }
+
+    #[tool(
+        name = "orbit_activity",
+        description = "Read recent sampled CPU and RSS of live Orbit agents in granted, folder-bound projects. Empty means no visible measurements. No host or terminal access.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn activity(&self, Extension(parts): Extension<Parts>) -> Result<String, String> {
+        let p = caller(&parts, "orbit_activity", &serde_json::Value::Null)?;
+        crate::ui::activity::granted(&self.state, p.access())
+            .await
+            .map_err(|_| "Activity unavailable".into())
     }
 
     /// Search the user's recorded conversations.

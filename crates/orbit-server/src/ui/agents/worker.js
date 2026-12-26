@@ -7,19 +7,21 @@ self.addEventListener("push", event => {
     completed:"Task completed.",
     failed:"Task failed or timed out. Open Orbit for details.",
     interrupted:"Task interrupted by restart. Review before continuing.",
+    budget:"A project exceeded its RAM threshold twice. Review Activity.",
+    pressure:"Memory pressure has stayed high. Review Activity.",
     test:"Notifications are working on this device."
   };
   event.waitUntil(self.registration.showNotification(agent === "Orbit" ? agent : "Orbit · " + agent, {
     body:text[kind] || "Task updated.",
     tag:"orbit-" + run,
-    data:{chat}
+    data:{chat,kind}
   }));
 });
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
   const id = event.notification.data?.chat;
-  const target = new URL("/ui/agents", self.location.origin);
+  const target = new URL(["pressure","budget"].includes(event.notification.data?.kind)?"/ui/activity":"/ui/agents", self.location.origin);
   if (id) target.searchParams.set("id", id);
   event.waitUntil((async () => {
     const tabs = await self.clients.matchAll({type:"window", includeUncontrolled:true});

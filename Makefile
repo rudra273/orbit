@@ -30,7 +30,7 @@ check:         ## what CI runs, minus the database
 .PHONY: mac-setup mac-companion
 mac-setup:     ## build the native companion and prepare its private configuration
 	mkdir -p target
-	swiftc -O -parse-as-library mac/companion.swift mac/sensors.swift -o target/orbit-mac
+	swiftc -O -parse-as-library mac/companion.swift mac/sensors.swift mac/activity.swift -o target/orbit-mac
 	install -d -m 700 "$$HOME/.config/orbit"
 	install -m 755 target/orbit-mac "$$HOME/.config/orbit/orbit-mac"
 	@umask 077; set -C; test -e "$$HOME/.config/orbit/mac-token" || openssl rand -hex 32 > "$$HOME/.config/orbit/mac-token"

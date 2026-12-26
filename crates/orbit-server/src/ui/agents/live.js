@@ -132,7 +132,18 @@
     updateScopeHint();
     if (browsing) loadSessions();
   }
-  form.elements.project.onchange = chooseProject;
+  function serviceControls(){
+    const p=projects.find(p=>p.path===form.elements.project.value);
+    el("services").hidden=!!id||browsing||!p?.services;
+    if(!p?.services)return;
+    el("review-services").href="/ui/activity?project="+encodeURIComponent(p.name);
+    el("start-services").onclick=()=>{
+      if(promptField.value.trim()&&!confirm("Replace the current draft with a startup request?"))return;
+      promptField.value="Check the local project documentation and listening ports for "+p.services+". Show me which services are running, what would change and the exact startup commands. Wait for my confirmation before starting any missing service. Do not stop existing processes.";
+      resizePrompt();promptField.focus();
+    };
+  }
+  form.elements.project.onchange = ()=>{chooseProject();serviceControls();};
   let sessions = [], lookup = 0;
   function showMatches() {
     const q = el("filter").value.trim().toLowerCase();
@@ -329,6 +340,12 @@
       meta.textContent = [statusText, names[row.provider], row.project, modeName(row.provider, row.edit)].filter(Boolean).join(" · ");
 
       body.append(title, meta);
+      if(row.usage){
+        const usage=document.createElement("span");
+        usage.className="agent-item-meta";
+        usage.textContent=row.usage;
+        body.append(usage);
+      }
       a.append(dot, body);
       return a;
     });
@@ -440,9 +457,20 @@
     enabled = c ? !!selected?.available : data.projects.length > 0;
     el("setup").hidden = enabled;
     if (!id) syncProjects(data.projects);
+    serviceControls();
     el("desktop").hidden = !(c?.provider==="codex" && c.thread && selected?.available);
     el("manage").hidden = !!c;
     el("browse").hidden = !!c;
+    el("queue").hidden=!!id||browsing;
+    for(const list of [el("queue-list"),el("mobile-queue")]){
+      list.replaceChildren();
+      for(const row of data.queued||[]){
+        const b=document.createElement("button");
+        b.className="secondary";b.textContent=(row.failed?"Unable to start · dismiss · ":"Cancel queued · ")+row.title;
+        b.onclick=()=>post({action:"cancel-queued",queued:row.id});
+        list.append(b);
+      }
+    }
     renderTaskList(listDesktop, data.chats);
     renderTaskList(listMobile, data.chats);
     if (browsing) {
@@ -491,6 +519,11 @@
       mode.className = c.edit ? "tag warn" : "tag";
       mode.textContent = modeName(c.provider, c.edit);
       ctx.replaceChildren(proj, mode);
+      if(selected?.usage){
+        const usage=document.createElement("span");
+        usage.className="tag";usage.textContent=selected.usage;
+        ctx.append(usage);
+      }
     } else {
       ctx.replaceChildren();
     }
@@ -607,6 +640,9 @@
     el("config").hidden = el("settings").hidden = !!c;
     el("scope").hidden = form.hidden || !!c;
     el("label").textContent = c ? "Follow-up" : "Task";
+    el("monitor").href="/ui/activity"+(c?"?task="+c.id:"");
+    el("pad").href="/ui/pad"+(c?"?task="+c.id:"");
+    el("mobile-activity").href=el("monitor").href;el("mobile-pad").href=el("pad").href;
     if (c) promptField.placeholder = "Send a follow-up to " + names[c.provider] + "…";
     else updateScopeHint();
     el("send").textContent = c ? "Send" : "Start task";
@@ -677,6 +713,7 @@
       }
       if (!response.ok) throw Error(await response.text());
       const result = await response.json();
+      if(result.queued){promptField.value="";resizePrompt();revision=undefined;}
       if (result.id) {
         clearImages();
         promptField.value = "";
@@ -695,6 +732,14 @@
     }
   }
 
+  el("queue").onclick=()=>{
+    if(busy||id||browsing)return;
+    if(preparing||attachments.length)return showError("Queue supports text tasks only.");
+    if(!promptField.value.trim())return promptField.focus();
+    if(confirm("Run automatically when this project has no active writer? Pending tasks expire on restart.")){
+      post({...Object.fromEntries(new FormData(form)),action:"queue"});
+    }
+  };
   form.onsubmit = event => {
     event.preventDefault();
     if (browsing) return loadSessions();

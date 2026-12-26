@@ -38,6 +38,8 @@ enum Extract {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Offline paired graph recall benchmark with shared hubs and expired links.
+    Associative,
     /// Write a corpus (world, conversations, questions) as JSON.
     Generate {
         #[arg(long, default_value_t = 1)]
@@ -132,6 +134,13 @@ enum Forming {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Args::parse().command {
+        Command::Associative => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&orbitbench::associative::evaluate())?
+            );
+            Ok(())
+        }
         Command::Generate { seed, tokens, out } => {
             let corpus = Corpus::generate(seed, tokens);
             std::fs::write(&out, serde_json::to_vec(&corpus)?)?;

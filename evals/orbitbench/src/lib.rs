@@ -8,6 +8,7 @@
 //!   queue; [`score`]: Orbit's recall against the answers.
 //! - [`formation`]: segmentation and salience against the corpus's topics and facts.
 
+pub mod associative;
 pub mod database;
 pub mod epistemic;
 pub mod extraction;

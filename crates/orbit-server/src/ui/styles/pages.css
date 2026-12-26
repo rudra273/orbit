@@ -1057,3 +1057,22 @@ body.is-chat .content {
   flex: 1;
   min-width: 0;
 }
+
+/* Activity and Prompt Pad */
+#activity .filters, #pad .pad-options, #metrics {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); gap:.8rem; margin:1rem 0;
+}
+#activity .filters input, #activity select, #pad select, #pad textarea{width:100%;min-width:0}
+#pad textarea{resize:vertical;line-height:1.55;margin:.55rem 0 1rem}
+#pad summary,#activity summary{cursor:pointer}
+#activity .muted,#pad .muted{font-size:.85rem;margin:.7rem 0}
+#metrics div{padding:.85rem;background:var(--bg-subtle);border-radius:12px}
+#metrics strong{display:block;font-size:1.22rem;font-variant-numeric:tabular-nums}
+#activity .entry {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.55rem;border-top:1px solid var(--border);padding:.8rem 0;overflow-wrap:anywhere}
+#activity .entry small{display:block;color:var(--ink-2);margin-top:.25rem;font-variant-numeric:tabular-nums}
+#activity .entry button{font-size:.8rem;padding:.35rem .6rem;min-height:2rem}
+#activity details{padding:.55rem 0}
+#activity canvas{width:100%;height:120px}
+#activity dialog{max-width:min(92vw,28rem);background:var(--bg-surface);color:var(--ink);border:1px solid var(--border);border-radius:1rem;padding:1.4rem}
+#activity dialog::backdrop{background:#0006}
+#activity [hidden],#pad [hidden]{display:none!important}

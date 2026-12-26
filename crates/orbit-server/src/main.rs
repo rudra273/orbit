@@ -99,6 +99,7 @@ async fn main() -> anyhow::Result<()> {
         embeddings,
     ));
     let state = Arc::new(state);
+    orbit_server::ui::activity::restore(&state);
     let router = routes::router(state.clone(), allowed_hosts);
     tracing::info!("orbit listening on {} as {}", config.bind, config.public_url);
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())

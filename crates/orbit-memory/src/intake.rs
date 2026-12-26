@@ -328,7 +328,7 @@ impl Memory {
         let explicit = verified.explicitness == orbit_core::Explicitness::Explicit;
         let scope_json = serde_json::to_value(&p.scope).expect("a map of strings");
         // The Echo Guard: an assistant repeating what Orbit just served is not new support.
-        let echo = if speaker == AuthorRole::User {
+        let echo = if speaker == AuthorRole::User && !crate::echo::attributed(&first.content, p.act) {
             None
         } else {
             crate::echo::echo_of(

@@ -147,17 +147,30 @@ impl Memory {
         tx: &mut Transaction<'_, Postgres>,
         limit: usize,
     ) -> Result<Vec<((String, Uuid), Vec<Support>)>, MemoryError> {
-        let judged: Vec<(String, Uuid)> =
-            sqlx::query_as("select predicate, object_entity_id from induction where tenant_id = $1")
-                .bind(self.tenant_id)
-                .fetch_all(&mut **tx)
-                .await?;
-        Ok(patterns(tx, self.tenant_id, true)
+        let judged: Vec<(String, Uuid)> = sqlx::query_as(
+            "select predicate, object_entity_id from induction where tenant_id = $1
+                union all select pair->>0, (pair->>1)::uuid from consolidation_task t
+                cross join lateral jsonb_array_elements(t.pairs) as item(pair)
+                where t.tenant_id=$1 and t.kind='induce' and t.done_at is null
+                and t.created_at > now() - interval '15 minutes'
+                ",
+        )
+        .bind(self.tenant_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut candidates: Vec<_> = patterns(tx, self.tenant_id, true)
             .await?
             .into_iter()
             .filter(|(key, _)| !judged.contains(key))
-            .take(limit)
-            .collect())
+            .collect();
+        candidates.sort_by_key(|(_, support)| {
+            std::cmp::Reverse((
+                support.iter().map(|s| s.subject).collect::<BTreeSet<_>>().len(),
+                support.iter().map(|s| s.at).max(),
+            ))
+        });
+        candidates.truncate(limit);
+        Ok(candidates)
     }
 
     /// Records a judgement on one repeated choice and, for a pattern, stores Orbit's claim. The

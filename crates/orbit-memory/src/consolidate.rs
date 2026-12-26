@@ -108,7 +108,7 @@ impl Memory {
         self.refresh_inferences_in(&mut tx).await?;
         let associate: Vec<(Uuid, Uuid)> = sqlx::query_as(
             "with cur as (
-               select belief_id, subject_id, object_entity_id from belief
+               select belief_id, subject_id, object_entity_id, lower(believed) as revised from belief
                where tenant_id = $1 and lifecycle = 'current' and upper_inf(believed) and object_entity_id is not null
                  and orbit_belief_admitted(tenant_id, belief_id)),
              degree as (select object_entity_id, count(distinct subject_id) as n from cur group by 1)
@@ -117,7 +117,10 @@ impl Memory {
              join degree d on d.object_entity_id = a.object_entity_id and d.n between 2 and $2
              where not exists (select 1 from consolidation_judgment j where j.tenant_id = $1 and j.kind = 'associate'
                                  and j.a_id = a.belief_id and j.b_id = b.belief_id)
-             order by a.belief_id, b.belief_id limit $3",
+             and not exists (select 1 from consolidation_task t where t.tenant_id = $1 and t.kind = 'associate'
+                           and t.done_at is null and t.created_at > now() - interval '15 minutes'
+                           and t.pairs @> jsonb_build_array(jsonb_build_array(a.belief_id,b.belief_id)))
+             order by d.n, greatest(a.revised,b.revised) desc nulls last, a.belief_id, b.belief_id limit $3",
         )
         .bind(self.tenant_id)
         .bind(RARE_BRIDGE)
@@ -137,7 +140,10 @@ impl Memory {
                                      and j.a_id = a.entity_id and j.b_id = b.entity_id)
                    and not exists (select 1 from entity_link l where l.tenant_id = $1
                                      and l.a_id = a.entity_id and l.b_id = b.entity_id)
-                 order by a.entity_id, b.entity_id limit $3",
+                 and not exists (select 1 from consolidation_task t where t.tenant_id = $1 and t.kind = 'entity'
+                               and t.done_at is null and t.created_at > now() - interval '15 minutes'
+                               and t.pairs @> jsonb_build_array(jsonb_build_array(a.entity_id,b.entity_id)))
+                 order by similarity(lower(a.canonical_name), lower(b.canonical_name)) desc, a.entity_id, b.entity_id limit $3",
             )
             .bind(self.tenant_id)
             .bind(SIMILAR_NAMES)
@@ -295,10 +301,12 @@ impl Memory {
             .ok_or_else(|| MemoryError::Invalid(format!("{task_id} is not a consolidation task id")))?;
         let mut tx = self.begin().await?;
         let row: Option<(String, serde_json::Value)> = sqlx::query_as(
-            "select kind, pairs from consolidation_task where tenant_id = $1 and task_id = $2 and done_at is null",
+            "select kind, pairs from consolidation_task where tenant_id = $1 and task_id = $2 and done_at is null
+             and client = $3 and created_at > now() - interval '15 minutes' for update",
         )
         .bind(self.tenant_id)
         .bind(task)
+        .bind(client)
         .fetch_optional(&mut *tx)
         .await?;
         let Some((kind, pairs)) = row else {
@@ -341,6 +349,23 @@ impl Memory {
                 outcomes.push(reject(format!("there is no pair {}", j.pair)));
                 continue;
             };
+            // Recheck both sides under the current grant before recording a decision.
+            let eligible: bool = sqlx::query_scalar(if kind == "associate" {
+                "select count(*)=2 from belief where tenant_id=$1 and belief_id in ($2,$3)
+                 and upper_inf(believed) and lifecycle='current' and orbit_belief_admitted(tenant_id,belief_id)"
+            } else {
+                "select count(*)=2 from entity where tenant_id=$1 and entity_id in ($2,$3)
+                 and orbit_entity_admitted(tenant_id,entity_id)"
+            })
+            .bind(self.tenant_id)
+            .bind(a)
+            .bind(b)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !eligible {
+                outcomes.push(reject("Pair no longer available".into()));
+                continue;
+            }
             let allowed: &[&str] = if kind == "associate" {
                 &["related", "unrelated"]
             } else {
@@ -361,7 +386,7 @@ impl Memory {
             } else {
                 None
             };
-            sqlx::query(
+            let saved=sqlx::query(
                 "insert into consolidation_judgment (tenant_id, kind, a_id, b_id, verdict, statement_tpl, client, derivation_id)
                  values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing",
             )
@@ -375,6 +400,10 @@ impl Memory {
             .bind(derivation)
             .execute(&mut *tx)
             .await?;
+            if saved.rows_affected() == 0 {
+                outcomes.push(reject("Pair already judged".into()));
+                continue;
+            }
             if let Some(relation) = match j.verdict.as_str() {
                 "same" => Some("same_as"),
                 "different" => Some("different_from"),

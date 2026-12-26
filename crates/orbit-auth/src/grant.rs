@@ -53,7 +53,9 @@ impl Profile {
 
     pub fn scopes(self) -> Scopes {
         match self {
-            Profile::CodingAgent | Profile::Full => Scopes::all(),
+            Profile::CodingAgent | Profile::Full => {
+                Scopes::new(Scope::ALL.into_iter().filter(|s| *s != Scope::Activity))
+            }
             Profile::ReadOnly => Scopes::new([Scope::Context, Scope::Recall, Scope::Exact, Scope::Projects]),
         }
     }

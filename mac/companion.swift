@@ -118,7 +118,7 @@ func ticks() throws -> [UInt32] {
     return [t.0, t.1, t.2, t.3]
 }
 
-func sample() async throws -> Sample {
+func sample(includeProcesses: Bool = true) async throws -> Sample {
     let before = try ticks()
     try await Task.sleep(nanoseconds: 1_000_000_000)
     let delta = zip(try ticks(), before).map { Double($0 &- $1) }
@@ -133,7 +133,7 @@ func sample() async throws -> Sample {
     @unknown default: heat = "Unknown"
     }
     return Sample(host: ProcessInfo.processInfo.hostName, cpu: 100 * (1 - delta[Int(CPU_STATE_IDLE)] / total), thermal: heat, power: powerSnapshot(),
-                  hottestDie: temperatures().max { $0.celsius < $1.celsius }, processes: busiestProcesses())
+                  hottestDie: temperatures().max { $0.celsius < $1.celsius }, processes: includeProcesses ? busiestProcesses() : nil)
 }
 
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -179,6 +179,8 @@ struct Companion {
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
         do {
+            if args == ["inventory"] { FileHandle.standardOutput.write(try await inventory()); return }
+            if args.count == 2, args[0] == "birth", let pid = Int32(args[1]), let info = processInfo(pid) { print(birth(info)); return }
             if args.isEmpty || args == ["sample"] {
                 print(String(decoding: try await JSONEncoder().encode(sample()), as: UTF8.self))
                 return

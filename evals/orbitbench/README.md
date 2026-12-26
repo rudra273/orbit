@@ -328,3 +328,7 @@ Manifests generated before this feature still support extraction scoring.
 Replaying the eight-conversation pilot produced two correct answers and 13 correct
 abstentions in each arm. The 155 exclusions leave too few answerable cases to estimate
 recall quality. See the [paired report](results/extraction-pilot-2026-11-13/paired-recall.json).
+
+### Offline association check
+
+Run `cargo run --offline -p orbitbench -- associative` for a synthetic graph walk with shared hubs of 8 to 512 projects. Compare top-ranked matches with and without explicit associations, and check false links and expired results. The latency percentiles cover the in-memory walk. They exclude database reads, embedding and model calls. Use the same build profile for comparisons.

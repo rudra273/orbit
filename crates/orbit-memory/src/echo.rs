@@ -4,8 +4,7 @@
 //! Every belief served by recall or context is logged. An assistant-authored claim with the same
 //! subject, predicate, object and scope as a belief served in the last [`WINDOW_HOURS`] hours is
 //! marked `echo_of_belief` and left out of revision. A user's own words still count; an explicit
-//! confirmation is a `ratify`, which counts by design. Recognising a user merely repeating served
-//! content ("as you said…") is not done yet.
+//! confirmation is a `ratify`, which counts by design. A narrowly attributed quotation is also checked against recent disclosures.
 
 use crate::{Memory, MemoryError};
 use sqlx::{Postgres, Transaction};
@@ -62,4 +61,39 @@ pub(crate) async fn echo_of(
     .bind(WINDOW_HOURS)
     .fetch_optional(&mut **tx)
     .await
+}
+
+/// Attribution alone cannot suppress a decision, correction or explicit endorsement.
+pub(crate) fn attributed(text: &str, act: crate::Act) -> bool {
+    let text = text.trim().to_lowercase();
+    matches!(act, crate::Act::Assert | crate::Act::Report)
+        && [
+            "as you said, ",
+            "you said: ",
+            "you wrote: ",
+            "quoting you: ",
+            "as orbit said, ",
+        ]
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+        && ![
+            "i agree",
+            "i confirm",
+            "i prefer",
+            "i chose",
+            "let's",
+            "instead",
+            "but ",
+            "actually ",
+        ]
+        .iter()
+        .any(|cue| text.contains(cue))
+}
+#[test]
+fn explicit_confirmation_is_not_an_echo() {
+    use crate::Act;
+    assert!(attributed("As you said, use Redis", Act::Report));
+    assert!(!attributed("As you said, use Redis", Act::Ratify));
+    assert!(!attributed("As you said, use Redis. I agree", Act::Assert));
+    assert!(!attributed("Use Redis", Act::Assert));
 }

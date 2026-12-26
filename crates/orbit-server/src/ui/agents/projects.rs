@@ -15,6 +15,12 @@ pub(super) struct Project {
     pub path: PathBuf,
     pub name: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub(super) services: String,
+    #[serde(default)]
+    pub(super) budget_mib: u64,
+    #[serde(default)]
+    pub brain: Option<Uuid>,
     pub allowed: Vec<Provider>,
     default: Provider,
     edit: bool,
@@ -27,6 +33,9 @@ impl Project {
             name: project_label(&path),
             path,
             enabled: true,
+            brain: None,
+            services: String::new(),
+            budget_mib: 0,
             allowed: PROVIDERS.map(|p| p.0).to_vec(),
             default: Provider::Codex,
             edit: false,
@@ -167,6 +176,25 @@ impl Agents {
                     .any(|p| p.enabled && p.path != project.path && p.name.eq_ignore_ascii_case(&project.name)),
                 "Choose a unique project name."
             );
+            if let Some(limit) = fields.get("budget_mib") {
+                let mib = limit.parse::<u64>().context("Enter a RAM threshold in MiB.")?;
+                ensure!(mib <= 16777216, "RAM threshold too large");
+                project.budget_mib = mib;
+            }
+            if let Some(services) = fields.get("services") {
+                ensure!(
+                    services.len() <= 512 && services.chars().all(|c| c.is_alphanumeric() || " ,-_.".contains(c)),
+                    "Use comma-separated service names, without commands or credentials."
+                );
+                project.services = services.trim().into();
+            }
+            if let Some(brain) = fields.get("brain") {
+                project.brain = if brain.is_empty() {
+                    None
+                } else {
+                    Some(Uuid::parse_str(brain)?)
+                };
+            }
             project.default = Provider::parse(fields.get("provider"))?;
             project.edit = fields.get("mode").is_some_and(|v| v == "edit");
             project.allowed = PROVIDERS
@@ -208,13 +236,27 @@ pub(super) async fn change(State(s): State<Arc<AppState>>, headers: HeaderMap, R
     if !session.fresh {
         return super::super::security::verify();
     }
+    if let Some(link) = fields.get("brain").filter(|v| !v.is_empty())
+        && !s
+            .memory
+            .projects()
+            .await
+            .is_ok_and(|list| list.iter().any(|(id, _)| id.to_string() == *link))
+    {
+        return super::super::failure(StatusCode::BAD_REQUEST, "Unknown Brain project.");
+    }
     match s.agents.manage(&fields, super::super::security::local(&headers)) {
         Ok(()) => Redirect::to("/ui/settings/projects").into_response(),
         Err(e) => super::super::failure(StatusCode::CONFLICT, &e.to_string()),
     }
 }
 
-fn controls(project: &Project, csrf: &str, add: bool) -> String {
+fn controls(project: &Project, csrf: &str, add: bool, brain: &[(Uuid, String)]) -> String {
+    let mut links = String::from("<option value=''>No link</option>");
+    for (id, label) in brain {
+        let selected = if project.brain == Some(*id) { " selected" } else { "" };
+        links += &format!("<option value='{id}'{selected}>{}</option>", esc(label));
+    }
     let mut choices = String::new();
     let mut allowed = String::new();
     for (provider, key, label) in PROVIDERS {
@@ -229,6 +271,8 @@ fn controls(project: &Project, csrf: &str, add: bool) -> String {
     }
     let path = esc(&project.path.to_string_lossy());
     let name = esc(&project.name);
+    let budget = project.budget_mib;
+    let services = esc(&project.services);
     let folder = if add {
         "<label class=field>Mac folder<input name=path list=project-folders placeholder='~/projects/my-app' required autocomplete=off></label>".to_string()
     } else {
@@ -242,6 +286,9 @@ fn controls(project: &Project, csrf: &str, add: bool) -> String {
     };
     format!("<form class=form-stack method=post><input type=hidden name=csrf value=\"{csrf}\">{folder}
         <label class=field>Project name<input name=name maxlength=64 placeholder='Use folder name' value=\"{name}\"></label>
+        <label class=field>RAM alert threshold in MiB (0 disables)<input type=number min=0 max=16777216 required name=budget_mib value={budget}></label>
+        <label class=field>Development services<input name=services maxlength=512 placeholder='api, web, redis' value=\"{services}\"></label>
+        <label class=field>Brain project for Prompt Pad and scoped agent metrics<select name=brain>{links}</select></label>
         <div>Allowed agents<div class=actions>{allowed}</div></div>
         <label class=field>Default agent<select name=provider>{choices}</select></label>
         <label class=field>Default mode<select name=mode><option value=read>Read only · Review for Antigravity</option>
@@ -260,6 +307,15 @@ pub(super) async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -
     if !session.fresh {
         body += "<p class=callout><a href='/ui/login?verify=1'>Verify your identity</a> before changing project access.</p>";
     }
+    let brain = match s.memory.projects().await {
+        Ok(v) => v,
+        Err(_) => {
+            return super::super::failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Could not load Brain project links. Retry shortly.",
+            );
+        }
+    };
     let projects = {
         let state = s.agents.state.lock().unwrap();
         for p in state.projects.iter().filter(|p| p.enabled) {
@@ -274,7 +330,14 @@ pub(super) async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -
                 format!("{count} running")
             };
             let details = if count == 0 {
-                controls(p, &csrf, false)
+                let mut details = controls(p, &csrf, false, &brain);
+                if !p.services.is_empty() {
+                    details += &format!(
+                        "<form method=post action='/ui/agents/services'><input type=hidden name=csrf value='{csrf}'><input type=hidden name=project value=\"{}\"><button class=secondary>Review Docker services</button></form>",
+                        esc(&p.name)
+                    );
+                }
+                details
             } else {
                 "<p>Finish active tasks to change settings.</p>".into()
             };
@@ -320,7 +383,7 @@ pub(super) async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -
     body += &format!(
         "<section class=card><h2>Add project</h2><p class=muted>Choose an existing folder. Git repositories in <code>~/projects</code> appear as suggestions. Add folders outside it directly on the Mac. Only enable projects you trust.</p><datalist id=project-folders>{}</datalist>{}</section></div>",
         suggestions,
-        controls(&blank, &csrf, true)
+        controls(&blank, &csrf, true, &brain)
     );
     render_layout(&s, "Projects", &session, &body).await
 }

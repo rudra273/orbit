@@ -33,5 +33,14 @@ test("agent alerts open the exact task, reuse its window and never approve it", 
   await wait;
   assert.ok(focused);
   assert.equal(opened.length,1);
+  for(const kind of ["pressure","budget"]){
+    listeners.push({data:{json:()=>({kind,run:"id",project:"sensitive"})},waitUntil});
+    await wait;
+    const alert=alerts.at(-1);
+    assert.ok(!JSON.stringify(alert).includes("sensitive"));
+    listeners.notificationclick({notification:{...alert,close(){}},waitUntil});
+    await wait;
+    assert.equal(opened.at(-1),"https://orbit.example/ui/activity");
+  }
   assert.equal(listeners.fetch,undefined);
 });

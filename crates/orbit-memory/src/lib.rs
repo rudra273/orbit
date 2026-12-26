@@ -26,6 +26,7 @@ pub mod catalog;
 pub mod checkpoint;
 pub mod compartment;
 pub mod consolidate;
+mod digest;
 pub mod echo;
 pub mod entity;
 pub mod episode;

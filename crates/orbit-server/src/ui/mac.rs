@@ -24,6 +24,7 @@ const WAIT: Duration = Duration::from_secs(90);
 
 #[derive(Default)]
 pub struct Mac {
+    pub(super) monitor: super::activity::Monitor,
     pub(super) pairing: mac_pair::Pairing,
     token: Option<String>,
     #[cfg(target_os = "macos")]
@@ -134,7 +135,7 @@ pub(super) fn router() -> Router<Arc<AppState>> {
 }
 
 #[cfg(target_os = "macos")]
-async fn run_helper(args: &[&str]) -> anyhow::Result<Vec<u8>> {
+pub(super) async fn run_helper(args: &[&str]) -> anyhow::Result<Vec<u8>> {
     let mut command = tokio::process::Command::new(concat!(env!("OUT_DIR"), "/orbit-mac"));
     command.args(args).kill_on_drop(true).env_clear();
     let output = tokio::time::timeout(Duration::from_secs(8), command.output()).await??;
@@ -143,7 +144,7 @@ async fn run_helper(args: &[&str]) -> anyhow::Result<Vec<u8>> {
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn run_helper(_args: &[&str]) -> anyhow::Result<Vec<u8>> {
+pub(super) async fn run_helper(_args: &[&str]) -> anyhow::Result<Vec<u8>> {
     anyhow::bail!("Mac snapshots require the Orbit server to run on macOS")
 }
 
@@ -367,6 +368,12 @@ async fn stop(
         process.requested = true;
         (pid, identity.clone(), name)
     };
+    if !super::activity::allows_legacy_stop(&s, &identity) {
+        return failure(
+            StatusCode::CONFLICT,
+            "A service protection or running agent blocks this stop. Review Activity.",
+        );
+    }
     if let Err(error) = run_helper(&["stop", &pid.to_string(), &identity]).await {
         tracing::warn!(%error, "Mac process stop failed");
         return stop_page(
@@ -621,7 +628,7 @@ async fn screen(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Response 
     let live = if mobile {
         ""
     } else {
-        "<a class=button href='/ui/live'>Orbit Live</a>"
+        "<a class=button href='/ui/activity'>Activity</a><a class=button href='/ui/live'>Orbit Live</a>"
     };
     let body = format!(
         "<header class=page-head><div class=page-head-main><p class=eyebrow>Remote control</p><h1>My Mac</h1>\

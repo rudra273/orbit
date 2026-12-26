@@ -65,6 +65,8 @@ pub const PREDICATES: &[Predicate] = &[
         cues: &[
             "database",
             "datastore",
+            "persistence layer",
+            "persist data",
             "data store",
             "stored",
             "store its data",
@@ -82,7 +84,15 @@ pub const PREDICATES: &[Predicate] = &[
         info: FLUENT_ONE,
         kind: "project.stack",
         min_integrity: Integrity::Agent,
-        cues: &["language", "written in", "built with", "codebase", "programming"],
+        cues: &[
+            "language",
+            "coded in",
+            "implemented in",
+            "written in",
+            "built with",
+            "codebase",
+            "programming",
+        ],
     },
     Predicate {
         name: "hosting",
@@ -94,7 +104,7 @@ pub const PREDICATES: &[Predicate] = &[
         info: FLUENT_ONE,
         kind: "project.stack",
         min_integrity: Integrity::Agent,
-        cues: &["hosted", "hosting", "host", "deployed on", "runs on"],
+        cues: &["hosted", "hosting", "host", "deployed to", "deployed on", "runs on"],
     },
     Predicate {
         name: "rate_limit",
@@ -142,7 +152,7 @@ pub const PREDICATES: &[Predicate] = &[
         info: FLUENT_ONE,
         kind: "project.people",
         min_integrity: Integrity::Agent,
-        cues: &["lead", "leads", "in charge", "owner of"],
+        cues: &["lead", "leads", "in charge", "owner of", "responsible for", "maintains"],
     },
     Predicate {
         name: "depends_on",
@@ -246,6 +256,9 @@ pub const PREDICATES: &[Predicate] = &[
             "remind",
             "to do",
             "todo",
+            "next steps",
+            "pending tasks",
+            "left to do",
         ],
     },
 ];

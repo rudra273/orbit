@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+tokio.workspace = true
 orbit-core = { workspace = true, features = ["db"] }
 orbit-embed.workspace = true
 orbit-memory.workspace = true
@@ -22,4 +23,3 @@ uuid.workspace = true
 orbit-embed = { workspace = true, features = ["testing"] }
 orbit-index.workspace = true
 orbit-ledger.workspace = true
-tokio.workspace = true
